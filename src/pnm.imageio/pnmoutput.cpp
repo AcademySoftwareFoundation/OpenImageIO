@@ -337,6 +337,11 @@ PNMOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
         return false;
     if (z)
         return false;
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Attempt to write out-of-range scanline {} to {}", y,
+                 m_filename);
+        return false;
+    }
 
     m_spec.auto_stride(xstride, format, spec().nchannels);
     const void* origdata = data;

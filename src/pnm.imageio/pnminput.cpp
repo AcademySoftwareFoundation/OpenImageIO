@@ -562,6 +562,8 @@ PNMInput::read_native_scanline(int subimage, int miplevel, int y, int z,
 
     if (z)
         return false;
+    if (y < 0 || y >= m_spec.height)  // out of range scanline
+        return false;
     if (!read_file_scanline(data, y))
         return false;
     return true;

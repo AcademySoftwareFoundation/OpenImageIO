@@ -325,6 +325,11 @@ bool
 PNGOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
                           stride_t xstride)
 {
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Attempt to write out-of-range scanline {} to {}", y,
+                 m_filename);
+        return false;
+    }
     m_spec.auto_stride(xstride, format, spec().nchannels);
     const void* origdata = data;
     if (format == TypeUnknown)
@@ -389,6 +394,12 @@ PNGOutput::write_scanlines(int ybegin, int yend, int z, TypeDesc format,
     }
     return true;
 #else
+    if (ybegin < m_spec.y || yend > m_spec.y + m_spec.height
+        || ybegin >= yend) {
+        errorfmt("Attempt to write out-of-range scanlines {}-{} to {}", ybegin,
+                 yend, m_filename);
+        return false;
+    }
     stride_t zstride = AutoStride;
     m_spec.auto_stride(xstride, ystride, zstride, format, m_spec.nchannels,
                        m_spec.width, m_spec.height);

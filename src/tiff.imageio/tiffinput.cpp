@@ -2006,6 +2006,10 @@ TIFFInput::read_native_scanline_locked(int subimage, int miplevel, int y,
                              y + 1))
         return false;
 #endif
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Requested scanline {} out of range", y);
+        return false;
+    }
 
     y -= m_spec.y;
 
@@ -2221,8 +2225,14 @@ TIFFInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
     lock_guard lock(*this);
     if (!seek_subimage(subimage, miplevel))
         return false;
-    ybegin      = clamp(ybegin, m_spec.y, m_spec.y + m_spec.height);
-    yend        = clamp(yend, m_spec.y, m_spec.y + m_spec.height);
+    if (ybegin == yend)
+        return true;
+    if (ybegin < m_spec.y || ybegin >= m_spec.y + m_spec.height
+        || ybegin > yend) {
+        errorfmt("Invalid scanline range requested: {}-{}", ybegin, yend);
+        return false;
+    }
+    yend        = std::min(yend, m_spec.y + m_spec.height);
     size_t size = m_spec.scanline_bytes(true) * size_t(yend - ybegin);
 
     return TIFFInput::read_native_scanlines(subimage, miplevel, ybegin, yend,
@@ -2245,7 +2255,14 @@ TIFFInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
     lock_guard lock(*this);
     if (!seek_subimage(subimage, miplevel))
         return false;
-    yend        = std::min(yend, spec().y + spec().height);
+    if (ybegin == yend)
+        return true;
+    if (ybegin < m_spec.y || ybegin >= m_spec.y + m_spec.height
+        || ybegin > yend) {
+        errorfmt("Invalid scanline range requested: {}-{}", ybegin, yend);
+        return false;
+    }
+    yend        = std::min(yend, m_spec.y + m_spec.height);
     int nstrips = (yend - ybegin + m_rowsperstrip - 1) / m_rowsperstrip;
     auto native_sl_bytes = m_spec.scanline_bytes(true);
 

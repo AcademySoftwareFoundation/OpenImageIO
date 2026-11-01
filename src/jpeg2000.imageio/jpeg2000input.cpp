@@ -938,6 +938,8 @@ Jpeg2000Input::read_native_scanline(int subimage, int miplevel, int y, int z,
     lock_guard lock(*this);
     if (!seek_subimage(subimage, miplevel))
         return false;
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height)
+        return false;  // out of range scanline
 
 #ifdef USE_OPENJPH
     if (ojph_reader) {

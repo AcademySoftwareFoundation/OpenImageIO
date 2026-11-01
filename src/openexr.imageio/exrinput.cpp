@@ -1386,10 +1386,14 @@ OpenEXRInput::read_native_scanlines_impl(int subimage, int miplevel, int ybegin,
     char* buf            = (char*)data - m_spec.x * stride_t(pixelbytes)
                            - ybegin * stride_t(scanlinebytes);
 
-    int endy = m_spec.y + m_spec.height;
-    yend     = std::min(endy, yend);
-    if (ybegin >= yend)
+    if (ybegin == yend)
         return true;
+    int endy = m_spec.y + m_spec.height;
+    if (ybegin < m_spec.y || ybegin >= endy || ybegin > yend) {
+        errorfmt("Invalid scanline range requested: {}-{}", ybegin, yend);
+        return false;
+    }
+    yend = std::min(endy, yend);
 
 #if OPENEXR_CODED_VERSION >= 30302 && OPENEXR_CODED_VERSION < 30403
     // These versions of the classic ScanLineInputFile keep one decoded

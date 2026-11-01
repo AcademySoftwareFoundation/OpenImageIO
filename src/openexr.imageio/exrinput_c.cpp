@@ -1335,6 +1335,10 @@ OpenEXRCoreInput::read_native_scanline(int subimage, int miplevel, int y, int z,
     const ImageSpec& spec = init_part(subimage, miplevel, part_ok);
     if (!part_ok)
         return false;
+    if (y < spec.y || y >= spec.y + spec.height) {
+        errorfmt("Requested scanline {} out of range", y);
+        return false;
+    }
 
     return read_native_scanlines(subimage, miplevel, y, y + 1, z, 0,
                                  spec.nchannels, data);
@@ -1428,10 +1432,14 @@ OpenEXRCoreInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
            m_userdata.m_io->filename(), subimage, miplevel, ybegin, yend,
            yend - ybegin, chbegin, chend - 1, pixelbytes, scanlinebytes,
            scansperchunk);
-    int endy = spec.y + spec.height;
-    yend     = std::min(endy, yend);
-    if (ybegin >= yend)
+    if (ybegin == yend)
         return true;
+    int endy = spec.y + spec.height;
+    if (ybegin < spec.y || ybegin >= endy || ybegin > yend) {
+        errorfmt("Invalid scanline range requested: {}-{}", ybegin, yend);
+        return false;
+    }
+    yend = std::min(endy, yend);
 
     int ychunkstart = spec.y
                       + round_down_to_multiple(ybegin - spec.y, scansperchunk);

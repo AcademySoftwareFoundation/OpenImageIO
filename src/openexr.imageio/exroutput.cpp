@@ -1914,7 +1914,11 @@ OpenEXROutput::write_scanlines(int ybegin, int yend, int z, TypeDesc format,
         return false;
     }
 
-    yend                      = std::min(yend, spec().y + spec().height);
+    yend = std::min(yend, spec().y + spec().height);
+    if (ybegin < m_spec.y || ybegin >= yend) {
+        errorfmt("Attempt to write out-of-range scanlines {}-{}", ybegin, yend);
+        return false;
+    }
     bool native               = (format == TypeDesc::UNKNOWN);
     imagesize_t scanlinebytes = spec().scanline_bytes(true);
     size_t pixel_bytes        = m_spec.pixel_bytes(true);

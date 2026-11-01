@@ -1374,6 +1374,10 @@ bool
 TIFFOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
                            stride_t xstride)
 {
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Attempt to write out-of-range scanline {}", y);
+        return false;
+    }
     m_spec.auto_stride(xstride, format, spec().nchannels);
     data = to_native_scanline(format, data, xstride, m_scratch, m_dither, y, z);
 
@@ -1470,6 +1474,11 @@ TIFFOutput::write_scanlines(int ybegin, int yend, int z, TypeDesc format,
                             stride_t ystride)
 {
     pvt::LoggedTimer logger("TIFFOutput::write_scanlines");
+    if (ybegin < m_spec.y || yend > m_spec.y + m_spec.height
+        || ybegin >= yend) {
+        errorfmt("Attempt to write out-of-range scanlines {}-{}", ybegin, yend);
+        return false;
+    }
     // If the stars all align properly, try to write strips, and use the
     // thread pool to parallelize the compression. This can give a large
     // speedup (5x or more!) because the zip compression dwarfs the

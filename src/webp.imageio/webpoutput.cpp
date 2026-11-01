@@ -283,11 +283,12 @@ bool
 WebpOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
                            stride_t xstride)
 {
-    if (y > m_spec.height) {
-        errorfmt("Attempt to write too many scanlines to {}", m_filename);
-        close();
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Attempt to write out-of-range scanline {} to {}", y,
+                 m_filename);
         return false;
     }
+    y -= m_spec.y;
     std::vector<uint8_t> scratch;
     data = to_native_scanline(format, data, xstride, scratch, m_dither, y, z);
     memcpy(&m_uncompressed_image[y * m_scanline_size], data, m_scanline_size);

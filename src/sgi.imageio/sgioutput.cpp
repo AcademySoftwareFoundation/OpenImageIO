@@ -108,7 +108,12 @@ bool
 SgiOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
                           stride_t xstride)
 {
-    y    = m_spec.height - y - 1;
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Attempt to write out-of-range scanline {} to {}", y,
+                 m_filename);
+        return false;
+    }
+    y    = m_spec.height - (y - m_spec.y) - 1;
     data = to_native_scanline(format, data, xstride, m_scratch, m_dither, y, z);
 
     // If we are writing RLE data, just copy into the uncompressed buffer

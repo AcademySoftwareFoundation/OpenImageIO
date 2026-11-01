@@ -86,9 +86,8 @@ bool
 TermOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
                            stride_t xstride)
 {
-    if (y > m_spec.height) {
-        errorfmt("Attempt to write too many scanlines to terminal");
-        close();
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Attempt to write out-of-range scanline {} to terminal", y);
         return false;
     }
     ROI roi(m_spec.x, m_spec.x + m_spec.width, y, y + 1, z, z + 1, 0,
