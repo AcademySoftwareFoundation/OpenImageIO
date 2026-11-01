@@ -85,11 +85,12 @@ FitsOutput::write_scanline(int y, int /*z*/, TypeDesc format, const void* data,
 {
     if (m_spec.width == 0 && m_spec.height == 0)
         return true;
-    if (y < 0 || y >= m_spec.height) {
-        errorfmt("Attempt to write too many scanlines to {}", m_filename);
-        close();
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Attempt to write out-of-range scanline {} to {}", y,
+                 m_filename);
         return false;
     }
+    y -= m_spec.y;
 
     data = to_native_scanline(format, data, xstride, m_scratch);
 

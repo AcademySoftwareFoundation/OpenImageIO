@@ -338,6 +338,13 @@ IffOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
         return false;
     }
 
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height || z < m_spec.z
+        || z >= m_spec.z + m_spec.depth) {
+        errorfmt("Attempt to write out-of-range scanline {} to {}", y,
+                 m_filename);
+        return false;
+    }
+
     // scanline not used for Maya IFF, uses tiles instead.
     // Emulate by copying the scanline to the buffer we're accumulating.
     std::vector<unsigned char> scratch;

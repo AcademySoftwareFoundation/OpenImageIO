@@ -289,12 +289,12 @@ bool
 Jpeg2000Output::write_scanline(int y, int z, TypeDesc format, const void* data,
                                stride_t xstride)
 {
-    y -= m_spec.y;
-    if (y < 0 || y >= m_spec.height) {
-        errorfmt("Attempt to write scanline {} outside the image to {}",
-                 y + m_spec.y, m_filename);
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Attempt to write out-of-range scanline {} to {}", y,
+                 m_filename);
         return false;
     }
+    y -= m_spec.y;
 
     m_spec.auto_stride(xstride, format, spec().nchannels);
     const void* origdata = data;
