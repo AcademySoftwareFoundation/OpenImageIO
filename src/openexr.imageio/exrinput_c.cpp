@@ -1254,6 +1254,10 @@ OpenEXRCoreInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
     // information is not valid!!!! instead, we will use the library
     // which has an internal thread-safe cache of the sizes if needed
     const ImageSpec& spec = init_part(subimage, miplevel);
+    if (spec.deep) {
+        errorfmt("deep image, use read_native_deep_scanlines()");
+        return false;
+    }
 
     chend = clamp(chend, chbegin + 1, spec.nchannels);
 
@@ -1414,6 +1418,10 @@ OpenEXRCoreInput::read_native_tile(int subimage, int miplevel, int x, int y,
     // information not valid!!!! instead, we will use the library
     // which has an internal thread-safe cache of the sizes
     const ImageSpec& spec = init_part(subimage, miplevel);
+    if (spec.deep) {
+        errorfmt("deep image, use read_native_deep_tiles()");
+        return false;
+    }
     exr_result_t rv;
 
     int32_t tilew = spec.tile_width;
@@ -1522,6 +1530,10 @@ OpenEXRCoreInput::read_native_tiles(int subimage, int miplevel, int xbegin,
     // information not valid!!!! instead, we will use the library
     // which has an internal thread-safe cache of the sizes
     const ImageSpec& spec = init_part(subimage, miplevel);
+    if (spec.deep) {
+        errorfmt("deep image, use read_native_deep_tiles()");
+        return false;
+    }
 
     int32_t tilew = spec.tile_width;
     int32_t tileh = spec.tile_height;
@@ -1757,6 +1769,10 @@ OpenEXRCoreInput::read_native_deep_scanlines(int subimage, int miplevel,
     // information is not valid!!!! instead, we will use the library
     // which has an internal thread-safe cache of the sizes if needed
     const ImageSpec& spec = init_part(subimage, miplevel);
+    if (!spec.deep) {
+        errorfmt("not a deep image, use read_native_scanlines()");
+        return false;
+    }
 
     chend = clamp(chend, chbegin + 1, spec.nchannels);
 
@@ -1924,7 +1940,11 @@ OpenEXRCoreInput::read_native_deep_tiles(int subimage, int miplevel, int xbegin,
     // information not valid!!!! instead, we will use the library
     // which has an internal thread-safe cache of the sizes
     const ImageSpec& spec = init_part(subimage, miplevel);
-    exr_result_t rv       = EXR_ERR_SUCCESS;
+    if (!spec.deep) {
+        errorfmt("not a deep image, use read_native_tiles()");
+        return false;
+    }
+    exr_result_t rv = EXR_ERR_SUCCESS;
 
     int32_t tilew = spec.tile_width;
     int32_t tileh = spec.tile_height;

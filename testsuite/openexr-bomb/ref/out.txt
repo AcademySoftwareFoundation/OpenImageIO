@@ -20,3 +20,7 @@ oiiotool ERROR: read : "src/bigdisplay.exr": openexr image full/display resoluti
 If you're sure this is a valid file, raise the OIIO global attribute "limits:resolution".
 Full command line was:
 > oiiotool -oiioattrib openexr:core 1 --info -v src/bigdisplay.exr
+Comparing "src/deep-dense-scan.exr" and "deep-out.exr"
+PASS
+Comparing "src/deep-dense-tiled.exr" and "deep-out.exr"
+PASS
