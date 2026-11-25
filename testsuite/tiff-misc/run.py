@@ -61,4 +61,10 @@ for base in [ "cmyk-1bit", "cmyk-4bit-planar", "cmyk-8bit", "cmyk-12bit",
               "cmyk-16bit", "rgb-24bit" ] :
     command += oiiotool ("src/{0}-tiled.tif src/{0}-strip.tif --diff".format(base))
 
+# JPEG-compressed RGB with SamplesPerPixel > 4 takes the libtiff RGBA
+# fallback, which yields only 4 channels; the reader must not report (and
+# copy) more. Also at the end, to append to every ref variant.
+for f in [ "rgba-fallback-spp8-strip.tif", "rgba-fallback-spp8-tiled.tif" ] :
+    command += oiiotool ("src/" + f + " --echo \"nchannels={TOP.nchannels}\" --ch R,G,B --echo \"avg={TOP.AVGCOLOR}\"")
+
 outputs = [ "check1.tif", "out.txt" ]
