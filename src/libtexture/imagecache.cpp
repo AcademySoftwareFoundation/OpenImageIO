@@ -4611,7 +4611,7 @@ ImageCache::attribute(string_view name, TypeDesc type, cspan<std::byte> value)
         m_impl->error(
             "ImageCache::attribute given a {}-byte span, too small for a {}-byte attribute {} {}",
             value.size_bytes(), type.size(), type, name);
-        OIIO_DASSERT(value.size_bytes() >= type.size());
+        OIIO_CONTRACT_ASSERT(value.size_bytes() >= type.size());
         return false;
     }
     return m_impl->attribute(name, type, value.data());
@@ -4635,7 +4635,7 @@ ImageCache::getattribute(string_view name, TypeDesc type,
         m_impl->error(
             "ImageCache::getattribute given a {}-byte span, too small for a {}-byte attribute {} {}",
             value.size_bytes(), type.size(), type, name);
-        OIIO_DASSERT(value.size_bytes() >= type.size());
+        OIIO_CONTRACT_ASSERT(value.size_bytes() >= type.size());
         return false;
     }
     return m_impl->getattribute(name, type, value.data());
@@ -4754,7 +4754,7 @@ ImageCache::get_image_info(ustring filename, int subimage, int miplevel,
         m_impl->error(
             "ImageCache::get_image_info given a {}-byte span, too small for a {}-byte attribute {} {}",
             data.size_bytes(), datatype.size(), datatype, dataname);
-        OIIO_DASSERT(data.size_bytes() >= datatype.size());
+        OIIO_CONTRACT_ASSERT(data.size_bytes() >= datatype.size());
         return false;
     }
     return m_impl->get_image_info(filename, subimage, miplevel, dataname,
@@ -4772,7 +4772,7 @@ ImageCache::get_image_info(ImageHandle* file, Perthread* thread_info,
         m_impl->error(
             "ImageCache::get_image_info given a {}-byte span, too small for a {}-byte attribute {} {}",
             data.size_bytes(), datatype.size(), datatype, dataname);
-        OIIO_DASSERT(data.size_bytes() >= datatype.size());
+        OIIO_CONTRACT_ASSERT(data.size_bytes() >= datatype.size());
         return false;
     }
     return m_impl->get_image_info(file, thread_info, subimage, miplevel,

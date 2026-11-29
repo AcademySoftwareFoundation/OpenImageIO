@@ -318,9 +318,9 @@ public:
 
     /// Set a named attribute (i.e., a property or option) of the ImageCache.
     /// The `value` span specifies the data to be copied. The data type of
-    /// `value` must match the `type`, and its total size must be at least
-    /// `type.size()` bytes (if not, an assertion will be thrown for debug
-    /// builds).
+    /// `value` must match the `type` (a mismatch is a contract violation,
+    /// which aborts by default), and its total size must be at least
+    /// `type.size()` bytes.
     ///
     /// Example:
     ///
@@ -356,15 +356,15 @@ public:
     template<typename T>
     bool attribute(string_view name, TypeDesc type, span<T> value)
     {
-        OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
-                     && type.size() <= value.size_bytes());
+        OIIO_CONTRACT_ASSERT(BaseTypeFromC<T>::value == type.basetype);
         return attribute(name, type, OIIO::as_bytes(value));
     }
 
     /// A version of `attribute()` that takes its value from a span of untyped
     /// bytes. `value` must be at least `type.size()` bytes, and only that
-    /// many are read. If it is smaller, debug builds assert and release
-    /// builds set an error and return `false`.
+    /// many are read. A smaller span is a contract violation: by default it
+    /// aborts, and if contract assertions are not enforced, it sets an error
+    /// and returns `false`.
     ///
     /// @version 3.1
     bool attribute(string_view name, TypeDesc type, cspan<std::byte> value);
@@ -402,8 +402,8 @@ public:
     /// Get the named attribute and store it in the `value` span. All of the
     /// attributes that may be set with the `attribute()` call may also be
     /// queried with `getattribute()`. The data type of `value` must match
-    /// the `type`, and its total size must be at least `type.size()` bytes
-    /// (if not, an assertion will be thrown for debug builds).
+    /// the `type` (a mismatch is a contract violation, which aborts by
+    /// default), and its total size must be at least `type.size()` bytes.
     ///
     /// Examples:
     ///
@@ -439,15 +439,15 @@ public:
     template<typename T>
     bool getattribute(string_view name, TypeDesc type, span<T> value) const
     {
-        OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
-                     && type.size() <= value.size_bytes());
+        OIIO_CONTRACT_ASSERT(BaseTypeFromC<T>::value == type.basetype);
         return getattribute(name, type, OIIO::as_writable_bytes(value));
     }
 
     /// A version of `getattribute()` that stores the value in a span of
     /// untyped bytes. `value` must be at least `type.size()` bytes, and only
-    /// that many are written. If it is smaller, debug builds assert and
-    /// release builds set an error and return `false` without writing.
+    /// that many are written. A smaller span is a contract violation: by
+    /// default it aborts, and if contract assertions are not enforced, it
+    /// sets an error and returns `false` without writing.
     ///
     /// @version 3.1
     bool getattribute(string_view name, TypeDesc type,
@@ -790,8 +790,9 @@ public:
 
     /// A version of `get_image_info()` that stores the value in a span of
     /// untyped bytes. `data` must be at least `datatype.size()` bytes, and
-    /// only that many are written. If it is smaller, debug builds assert and
-    /// release builds set an error and return `false` without writing.
+    /// only that many are written. A smaller span is a contract violation: by
+    /// default it aborts, and if contract assertions are not enforced, it
+    /// sets an error and returns `false` without writing.
     ///
     /// @version 3.3
     bool get_image_info(ustring filename, int subimage, int miplevel,
@@ -808,21 +809,23 @@ public:
                         span<std::byte> data);
 
     /// A convenience version of `get_image_info()` taking a typed span. The
-    /// element type `T` must match the basetype of `datatype`.
+    /// element type `T` must match the basetype of `datatype` (a mismatch is
+    /// a contract violation, which aborts by default).
     ///
     /// @version 3.3
     template<typename T>
     bool get_image_info(ustring filename, int subimage, int miplevel,
                         ustring dataname, TypeDesc datatype, span<T> data)
     {
-        OIIO_DASSERT(BaseTypeFromC<T>::value == datatype.basetype);
+        OIIO_CONTRACT_ASSERT(BaseTypeFromC<T>::value == datatype.basetype);
         return get_image_info(filename, subimage, miplevel, dataname, datatype,
                               OIIO::as_writable_bytes(data));
     }
 
     /// A convenience version of the `ImageHandle*` `get_image_info()` taking
     /// a typed span. The element type `T` must match the basetype of
-    /// `datatype`.
+    /// `datatype` (a mismatch is a contract violation, which aborts by
+    /// default).
     ///
     /// @version 3.3
     template<typename T>
@@ -830,7 +833,7 @@ public:
                         int miplevel, ustring dataname, TypeDesc datatype,
                         span<T> data)
     {
-        OIIO_DASSERT(BaseTypeFromC<T>::value == datatype.basetype);
+        OIIO_CONTRACT_ASSERT(BaseTypeFromC<T>::value == datatype.basetype);
         return get_image_info(file, thread_info, subimage, miplevel, dataname,
                               datatype, OIIO::as_writable_bytes(data));
     }

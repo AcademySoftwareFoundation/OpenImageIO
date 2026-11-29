@@ -549,9 +549,9 @@ test_get_image_info_span()
         OIIO_CHECK_ASSERT(buf.back() == unwritten);
     }
 
-#ifdef NDEBUG
-    // Too-small spans hit an OIIO_DASSERT, so only Release builds can test
-    // the error path.
+#if OIIO_ASSERTION_RESPONSE_DEFAULT == OIIO_ASSERTION_RESPONSE_IGNORE
+    // Too-small spans are contract violations, which abort unless contract
+    // assertions are ignored.
     {  // One byte too small: fails, writes nothing, error goes to the IC
         std::vector<std::byte> buf(int2.size() - 1, unwritten);
         const std::vector<std::byte> orig = buf;
@@ -623,9 +623,9 @@ test_attribute_span_size()
         OIIO_CHECK_EQUAL(got, 8);
     }
 
-#ifdef NDEBUG
-    // Too-small spans hit an OIIO_DASSERT, so only Release builds can test
-    // the error path.
+#if OIIO_ASSERTION_RESPONSE_DEFAULT == OIIO_ASSERTION_RESPONSE_IGNORE
+    // Too-small spans are contract violations, which abort unless contract
+    // assertions are ignored.
     {  // One byte too small: both fail, value unchanged, error goes to the IC
         int val = 9;
         std::vector<std::byte> in(TypeInt.size() - 1, unwritten);
