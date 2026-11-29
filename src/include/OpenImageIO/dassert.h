@@ -23,16 +23,16 @@
 // And three wrappers that signal the cost, which are selectively enabled
 // at build time by the OIIO_HARDENING control:
 //
-// - OIIO_HARDENING_ASSERT_FAST(cond) : "fast" checks that won't degrade
+// - OIIO_CONTRACT_ASSERT_FAST(cond) : "fast" checks that won't degrade
 //   performance (ok for Release builds).
-// - OIIO_HARDENING_ASSERT_EXTENSIVE(cond) : checks that could degrade
+// - OIIO_CONTRACT_ASSERT_EXTENSIVE(cond) : checks that could degrade
 //   performance (for Debug builds or deployment in security-senstive
 //   environments).
-// - OIIO_HARDENING_ASSERT_DEBUG(cond) : arbitrarily expensive checks, only
+// - OIIO_CONTRACT_ASSERT_DEBUG(cond) : arbitrarily expensive checks, only
 //   performed when hunting for a problem.
 //
 // Each of these has a "message" pair: OIIO_CONTRACT_ASSERT(cont,msg),
-// OIIO_HARDENING_ASSERT_FAST_MSG(cond,msg), etc., that allows a custom
+// OIIO_CONTRACT_ASSERT_FAST_MSG(cond,msg), etc., that allows a custom
 // message.
 //
 // A build-time CMake variable, OIIO_HARDENING, determines which level is
@@ -175,38 +175,55 @@
 
 // Macros to use to select whether or not to do a contract check, based on the
 // hardening level:
-// - OIIO_HARDENING_ASSERT_FAST : only checks contract for >= FAST hardening.
-// - OIIO_HARDENING_ASSERT_EXTENSIVE : only checks contract for >= EXTENSIVE.
-// - OIIO_HARDENING_ASSERT_DEBUG : only checks contract for DEBUG hardening.
+// - OIIO_CONTRACT_ASSERT_FAST : only checks contract for >= FAST hardening.
+// - OIIO_CONTRACT_ASSERT_EXTENSIVE : only checks contract for >= EXTENSIVE.
+// - OIIO_CONTRACT_ASSERT_DEBUG : only checks contract for DEBUG hardening.
 #if OIIO_HARDENING_DEFAULT >= OIIO_HARDENING_FAST
-#    define OIIO_HARDENING_ASSERT_FAST_MSG(condition, message) \
+#    define OIIO_CONTRACT_ASSERT_FAST_MSG(condition, message) \
         OIIO_CONTRACT_ASSERT_MSG(condition, message)
 #else
-#    define OIIO_HARDENING_ASSERT_FAST_MSG(...) (void)0
+#    define OIIO_CONTRACT_ASSERT_FAST_MSG(...) (void)0
 #endif
 
 #if OIIO_HARDENING_DEFAULT >= OIIO_HARDENING_EXTENSIVE
-#    define OIIO_HARDENING_ASSERT_EXTENSIVE_MSG(condition, message) \
+#    define OIIO_CONTRACT_ASSERT_EXTENSIVE_MSG(condition, message) \
         OIIO_CONTRACT_ASSERT_MSG(condition, message)
 #else
-#    define OIIO_HARDENING_ASSERT_EXTENSIVE_MSG(...) (void)0
+#    define OIIO_CONTRACT_ASSERT_EXTENSIVE_MSG(...) (void)0
 #endif
 
 #if OIIO_HARDENING_DEFAULT >= OIIO_HARDENING_DEBUG
-#    define OIIO_HARDENING_ASSERT_DEBUG_MSG(condition, message) \
+#    define OIIO_CONTRACT_ASSERT_DEBUG_MSG(condition, message) \
         OIIO_CONTRACT_ASSERT_MSG(condition, message)
 #else
-#    define OIIO_HARDENING_ASSERT_DEBUG_MSG(...) (void)0
+#    define OIIO_CONTRACT_ASSERT_DEBUG_MSG(...) (void)0
 #endif
 
-#define OIIO_HARDENING_ASSERT_NONE(condition) \
-    OIIO_HARDENING_ASSERT_NONE_MSG(condition, #condition)
+#define OIIO_CONTRACT_ASSERT_FAST(condition) \
+    OIIO_CONTRACT_ASSERT_FAST_MSG(condition, #condition)
+#define OIIO_CONTRACT_ASSERT_EXTENSIVE(condition) \
+    OIIO_CONTRACT_ASSERT_EXTENSIVE_MSG(condition, #condition)
+#define OIIO_CONTRACT_ASSERT_DEBUG(condition) \
+    OIIO_CONTRACT_ASSERT_DEBUG_MSG(condition, #condition)
+
+
+// OLD names -- for compatibility. For a whiel we used
+// OIIO_HARDENING_ASSET_*, but now we prefer OIIO_CONTRACT_ASSERT_*.
+// These are all DEPRECATED(3.3).
+#define OIIO_HARDENING_ASSERT_NONE(condition) (void)0
 #define OIIO_HARDENING_ASSERT_FAST(condition) \
-    OIIO_HARDENING_ASSERT_FAST_MSG(condition, #condition)
+    OIIO_CONTRACT_ASSERT_FAST_MSG(condition, #condition)
 #define OIIO_HARDENING_ASSERT_EXTENSIVE(condition) \
-    OIIO_HARDENING_ASSERT_EXTENSIVE_MSG(condition, #condition)
+    OIIO_CONTRACT_ASSERT_EXTENSIVE_MSG(condition, #condition)
 #define OIIO_HARDENING_ASSERT_DEBUG(condition) \
-    OIIO_HARDENING_ASSERT_DEBUG_MSG(condition, #condition)
+    OIIO_CONTRACT_ASSERT_DEBUG_MSG(condition, #condition)
+#define OIIO_HARDENING_ASSERT_NONE_MSG(condition, message) (void)0
+#define OIIO_HARDENING_ASSERT_FAST_MSG(condition, message) \
+    OIIO_CONTRACT_ASSERT_FAST_MSG(condition, message)
+#define OIIO_HARDENING_ASSERT_EXTENSIVE_MSG(condition, message) \
+    OIIO_CONTRACT_ASSERT_EXTENSIVE_MSG(condition, message)
+#define OIIO_HARDENING_ASSERT_DEBUG_MSG(condition, message) \
+    OIIO_CONTRACT_ASSERT_DEBUG_MSG(condition, message)
 
 
 OIIO_NAMESPACE_3_1_BEGIN
