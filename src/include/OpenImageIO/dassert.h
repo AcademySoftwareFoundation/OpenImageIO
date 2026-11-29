@@ -5,15 +5,67 @@
 
 #pragma once
 
-#include <cassert>
-#include <cstdio>
-#include <cstdlib>
-
-#include <OpenImageIO/oiioversion.h>
-#include <OpenImageIO/platform.h>
-
-
-
+//////////////////////////////////////////////////////////////////////////
+//
+// Assertion summary -- how to use
+//
+// Use assertions to enforce function contracts and other invariants.
+// Assertions in code are used to verify correctness of *code*, never to
+// validate input or runtime conditions. Failing a contract assertion will
+// generally terminate the program.
+//
+// *Contract assertions*
+//
+// - OIIO_CONTRACT_ASSERT(cond) : unconditional check resulting in a call to
+//   the contract violation handler and program termination if the condition
+//   is false. This is modeled after the C++26 contract_assert statement.
+//
+// And three wrappers that signal the cost, which are selectively enabled
+// at build time by the OIIO_HARDENING control:
+//
+// - OIIO_HARDENING_ASSERT_FAST(cond) : "fast" checks that won't degrade
+//   performance (ok for Release builds).
+// - OIIO_HARDENING_ASSERT_EXTENSIVE(cond) : checks that could degrade
+//   performance (for Debug builds or deployment in security-senstive
+//   environments).
+// - OIIO_HARDENING_ASSERT_DEBUG(cond) : arbitrarily expensive checks, only
+//   performed when hunting for a problem.
+//
+// Each of these has a "message" pair: OIIO_CONTRACT_ASSERT(cont,msg),
+// OIIO_HARDENING_ASSERT_FAST_MSG(cond,msg), etc., that allows a custom
+// message.
+//
+// A build-time CMake variable, OIIO_HARDENING, determines which level is
+// active. The default is 1 = FAST for Release builds. For Debug builds, the
+// default is 2 = EXTENSIVE (and may also be set this way for releases in more
+// security-sensitive environments).
+//
+// *Usage hints*
+//
+// - Checks that are per-pixel on performance-sensitive code paths should
+//   generally use EXTENSIVE -- even if cheap individually, they can add up if
+//   done on every value of an image.
+// - Most checks that are not performed per pixel in image-wide operations
+//   likely can use FAST.
+// - The most critical checks preventing memory access violations may use
+//   OIIO_CONTRACT_ASSERT directly.
+//
+// *Obsolete assertion types*
+//
+// - OIIO_DASSERT (debug only) and OIIO_ASSERT (print and exit for Debug,
+//   print only for Release) are considered obsolete. These are somewhat
+//   analogous to the old C/C++ assert() call. They don't call the contract
+//   violation handler, and don't have the "levels" that signal expense and
+//   can be throttled by build-time choices. In general, don't use this; favor
+//   the CONTRACT and HARDENING varieties.
+// - assert() is the old C/C++ version. Similar to OIIO_DASSERT, but
+//   a message formatting that can differ between platforms. Avoid.
+//
+// *What about static assertions?*
+//
+// YES, use C++ static_assert for compile-time checks. It's free (at runtime).
+//
+//
 // General resources about security and hardening for C++:
 //
 // https://best.openssf.org/Compiler-Hardening-Guides/Compiler-Options-Hardening-Guide-for-C-and-C++.html
@@ -26,6 +78,13 @@
 // https://en.cppreference.com/w/cpp/contract
 // https://en.cppreference.com/w/cpp/language/contracts
 
+
+#include <cassert>
+#include <cstdio>
+#include <cstdlib>
+
+#include <OpenImageIO/oiioversion.h>
+#include <OpenImageIO/platform.h>
 
 
 // Define hardening levels for OIIO: which checks should we do?
