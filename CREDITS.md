@@ -16,6 +16,7 @@ the project.
 * Alex Guirre
 * Alex Hughes
 * Alex Schworer
+* Alexander Julian Ty
 * Alexander Kuleshov
 * Alexander Murashko
 * Alexandre Gauthier
