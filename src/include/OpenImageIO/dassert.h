@@ -207,8 +207,8 @@
     OIIO_CONTRACT_ASSERT_DEBUG_MSG(condition, #condition)
 
 
-// OLD names -- for compatibility. For a whiel we used
-// OIIO_HARDENING_ASSET_*, but now we prefer OIIO_CONTRACT_ASSERT_*.
+// OLD names -- for compatibility. For a while we used
+// OIIO_HARDENING_ASSERT_*, but now we prefer OIIO_CONTRACT_ASSERT_*.
 // These are all DEPRECATED(3.3).
 #define OIIO_HARDENING_ASSERT_NONE(condition) (void)0
 #define OIIO_HARDENING_ASSERT_FAST(condition) \
@@ -288,8 +288,10 @@ OIIO_NAMESPACE_END
 #endif
 
 
-/// OIIO_STATIC_ASSERT(cond) is a wrapper around static_assert(cond).
+// OIIO_STATIC_ASSERT(cond) is a wrapper around static_assert(cond).
+// DEPRECATED(3.3) -- just use static_assert
 #define OIIO_STATIC_ASSERT(cond) static_assert(cond)
 
-/// Deprecated synonym:
+// Deprecated synonym:
+// DEPRECATED(3.3) -- just use static_assert
 #define OIIO_STATIC_ASSERT_MSG(cond, msg) static_assert(cond, msg)
