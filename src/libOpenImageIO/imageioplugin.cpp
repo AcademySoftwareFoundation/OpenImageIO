@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -484,6 +485,8 @@ pvt::catalog_all_plugins(std::string searchpath)
     for (const auto& dir : dirs) {
         std::vector<std::string> dir_entries;
         Filesystem::get_directory_entries(dir, dir_entries);
+        // Sort so that order doesn't depend on arbitrary order in filesystem.
+        std::sort(dir_entries.begin(), dir_entries.end());
         for (const auto& full_filename : dir_entries) {
             std::string leaf = Filesystem::filename(full_filename);
             size_t found     = leaf.find(pattern);
