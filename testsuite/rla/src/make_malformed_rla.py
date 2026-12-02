@@ -144,6 +144,12 @@ def main(outdir):
     # disagree by design. Must read cleanly rather than trip an assertion.
     write('field-rendered.rla', build([{'w': 8, 'h': 8, 'field_rendered': 1}]))
 
+    # Channel type 3 lies between CT_DWORD and CT_FLOAT but is not a valid
+    # type, so a range check alone does not reject it.
+    write('bad-colortype.rla', build([{'w': 8, 'h': 8, 'chan_type': 3}]))
+    write('bad-auxtype.rla',
+          build([{'w': 8, 'h': 8, 'naux': 1, 'aux_type': 3}]))
+
 
 if __name__ == '__main__':
     main(sys.argv[1] if len(sys.argv) > 1 else '.')
