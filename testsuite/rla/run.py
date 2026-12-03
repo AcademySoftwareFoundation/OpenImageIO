@@ -37,6 +37,9 @@ command += oiiotool("--info -a -v --hash src/subimage-loop.rla", failureok = Tru
 # Field-rendered images halve the height, so the scanline offset table has
 # more entries than there are scanlines. Reading must stay in bounds.
 command += oiiotool("--info -v --hash src/field-rendered.rla", failureok = True)
+# Channel types that are in range but not one of the defined values.
+command += oiiotool("--info src/bad-colortype.rla", failureok = True)
+command += oiiotool("--info src/bad-auxtype.rla", failureok = True)
 
 # Mixed per-channel formats: the writer's grouping of channels into color,
 # matte, and aux used to index past the end of channelformats.
