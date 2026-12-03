@@ -18,3 +18,4 @@ for f in files:
 
 # sYCC colr box on a 1-channel image must not run the 3-channel conversion
 command += oiiotool("src/sycc-1chan.jp2 --printstats")
+command += oiiotool("--info -v src/bomb-tiles.j2k")
