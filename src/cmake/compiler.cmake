@@ -648,12 +648,13 @@ endif ()
 # Explanation of levels:
 #  0 : do nothing, not recommended.
 #  1 : enable features that have no (or nearly no) performance impact,
-#      recommended default for optimized, shipping code.
+#      recommended default for optimized, shipping code (the default for
+#      release builds).
 #  2 : enable features that trade off performance for security, recommended
 #      for debugging or deploying in security-sensitive environments.
-#  3 : enable features that have a significant performance impact, to maximize
-#      finding bugs without regard to performance. Only recommended for
-#      debugging.
+#  3 : enable features that could have a significant performance impact, to
+#      maximize finding bugs without regard to performance. Only recommended
+#      for debugging, and the default for Debug builds.
 #
 # Some documentation:
 # https://best.openssf.org/Compiler-Hardening-Guides/Compiler-Options-Hardening-Guide-for-C-and-C++.html
@@ -665,7 +666,7 @@ endif ()
 # https://cheatsheetseries.owasp.org/cheatsheets/C-Based_Toolchain_Hardening_Cheat_Sheet.html
 
 if (${CMAKE_BUILD_TYPE} STREQUAL "Debug")
-    set (${PROJ_NAME}_HARDENING_DEFAULT 2)  # Extensive
+    set (${PROJ_NAME}_HARDENING_DEFAULT 3)  # Debug
 else ()
     set (${PROJ_NAME}_HARDENING_DEFAULT 1)  # Fast
 endif ()

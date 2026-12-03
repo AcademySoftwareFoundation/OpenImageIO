@@ -24,12 +24,11 @@
 // at build time by the OIIO_HARDENING control:
 //
 // - OIIO_CONTRACT_ASSERT_FAST(cond) : "fast" checks that won't degrade
-//   performance (ok for Release builds).
+//   performance (default for Release builds).
 // - OIIO_CONTRACT_ASSERT_EXTENSIVE(cond) : checks that could degrade
-//   performance (for Debug builds or deployment in security-senstive
-//   environments).
-// - OIIO_CONTRACT_ASSERT_DEBUG(cond) : arbitrarily expensive checks, only
-//   performed when hunting for a problem.
+//   performance (for deployment in security-senstive environments).
+// - OIIO_CONTRACT_ASSERT_DEBUG(cond) : arbitrarily expensive checks,
+//   appropriate for DEBUG builds.
 //
 // Each of these has a "message" pair: OIIO_CONTRACT_ASSERT(cont,msg),
 // OIIO_CONTRACT_ASSERT_FAST_MSG(cond,msg), etc., that allows a custom
@@ -37,7 +36,7 @@
 //
 // A build-time CMake variable, OIIO_HARDENING, determines which level is
 // active. The default is 1 = FAST for Release builds. For Debug builds, the
-// default is 2 = EXTENSIVE (and may also be set this way for releases in more
+// default is 3 = DEBUG (and may also be set this way for releases in more
 // security-sensitive environments).
 //
 // *Usage hints*
@@ -65,6 +64,8 @@
 //
 // YES, use C++ static_assert for compile-time checks. It's free (at runtime).
 //
+// Don't use the obsolete OIIO_STATIC_ASSERT, it's a pre-C++11 macro.
+// Today, it is equivalent to static_assert, so just use that directly.
 //
 // General resources about security and hardening for C++:
 //
