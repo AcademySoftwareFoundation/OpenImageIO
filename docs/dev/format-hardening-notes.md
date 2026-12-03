@@ -1,4 +1,11 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!-- Copyright Contributors to the OpenImageIO Project. -->
+
 # Per-format notes from the 2026 audit
+
+Maintained by the `oiio-input-security-audit` agent skill
+(`.agents/skills/oiio-input-security-audit/SKILL.md`), which reads it
+during audits and updates it after each fix. Humans may edit it too.
 
 What each reader needed, and which checks are deliberately N/A. Formats are
 grouped by CLASS: how the reader is built, which decides how the audit is
@@ -163,7 +170,7 @@ Glue-check only; log library internals as deferrals.
 ## Class D. Container of other readers, or no file input
 
 - ico: C2 on embedded-PNG path; DIB path capped 256x256.
-- null: filename-query args unvalidated (see bug-catalog A6).
+- null: filename-query args unvalidated (see bug catalog A6).
 - term: output-only, no ImageInput: N/A by construction.
 
 ## Shared decoders (audit units of their own)
