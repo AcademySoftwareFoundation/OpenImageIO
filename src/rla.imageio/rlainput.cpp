@@ -291,15 +291,15 @@ RLAInput::seek_subimage(int subimage, int miplevel)
     // Now m_rla holds the header of the requested subimage.  Examine it
     // to fill out our ImageSpec.
 
-    if (m_rla.ColorChannelType < 0 || m_rla.ColorChannelType > CT_FLOAT) {
+    if (!rla_valid_channel_type(m_rla.ColorChannelType)) {
         errorfmt("Illegal color channel type: {}", m_rla.ColorChannelType);
         return false;
     }
-    if (m_rla.MatteChannelType < 0 || m_rla.MatteChannelType > CT_FLOAT) {
+    if (!rla_valid_channel_type(m_rla.MatteChannelType)) {
         errorfmt("Illegal matte channel type: {}", m_rla.MatteChannelType);
         return false;
     }
-    if (m_rla.AuxChannelType < 0 || m_rla.AuxChannelType > CT_FLOAT) {
+    if (!rla_valid_channel_type(m_rla.AuxChannelType)) {
         errorfmt("Illegal auxiliary channel type: {}", m_rla.AuxChannelType);
         return false;
     }
@@ -809,17 +809,15 @@ RLAInput::get_channel_typedesc(short chan_type, short chan_bits)
             case 2: return TypeDesc::UINT16;
             case 3:
             case 4: return TypeDesc::UINT32;
-            default: OIIO_ASSERT(!"Invalid colour channel type");
+            default: return TypeUnknown;
             }
         } else
             return TypeDesc::UINT8;
     case CT_WORD: return TypeDesc::UINT16;
     case CT_DWORD: return TypeDesc::UINT32;
     case CT_FLOAT: return TypeDesc::FLOAT;
-    default: OIIO_ASSERT(!"Invalid colour channel type");
+    default: return TypeUnknown;
     }
-    // shut up compiler
-    return TypeDesc::UINT8;
 }
 
 OIIO_PLUGIN_NAMESPACE_END

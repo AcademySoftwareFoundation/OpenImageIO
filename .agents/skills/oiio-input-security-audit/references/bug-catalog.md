@@ -209,6 +209,16 @@ paths, step by 64-bit offsets and clamp partial edge tiles.
 bounds check (exif `tiff_data_size`). Find tables with -1/0 "unknown" returns
 and every caller that multiplies the result.
 
+### B6. Range test on a sparse enum
+`v < 0 || v > LAST` lets the gaps through when the enum is not contiguous,
+and the unlisted value then hits a `default:` that asserts or falls back.
+- Find: range tests against an enum's last member; then check the enum for
+  gaps (`= 4` after `= 2`).
+- Fix: test membership explicitly; have the mapping's `default:` return a
+  "bad" value (e.g. `TypeUnknown`), not `OIIO_ASSERT`.
+- Seen: rla `ColorChannelType` etc. checked `<= CT_FLOAT` (4), so type 3
+  reached `OIIO_ASSERT` in `get_channel_typedesc`.
+
 
 ## C. Library and IO return handling
 
