@@ -231,6 +231,17 @@ def test_nmiplevels():
         print(" ", f, "nmiplevels:", buf.nmiplevels)
 
 
+# Test that get_pixels rejects an UNKNOWN format with a ValueError.
+def test_get_pixels_unknown():
+    print("\nTesting get_pixels with UNKNOWN format")
+    buf = oiio.ImageBuf(oiio.ImageSpec(4, 4, 3, oiio.FLOAT))
+    try:
+        buf.get_pixels(oiio.UNKNOWN)
+        print("  get_pixels(UNKNOWN) was NOT rejected")
+    except ValueError:
+        print("  get_pixels(UNKNOWN) rejected with ValueError")
+
+
 ######################################################################
 # main test starts here
 
@@ -358,6 +369,7 @@ try:
     test_repr_png ()
     test_outofrange_subimage_miplevel ()
     test_nmiplevels()
+    test_get_pixels_unknown()
 
     print ("\nDone.")
 except Exception as detail:

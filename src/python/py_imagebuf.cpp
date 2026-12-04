@@ -172,7 +172,11 @@ py::object
 ImageBuf_get_pixels(const ImageBuf& buf, TypeDesc format, ROI roi = ROI::All())
 {
     // Allocate our own temp buffer and try to read the image into it.
-    // If the read fails, return None.
+    // If the read fails, return None. An UNKNOWN format is a usage error,
+    // so raise ValueError rather than silently returning None.
+    if (format.basetype == TypeDesc::UNKNOWN)
+        throw std::invalid_argument(
+            "get_pixels: requested format may not be UNKNOWN");
     if (!roi.defined())
         roi = buf.roi();
     roi.chend = std::min(roi.chend, buf.nchannels());
