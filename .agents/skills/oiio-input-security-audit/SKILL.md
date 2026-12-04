@@ -12,10 +12,10 @@ around it. Keep this skill current: see "Feeding new lessons back" at the end.
 
 Companion files (read on demand):
 
-- `references/bug-catalog.md` - the bug classes to hunt, with grep recipes
-  and real examples. Read this before the census.
-- `references/format-notes.md` - what each format needed last time, and
-  formats where a check is deliberately N/A. Read the row for your target.
+- `docs/dev/format-hardening-bug-catalog.md` - the bug classes to hunt, with
+  grep recipes and real examples. Read this before the census.
+- `docs/dev/format-hardening-notes.md` - what each format needed last time,
+  and formats where a check is deliberately N/A. Read the row for your target.
 - `docs/dev/fuzzing.md` - fuzz harness, corpus seeding, crash repro.
 - `docs/dev/format-hardening-deferrals.md` - log of findings spotted but
   deliberately not fixed. Check it first (may already be known); append to it.
@@ -48,15 +48,15 @@ The skill takes a target spec from the user. Resolve it first:
 - **All**: enumerate with `ls -d src/*.imageio` plus the shared decoders
   (`exif.cpp`, `xmp.cpp`, `icc.cpp` in `src/libOpenImageIO/`). Skip `term`
   (output only). Priority is the maintainer's call (user impact, not reader
-  class; classes in `references/format-notes.md` describe architecture and
-  audit method only): ask, or take an explicit list. For a re-audit, favor
-  formats whose reader changed since the last audit:
-  `git log --since=<date> -- src/<fmt>.imageio`, and formats added
-  after the audit (not in format-notes.md at all: audit those first, full
+  class; classes in `docs/dev/format-hardening-notes.md` describe
+  architecture and audit method only): ask, or take an explicit list. For a
+  re-audit, favor formats whose reader changed since the last audit:
+  `git log --since=<date> -- src/<fmt>.imageio`, and formats added after the
+  audit (not in format-hardening-notes.md at all: audit those first, full
   checklist).
 - **A shared decoder** (exif/xmp/icc): its own unit; see Delivery.
 - **A bug class instead of a format** ("sweep for misaligned loads"): run that
-  one bug-catalog entry's grep recipe across all readers rather than the
+  one bug catalog entry's grep recipe across all readers rather than the
   full per-format procedure.
 
 For multiple units: run the preflight for all, then one unit at a time through
@@ -64,8 +64,8 @@ steps 2-8, each ending in its own commit(s). Do not interleave edits across
 formats. For "all", farm "already-hardened, just verify/add seed" units to
 subagents per "Division of labor", keep the strongest-model hunt for
 unfamiliar or complex parsers, and finish with a summary table (unit x
-C1-C10 outcome) plus any new deferral rows. Update format-notes.md rows for
-every unit touched.
+C1-C10 outcome) plus any new deferral rows. Update format-hardening-notes.md
+rows for every unit touched.
 
 ## Design rules (decided, do not relitigate)
 
@@ -111,15 +111,16 @@ every unit touched.
 ## Procedure
 
 1. **Preflight.** Read the deferral log rows for the target. Read the target
-   row in `references/format-notes.md`. Check open PRs/issues for the same
-   plugin (some audits were gated on in-review PRs; do not collide).
+   row in `docs/dev/format-hardening-notes.md`. Check open PRs/issues for
+   the same plugin (some audits were gated on in-review PRs; do not collide).
    Use a branch per concern (see "Delivery").
 2. **Census, targeted not wholesale.** Do not read a 40-80 KB reader end to
-   end. Use the grep recipes in `references/bug-catalog.md` to list: header
-   fields feeding allocation/loops/offsets; every library call; every ptr+len
-   hand-off; every metadata blob parse; every `read`/`memcpy`/`resize`/
-   `reserve`/`alloca`. Then read only those functions.
-3. **Hunt.** Work through the bug-catalog classes against the census. The
+   end. Use the grep recipes in `docs/dev/format-hardening-bug-catalog.md`
+   to list: header fields feeding allocation/loops/offsets; every library
+   call; every ptr+len hand-off; every metadata blob parse; every
+   `read`/`memcpy`/`resize`/`reserve`/`alloca`. Then read only those
+   functions.
+3. **Hunt.** Work through the bug catalog classes against the census. The
    subtle bugs are in the intermediate math and in "already checked" paths:
    do not accept "already hardened" without reading the arithmetic.
 4. **Reproduce before fixing** when feasible: craft a minimal malformed file
@@ -220,9 +221,9 @@ Fixture gotchas:
 
 When an audit, fuzz crash, security report, GitHub issue, or ad-hoc
 investigation reveals a reader flaw -- a flaw class not in
-`references/bug-catalog.md`, a new format or instance of an existing class, or
-a mistake in this procedure -- run these steps even if you only fixed the one
-bug and never ran a full audit:
+`docs/dev/format-hardening-bug-catalog.md`, a new format or instance of an
+existing class, or a mistake in this procedure -- run these steps even if
+you only fixed the one bug and never ran a full audit:
 
 Steps 1-5 update reference files, not this SKILL.md, so they go in the same
 PR as the fix that taught the lesson -- the lesson and its evidence stay
@@ -233,7 +234,7 @@ into a separate branch.
    shape, one real example (commit/PR). Keep entries short.
 2. If it implies a new check, add it to the C-list above (renumber nothing;
    append C11, ...) and a hazard class if a new fixture type is needed.
-3. Update the format's row in `references/format-notes.md`.
+3. Update the format's row in `docs/dev/format-hardening-notes.md`.
 4. Log unfixed findings in `docs/dev/format-hardening-deferrals.md`.
 5. After fixing a flaw class in one place, grep the other readers for the same
    pattern before closing the task. Cross-format sweeps found real bugs

@@ -1,10 +1,17 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!-- Copyright Contributors to the OpenImageIO Project. -->
+
 # Bug catalog for OIIO input readers
+
+Maintained by the `oiio-input-security-audit` agent skill
+(`.agents/skills/oiio-input-security-audit/SKILL.md`), which reads it
+during audits and updates it after each fix. Humans may edit it too.
 
 Each entry: pattern, how to find it, fix shape, a real example. Grep from the
 repo root; narrow to the plugin dir under audit.
 
-Append new classes at the end of their section (see SKILL.md "Feeding new
-lessons back"). Keep entries short.
+Append new classes at the end of their section (see "Feeding new lessons
+back" in SKILL.md). Keep entries short.
 
 
 ## A. Size, extent, and allocation
