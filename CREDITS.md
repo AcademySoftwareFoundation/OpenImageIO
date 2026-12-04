@@ -17,6 +17,7 @@ the project.
 * Alex Guirre
 * Alex Hughes
 * Alex Schworer
+* Alexander Julian Ty
 * Alexander Kuleshov
 * Alexander Murashko
 * Alexandre Gauthier
@@ -191,6 +192,7 @@ the project.
 * Merwan Achibet
 * Michael Cho
 * Michael Oliver
+* Michal Fapso
 * Michel Lerenard
 * Michel Normand
 * Mikael Sundell
@@ -230,6 +232,7 @@ the project.
 * Puneet Jain
 * Qi-fly
 * Radu Arjocu
+* Rafat Hossain
 * Ramon Montoya
 * Ray Molenkamp
 * Rémi Achard
