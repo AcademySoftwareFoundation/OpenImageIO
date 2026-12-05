@@ -76,7 +76,6 @@ OIIO_NAMESPACE_3_1_BEGIN
 ///     ParamValue A("foo", 42);           // single int
 ///     ParamValue B("foo", 42.0f);        // single float
 ///     ParamValue C("foo", "forty two");  // single string
-
 class OIIO_UTIL_API ParamValue {
 public:
     /// Interpolation types
