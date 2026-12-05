@@ -185,9 +185,12 @@ protected:
     std::array<ImageSlot, 2> m_slots;
     Wipe m_wipe;
     DiffMode m_diff_mode = DiffMode::Off;
-    // FLIP error map texture (FlipDiff mode), shown when valid.
+    // FLIP error map texture (FlipDiff mode), shown when valid, and the
+    // image pixel window it covers.
     GLuint m_flipdiff_tex = 0;
     bool m_flipdiff_valid = false;
+    int m_flipdiff_x      = 0;
+    int m_flipdiff_y      = 0;
     int m_flipdiff_width  = 0;
     int m_flipdiff_height = 0;
     bool m_mouse_activation;  ///< Can we expect the window to be activated by mouse?
