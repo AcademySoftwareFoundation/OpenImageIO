@@ -998,7 +998,8 @@ public:
     }
 
     /// Base case of get_pixels: read into an image_span of generic bytes. The
-    /// requested data type is supplied by `format`.
+    /// requested data type is supplied by `format`. Passing an UNKNOWN
+    /// `format` is an error: it sets an error message and returns false.
     bool get_pixels(ROI roi, TypeDesc format,
                     const image_span<std::byte>& buffer) const;
 
@@ -1054,7 +1055,8 @@ public:
 
 #ifndef OIIO_DOXYGEN
     /// Base case of get_pixels: read into a span of generic bytes. The
-    /// requested data type is supplied by `format`.
+    /// requested data type is supplied by `format`. Passing an UNKNOWN
+    /// `format` is an error: it sets an error message and returns false.
     bool get_pixels(ROI roi, TypeDesc format, span<std::byte> buffer,
                     void* buforigin = nullptr, stride_t xstride = AutoStride,
                     stride_t ystride = AutoStride,

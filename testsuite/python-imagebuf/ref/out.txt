@@ -263,6 +263,9 @@ Testing the number of miplevels
   ../common/textures/grid.tx nmiplevels: 11
   ../common/tahoe-tiny.tif nmiplevels: 1
 
+Testing get_pixels with UNKNOWN format
+  get_pixels(UNKNOWN) rejected with ValueError
+
 Done.
 Comparing "out.tif" and "ref/out.tif"
 PASS

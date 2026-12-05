@@ -13,6 +13,7 @@
 #include <OpenImageIO/parallel.h>
 #include <OpenImageIO/unittest.h>
 
+#include <algorithm>
 #include <iostream>
 
 using namespace OIIO;
@@ -437,6 +438,21 @@ test_set_get_pixels()
     float retrieved[2 * 2 * nchans] = { 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9 };
     A.get_pixels(ROI(1, 3, 1, 3, 0, 1), make_span(retrieved));
     OIIO_CHECK_ASSERT(0 == memcmp(retrieved, newdata, 2 * 2 * nchans));
+
+    // Requesting an UNKNOWN format (including an UNKNOWN basetype with an
+    // aggregate set) is an error, and must not write into the buffer.
+    for (TypeDesc unk :
+         { TypeUnknown, TypeDesc(TypeDesc::UNKNOWN, TypeDesc::VEC3) }) {
+        std::byte rawbuf[sizeof(retrieved)];
+        std::fill(std::begin(rawbuf), std::end(rawbuf), std::byte { 0x5a });
+        OIIO_CHECK_ASSERT(
+            !A.get_pixels(ROI(1, 3, 1, 3, 0, 1), unk, make_span(rawbuf)));
+        OIIO_CHECK_ASSERT(A.has_error());
+        (void)A.geterror();
+        OIIO_CHECK_ASSERT(
+            std::all_of(std::begin(rawbuf), std::end(rawbuf),
+                        [](std::byte b) { return b == std::byte { 0x5a }; }));
+    }
 }
 
 

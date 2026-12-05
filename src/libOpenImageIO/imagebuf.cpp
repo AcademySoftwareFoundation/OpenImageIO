@@ -2747,6 +2747,10 @@ ImageBuf::get_pixels(ROI roi, TypeDesc format, span<std::byte> buffer,
                      void* buforigin, stride_t xstride, stride_t ystride,
                      stride_t zstride) const
 {
+    if (format.basetype == TypeDesc::UNKNOWN) {
+        errorfmt("get_pixels: requested format may not be UNKNOWN");
+        return false;
+    }
     if (!roi.defined())
         roi = this->roi();
     roi.chend = std::min(roi.chend, nchannels());
