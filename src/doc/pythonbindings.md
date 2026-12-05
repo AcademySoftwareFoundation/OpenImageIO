@@ -2117,7 +2117,8 @@ the image and returns them as an array of values with type specified by
 As with the ImageInput read functions, the return value is a NumPy
 `ndarray` containing data elements indexed as `[y][x][channel]` for
 normal 2D images, or for 3D volumetric images, as `[z][y][x][channel]`).
-Returns `True` upon success, `False` upon failure.
+Returns `None` upon failure. Passing `oiio.UNKNOWN` as the `format` raises
+a `ValueError`.
 
 Example:
 

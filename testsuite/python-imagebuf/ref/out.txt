@@ -245,6 +245,9 @@ Testing error handling for out-of-range subimage, miplevel
   tahoe-tiny.tif subimage 0 mip 0: True 
   tahoe-tiny.tif subimage 0 mip 1: False Could not seek to subimage=0 miplevel=1
 
+Testing get_pixels with UNKNOWN format
+  get_pixels(UNKNOWN) rejected with ValueError
+
 Done.
 Comparing "out.tif" and "ref/out.tif"
 PASS
