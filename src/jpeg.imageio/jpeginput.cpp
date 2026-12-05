@@ -95,8 +95,8 @@ is_iso_gainmap_marker(jpeg_saved_marker_ptr marker)
 // libjpeg distribution.
 
 
-static void
-my_error_exit(j_common_ptr cinfo)
+void
+JpgInput::my_error_exit(j_common_ptr cinfo)
 {
     /* cinfo->err really points to a my_error_mgr struct, so coerce pointer */
     JpgInput::my_error_ptr myerr = (JpgInput::my_error_ptr)cinfo->err;
@@ -111,8 +111,8 @@ my_error_exit(j_common_ptr cinfo)
 
 
 
-static void
-my_output_message(j_common_ptr cinfo)
+void
+JpgInput::my_output_message(j_common_ptr cinfo)
 {
     JpgInput::my_error_ptr myerr = (JpgInput::my_error_ptr)cinfo->err;
     OIIO_ASSERT(myerr);

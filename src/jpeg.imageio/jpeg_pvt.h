@@ -90,6 +90,10 @@ public:
     };
     typedef struct my_error_mgr* my_error_ptr;
 
+    // libjpeg error callbacks, which call jpegerror()
+    static void my_error_exit(j_common_ptr cinfo);
+    static void my_output_message(j_common_ptr cinfo);
+
     // Called by my_error_exit
     void jpegerror(my_error_ptr myerr, bool fatal = false);
 
