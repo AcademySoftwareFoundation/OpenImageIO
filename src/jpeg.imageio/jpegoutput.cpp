@@ -44,17 +44,35 @@ public:
     bool close() override;
     bool copy_image(ImageInput* in) override;
 
+    const std::string& filename() const { return m_filename; }
+    struct my_error_mgr {
+        struct jpeg_error_mgr pub; /* "public" fields */
+        jmp_buf setjmp_buffer;     /* for return to caller */
+        JpgOutput* jpgoutput;      /* back pointer to *this */
+    };
+    typedef struct my_error_mgr* my_error_ptr;
+
+    // libjpeg error callbacks, which call jpegerror()
+    static void my_error_exit(j_common_ptr cinfo);
+    static void my_output_message(j_common_ptr cinfo);
+
+    // Called by my_error_exit
+    void jpegerror(my_error_ptr myerr, bool fatal = false);
+
 private:
     std::string m_filename;
     unsigned int m_dither;
     int m_next_scanline;  // Which scanline is the next to write?
     std::vector<unsigned char> m_scratch;
+    bool m_fatalerr;     // JPEG writer hit a fatal error
+    bool m_comp_create;  // Have we created the compressor?
     struct jpeg_compress_struct m_cinfo;
-    struct jpeg_error_mgr c_jerr;
+    my_error_mgr m_jerr;
     jvirt_barray_ptr* m_copy_coeffs;
     struct jpeg_decompress_struct* m_copy_decompressor;
 
     // m_outbuffer/m_outsize are used for jpeg-to-memory
+    bool m_mem_dest            = false;  // jpeg_mem_dest() owns m_outbuffer
     unsigned char* m_outbuffer = nullptr;
 #if OIIO_JPEG_LIB_VERSION >= 94
     // libjpeg switched jpeg_mem_dest() from accepting a `unsigned long*`
@@ -80,8 +98,12 @@ private:
 
     void init(void)
     {
+        m_fatalerr          = false;
+        m_comp_create       = false;
         m_copy_coeffs       = NULL;
         m_copy_decompressor = NULL;
+        m_jerr.jpgoutput    = this;
+        m_mem_dest          = false;
 #if defined(USE_UHDR)
         m_write_uhdr = false;
         m_uhdr_pixels.clear();
@@ -99,6 +121,51 @@ private:
             m_outbuffer = nullptr;
         }
         m_outsize = 0;
+    }
+
+    // Run libjpeg calls in f, returning false if libjpeg reports a fatal
+    // error. my_error_exit longjmps back here, so f must not hold any object
+    // with a nontrivial destructor while it calls into libjpeg.
+    template<class F> bool jpeg_call(F&& f)
+    {
+        if (m_fatalerr)
+            return false;
+        if (setjmp(m_jerr.setjmp_buffer))
+            return false;  // jpegerror() already cleaned up
+        f();
+        return true;
+    }
+
+    void destroy_compress()
+    {
+        if (m_comp_create) {
+            // The mem destination only publishes its (possibly reallocated)
+            // buffer to m_outbuffer in term_destination, which an aborted
+            // write never reached; without this, clear_outbuffer() would
+            // free a stale pointer.
+            if (m_mem_dest)
+                m_cinfo.dest->term_destination(&m_cinfo);
+            jpeg_destroy_compress(&m_cinfo);
+            m_comp_create = false;
+        }
+    }
+
+    bool write_marker(int marker, const void* data, size_t len)
+    {
+        // jpeg_write_marker takes an unsigned int, and its own overflow error
+        // is just "Bogus marker length".
+        if (len > 65533) {
+            errorfmt(
+                "JPEG metadata block of {} bytes exceeds 65533 bytes (\"{}\")",
+                len, filename());
+            m_fatalerr = true;
+            destroy_compress();
+            return false;
+        }
+        return jpeg_call([&]() {
+            jpeg_write_marker(&m_cinfo, marker, (const JOCTET*)data,
+                              (unsigned int)len);
+        });
     }
 
     void set_subsampling(const int components[])
@@ -155,6 +222,59 @@ static std::set<std::string> metadata_exclude {
     "ResolutionUnit", "Orientation", "ImageDescription"
 };
 
+// For explanations of the error handling, see the "example.c" in the
+// libjpeg distribution.
+
+
+void
+JpgOutput::my_error_exit(j_common_ptr cinfo)
+{
+    /* cinfo->err really points to a my_error_mgr struct, so coerce pointer */
+    JpgOutput::my_error_ptr myerr = (JpgOutput::my_error_ptr)cinfo->err;
+    OIIO_ASSERT(myerr);
+
+    if (myerr->jpgoutput)
+        myerr->jpgoutput->jpegerror(myerr, true);
+
+    /* Return control to the setjmp point */
+    longjmp(myerr->setjmp_buffer, 1);
+}
+
+
+
+void
+JpgOutput::my_output_message(j_common_ptr cinfo)
+{
+    JpgOutput::my_error_ptr myerr = (JpgOutput::my_error_ptr)cinfo->err;
+    OIIO_ASSERT(myerr);
+
+    if (myerr->jpgoutput)
+        myerr->jpgoutput->jpegerror(myerr, false);
+
+    // This function is called only for non-fatal problems, so we don't
+    // need to do the longjmp.
+}
+
+
+
+void
+JpgOutput::jpegerror(my_error_ptr /*myerr*/, bool fatal)
+{
+    // Send the error message to the ImageOutput
+    char errbuf[JMSG_LENGTH_MAX] = "";
+    (*m_cinfo.err->format_message)((j_common_ptr)&m_cinfo, errbuf);
+    errorfmt("JPEG error: {} (\"{}\")", errbuf, filename());
+
+    // Shut it down and clean it up. Unlike the reader, don't close() here,
+    // so that the caller's close() still reports the failure.
+    if (fatal) {
+        m_fatalerr = true;
+        destroy_compress();
+    }
+}
+
+
+
 bool
 JpgOutput::open(const std::string& name, const ImageSpec& newspec,
                 OpenMode mode)
@@ -189,15 +309,29 @@ JpgOutput::open(const std::string& name, const ImageSpec& newspec,
     }
 #endif
 
-    m_cinfo.err = jpeg_std_error(&c_jerr);  // set error handler
-    jpeg_create_compress(&m_cinfo);         // create compressor
+    // Set up the normal JPEG error routines, then override error_exit and
+    // output_message so we intercept all the errors.
+    m_cinfo.err               = jpeg_std_error((jpeg_error_mgr*)&m_jerr);
+    m_jerr.pub.error_exit     = my_error_exit;
+    m_jerr.pub.output_message = my_output_message;
     Filesystem::IOProxy* m_io = ioproxy();
-    if (!strcmp(m_io->proxytype(), "file")) {
-        auto fd = reinterpret_cast<Filesystem::IOFile*>(m_io)->handle();
-        jpeg_stdio_dest(&m_cinfo, fd);  // set output stream
-    } else {
+    FILE* fd                  = nullptr;
+    if (!strcmp(m_io->proxytype(), "file"))
+        fd = reinterpret_cast<Filesystem::IOFile*>(m_io)->handle();
+    else
         clear_outbuffer();
-        jpeg_mem_dest(&m_cinfo, &m_outbuffer, &m_outsize);
+    if (!jpeg_call([&]() {
+            jpeg_create_compress(&m_cinfo);
+            m_comp_create = true;
+            if (fd)
+                jpeg_stdio_dest(&m_cinfo, fd);
+            else {
+                jpeg_mem_dest(&m_cinfo, &m_outbuffer, &m_outsize);
+                m_mem_dest = true;
+            }
+        })) {
+        close();
+        return false;
     }
 
     // Set image and compression parameters
@@ -232,54 +366,59 @@ JpgOutput::open(const std::string& name, const ImageSpec& newspec,
 
     m_cinfo.write_JFIF_header = TRUE;
 
+    bool ok = true;
     if (m_copy_coeffs) {
         // Back door for copy()
-        jpeg_copy_critical_parameters(m_copy_decompressor, &m_cinfo);
-        DBG std::cout << "out open: copy_critical_parameters\n";
-        jpeg_write_coefficients(&m_cinfo, m_copy_coeffs);
-        DBG std::cout << "out open: write_coefficients\n";
+        ok = jpeg_call([&]() {
+            jpeg_copy_critical_parameters(m_copy_decompressor, &m_cinfo);
+            jpeg_write_coefficients(&m_cinfo, m_copy_coeffs);
+        });
     } else {
         // normal write of scanlines
-        jpeg_set_defaults(&m_cinfo);  // default compression
+        ok = jpeg_call([&]() { jpeg_set_defaults(&m_cinfo); });
         // Careful -- jpeg_set_defaults overwrites density
         resmeta_to_density();
-        DBG std::cout << "out open: set_defaults\n";
 
-        auto compqual = m_spec.decode_compression_metadata("jpeg", 98);
-        if (Strutil::iequals(compqual.first, "jpeg"))
-            jpeg_set_quality(&m_cinfo, clamp(compqual.second, 1, 100), TRUE);
-        else
-            jpeg_set_quality(&m_cinfo, 98, TRUE);  // not jpeg? default qual
-
+        auto compqual          = m_spec.decode_compression_metadata("jpeg", 98);
+        int quality            = Strutil::iequals(compqual.first, "jpeg")
+                                     ? clamp(compqual.second, 1, 100)
+                                     : 98;  // not jpeg? default qual
+        const int* subsampling = nullptr;
         if (m_cinfo.input_components == 3) {
-            std::string subsampling = m_spec.get_string_attribute(
-                JPEG_SUBSAMPLING_ATTR);
-            if (subsampling == JPEG_444_STR)
-                set_subsampling(JPEG_444_COMP);
-            else if (subsampling == JPEG_422_STR)
-                set_subsampling(JPEG_422_COMP);
-            else if (subsampling == JPEG_420_STR)
-                set_subsampling(JPEG_420_COMP);
-            else if (subsampling == JPEG_411_STR)
-                set_subsampling(JPEG_411_COMP);
+            std::string ss = m_spec.get_string_attribute(JPEG_SUBSAMPLING_ATTR);
+            if (ss == JPEG_444_STR)
+                subsampling = JPEG_444_COMP;
+            else if (ss == JPEG_422_STR)
+                subsampling = JPEG_422_COMP;
+            else if (ss == JPEG_420_STR)
+                subsampling = JPEG_420_COMP;
+            else if (ss == JPEG_411_STR)
+                subsampling = JPEG_411_COMP;
         }
-        DBG std::cout << "out open: set_colorspace\n";
-
         // Save as a progressive jpeg if requested by the user
-        if (m_spec.get_int_attribute("jpeg:progressive")) {
-            jpeg_simple_progression(&m_cinfo);
-        }
+        bool progressive = m_spec.get_int_attribute("jpeg:progressive");
 
-        jpeg_start_compress(&m_cinfo, TRUE);  // start working
-        DBG std::cout << "out open: start_compress\n";
+        ok = ok && jpeg_call([&]() {
+                 jpeg_set_quality(&m_cinfo, quality, TRUE);
+                 if (subsampling)
+                     set_subsampling(subsampling);
+                 if (progressive)
+                     jpeg_simple_progression(&m_cinfo);
+                 jpeg_start_compress(&m_cinfo, TRUE);
+             });
+    }
+    if (!ok) {
+        close();
+        return false;
     }
     m_next_scanline = 0;  // next scanline we'll write
 
     // Write JPEG comment, if sent an 'ImageDescription'
     std::string comment = m_spec.get_string_attribute("ImageDescription");
-    if (comment.size()) {
-        jpeg_write_marker(&m_cinfo, JPEG_COM, (JOCTET*)comment.c_str(),
-                          comment.size() + 1);
+    if (comment.size()
+        && !write_marker(JPEG_COM, comment.c_str(), comment.size() + 1)) {
+        close();
+        return false;
     }
 
     // Write other metadata as JPEG comments if requested
@@ -307,8 +446,10 @@ JpgOutput::open(const std::string& name, const ImageSpec& newspec,
                     continue;  // Suppress format-specific metadata
             }
             auto data = p.name().string() + ":" + p.get_string();
-            jpeg_write_marker(&m_cinfo, JPEG_COM, (JOCTET*)data.c_str(),
-                              data.size());
+            if (!write_marker(JPEG_COM, data.c_str(), data.size())) {
+                close();
+                return false;
+            }
         }
     }
 
@@ -326,8 +467,10 @@ JpgOutput::open(const std::string& name, const ImageSpec& newspec,
     exif.push_back(0);
     exif.push_back(0);
     encode_exif(m_spec, exif);
-    jpeg_write_marker(&m_cinfo, JPEG_APP0 + 1, (JOCTET*)exif.data(),
-                      exif.size());
+    if (!write_marker(JPEG_APP0 + 1, exif.data(), exif.size())) {
+        close();
+        return false;
+    }
 
     // Write IPTC IIM metadata tags, if we have anything
     std::vector<char> iptc;
@@ -346,8 +489,10 @@ JpgOutput::open(const std::string& name, const ImageSpec& newspec,
         head.push_back((char)(iptc.size() >> 8));  // size of block
         head.push_back((char)(iptc.size() & 0xff));
         iptc.insert(iptc.begin(), head.begin(), head.end());
-        jpeg_write_marker(&m_cinfo, JPEG_APP0 + 13, (JOCTET*)iptc.data(),
-                          iptc.size());
+        if (!write_marker(JPEG_APP0 + 13, iptc.data(), iptc.size())) {
+            close();
+            return false;
+        }
     }
 
     // Write XMP packet, if we have anything
@@ -356,8 +501,10 @@ JpgOutput::open(const std::string& name, const ImageSpec& newspec,
         static char prefix[] = "http://ns.adobe.com/xap/1.0/";  //NOSONAR
         std::vector<char> block(prefix, prefix + strlen(prefix) + 1);
         block.insert(block.end(), xmp.c_str(), xmp.c_str() + xmp.length());
-        jpeg_write_marker(&m_cinfo, JPEG_APP0 + 1, (JOCTET*)&block[0],
-                          block.size());
+        if (!write_marker(JPEG_APP0 + 1, block.data(), block.size())) {
+            close();
+            return false;
+        }
     }
 
     m_spec.set_format(TypeDesc::UINT8);  // JPG is only 8 bit
@@ -386,8 +533,11 @@ JpgOutput::open(const std::string& name, const ImageSpec& newspec,
             spancpy(make_span(profile), ICC_HEADER_SIZE,
                     cspan<uint8_t>(icc_profile), length * (curr_marker - 1),
                     length);
-            jpeg_write_marker(&m_cinfo, JPEG_APP0 + 2, profile.data(),
-                              ICC_HEADER_SIZE + length);
+            if (!write_marker(JPEG_APP0 + 2, profile.data(),
+                              ICC_HEADER_SIZE + length)) {
+                close();
+                return false;
+            }
             curr_marker++;
         }
     }
@@ -645,6 +795,10 @@ JpgOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
     }
 #endif
 
+    if (m_fatalerr) {
+        errorfmt("Cannot write to {} after an earlier JPEG error", m_filename);
+        return false;
+    }
     if (y >= (int)m_cinfo.image_height) {
         errorfmt("Attempt to write too many scanlines to {}", m_filename);
         return false;
@@ -679,7 +833,9 @@ JpgOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
     }
     m_spec.nchannels = save_nchannels;
 
-    jpeg_write_scanlines(&m_cinfo, (JSAMPLE**)&data, 1);
+    if (!jpeg_call(
+            [&]() { jpeg_write_scanlines(&m_cinfo, (JSAMPLE**)&data, 1); }))
+        return false;
     ++m_next_scanline;
 
     return true;
@@ -706,6 +862,12 @@ JpgOutput::close()
     }
 #endif
 
+    if (m_fatalerr) {
+        init();
+        return false;
+    }
+
+    bool ok = true;
     if (m_next_scanline < spec().height && m_copy_coeffs == NULL) {
         // But if we've only written some scanlines, write the rest to avoid
         // errors
@@ -713,34 +875,32 @@ JpgOutput::close()
                                      * m_cinfo.input_components,
                                  0);
         JSAMPLE* data = buf.data();
-        while (m_next_scanline < spec().height) {
-            jpeg_write_scanlines(&m_cinfo, (JSAMPLE**)&data, 1);
+        while (ok && m_next_scanline < spec().height) {
+            ok = jpeg_call([&]() { jpeg_write_scanlines(&m_cinfo, &data, 1); });
             ++m_next_scanline;
         }
     }
 
-    if (m_next_scanline >= spec().height || m_copy_coeffs) {
-        DBG std::cout << "out close: about to finish_compress\n";
-        jpeg_finish_compress(&m_cinfo);
-        DBG std::cout << "out close: finish_compress\n";
-    } else {
-        DBG std::cout << "out close: about to abort_compress\n";
-        jpeg_abort_compress(&m_cinfo);
-        DBG std::cout << "out close: abort_compress\n";
+    ok = ok && jpeg_call([&]() { jpeg_finish_compress(&m_cinfo); });
+    if (!ok) {
+        init();
+        return false;
     }
-    DBG std::cout << "out close: about to destroy_compress\n";
-    jpeg_destroy_compress(&m_cinfo);
+    destroy_compress();
 
     if (m_outsize) {
         // We had an IOProxy of some type that was not IOFile. JPEG doesn't
         // have fully general IO overloads, but it can write to memory
         // buffers, we did that, so now we have to copy that in one big chunk
         // to IOProxy.
-        ioproxy()->write(m_outbuffer, m_outsize);
+        if (ioproxy()->write(m_outbuffer, m_outsize) != m_outsize) {
+            errorfmt("Error writing \"{}\"", m_filename);
+            ok = false;
+        }
     }
 
     init();
-    return true;
+    return ok;
 }
 
 
