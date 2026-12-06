@@ -38,6 +38,21 @@ if (OpenEXR_BUILD_VERSION VERSION_GREATER_EQUAL 3.4)
         cmake_path (GET _openjph_root PARENT_PATH _openjph_root)
         list (APPEND MORE_OpenEXR_CMAKE_ARGS -D openjph_DIR=${openjph_DIR}
                                              -D openjph_ROOT=${_openjph_root})
+        # OpenEXR first asks for openjph 0.32, and openjph accepts only the
+        # same minor version, so any other 0.32 install would win over a
+        # newer one of ours. Hide every other openjph config from OpenEXR.
+        # An impossible version lists the candidates without loading any.
+        find_package (_oiio_any_openjph 999999 CONFIG QUIET NAMES openjph)
+        file (REAL_PATH "${openjph_DIR}" _openjph_dir_real)
+        set (_openjph_saved_ignore_path "${CMAKE_IGNORE_PATH}")
+        foreach (_cfg IN LISTS _oiio_any_openjph_CONSIDERED_CONFIGS)
+            cmake_path (GET _cfg PARENT_PATH _cfg_dir)
+            file (REAL_PATH "${_cfg_dir}" _cfg_dir_real)
+            if (NOT _cfg_dir_real STREQUAL _openjph_dir_real)
+                list (APPEND CMAKE_IGNORE_PATH "${_cfg_dir}")
+            endif ()
+        endforeach ()
+        unset (_oiio_any_openjph_DIR CACHE)
     endif ()
 endif ()
 
@@ -77,6 +92,11 @@ build_dependency_with_cmake(OpenEXR
         -D OPENEXR_LIB_SUFFIX=_v${OpenEXR_VERSION_IDENT}_${PROJ_NAMESPACE_V}
         ${MORE_OpenEXR_CMAKE_ARGS}
     )
+
+if (DEFINED _openjph_saved_ignore_path)
+    set (CMAKE_IGNORE_PATH "${_openjph_saved_ignore_path}")
+    unset (_openjph_saved_ignore_path)
+endif ()
 
 
 # Signal to caller that we need to find again at the installed location
