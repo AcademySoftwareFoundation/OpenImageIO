@@ -257,10 +257,28 @@ DPXInput::seek_subimage(int subimage, int miplevel)
         return false;
     }
 
-    if ((int)m_dpx.header.xOriginalSize > 0)
-        m_spec.full_width = m_dpx.header.xOriginalSize;
-    if ((int)m_dpx.header.yOriginalSize > 0)
-        m_spec.full_height = m_dpx.header.yOriginalSize;
+    // The display window does not affect decoded pixels, so an out-of-range
+    // one is dropped unless "imageinput:strict" is set.
+    unsigned int full_w  = m_dpx.header.xOriginalSize;
+    unsigned int full_h  = m_dpx.header.yOriginalSize;
+    unsigned int max_res = 1 << 30;
+    if (int lim = OIIO::get_int_attribute("limits:resolution"); lim > 0)
+        max_res = std::min(max_res, (unsigned int)lim);
+    bool set_w = (int)full_w > 0, set_h = (int)full_h > 0;
+    if ((set_w && full_w > max_res) || (set_h && full_h > max_res)) {
+        if (OIIO::get_int_attribute("imageinput:strict")) {
+            errorfmt(
+                "DPX original size {}x{} exceeds {}; if valid, raise \"limits:resolution\"",
+                full_w, full_h, max_res);
+            m_spec = ImageSpec();
+            return false;
+        }
+        set_w = set_h = false;
+    }
+    if (set_w)
+        m_spec.full_width = full_w;
+    if (set_h)
+        m_spec.full_height = full_h;
 
     // fill channel names
     m_spec.channelnames.clear();

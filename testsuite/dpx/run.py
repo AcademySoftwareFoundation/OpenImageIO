@@ -153,3 +153,8 @@ command += oiiotool("--dumpdata src/1chan-10bit-filled-width4.dpx")
 # Regression test: header text fields filling their whole width, with no
 # NUL terminator, must not read past the field.
 command += info_command("src/bad-strings.dpx", safematch=True)
+
+# Out-of-range original size: display window dropped, or error if strict
+command += info_command("src/bad-display-window.dpx", safematch=True)
+command += oiiotool("-oiioattrib imageinput:strict 1 -info src/bad-display-window.dpx",
+                    failureok=True)
