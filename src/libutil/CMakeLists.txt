@@ -21,7 +21,7 @@ endif ()
 
 
 set (OpenImageIO_Util_LINK_FLAGS "${VISIBILITY_MAP_COMMAND} ${EXTRA_DSO_LINK_ARGS}")
-if (UNIX AND NOT APPLE)
+if (UNIX AND NOT APPLE AND NOT (CMAKE_SYSTEM_NAME STREQUAL "SunOS"))
     # Hide symbols from any static dependent libraries embedded here.
     set (OpenImageIO_Util_LINK_FLAGS "${OpenImageIO_Util_LINK_FLAGS} -Wl,--exclude-libs,ALL")
 endif ()
@@ -69,6 +69,7 @@ function (setup_oiio_util_library targetname)
                 tsl::robin_map
                 $<TARGET_NAME_IF_EXISTS:TBB::tbb>
                 ${CMAKE_DL_LIBS}
+                $<$<PLATFORM_ID:SunOS>:proc>
             )
 
     if (GCC_VERSION VERSION_GREATER_EQUAL 12.0

@@ -173,7 +173,7 @@ macro (setup_python_module)
                            PRIVATE ${lib_LIBS})
 
     set (_module_LINK_FLAGS "${VISIBILITY_MAP_COMMAND} ${EXTRA_DSO_LINK_ARGS}")
-    if (UNIX AND NOT APPLE)
+    if (UNIX AND NOT APPLE AND NOT (CMAKE_SYSTEM_NAME STREQUAL "SunOS"))
         # Hide symbols from any static dependent libraries embedded here.
         set (_module_LINK_FLAGS "${_module_LINK_FLAGS} -Wl,--exclude-libs,ALL")
     endif ()
@@ -266,7 +266,7 @@ macro (setup_python_module_nanobind)
                            PRIVATE ${lib_LIBS})
 
     set (_module_LINK_FLAGS "${VISIBILITY_MAP_COMMAND} ${EXTRA_DSO_LINK_ARGS}")
-    if (UNIX AND NOT APPLE)
+    if (UNIX AND NOT APPLE AND NOT (CMAKE_SYSTEM_NAME STREQUAL "SunOS"))
         set (_module_LINK_FLAGS "${_module_LINK_FLAGS} -Wl,--exclude-libs,ALL")
     endif ()
     set_target_properties (${target_name} PROPERTIES
