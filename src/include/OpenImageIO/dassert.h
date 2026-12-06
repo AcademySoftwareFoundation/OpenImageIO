@@ -5,15 +5,68 @@
 
 #pragma once
 
-#include <cassert>
-#include <cstdio>
-#include <cstdlib>
-
-#include <OpenImageIO/oiioversion.h>
-#include <OpenImageIO/platform.h>
-
-
-
+//////////////////////////////////////////////////////////////////////////
+//
+// Assertion summary -- how to use
+//
+// Use assertions to enforce function contracts and other invariants.
+// Assertions in code are used to verify correctness of *code*, never to
+// validate input or runtime conditions. Failing a contract assertion will
+// generally terminate the program.
+//
+// *Contract assertions*
+//
+// - OIIO_CONTRACT_ASSERT(cond) : unconditional check resulting in a call to
+//   the contract violation handler and program termination if the condition
+//   is false. This is modeled after the C++26 contract_assert statement.
+//
+// And three wrappers that signal the cost, which are selectively enabled
+// at build time by the OIIO_HARDENING control:
+//
+// - OIIO_CONTRACT_ASSERT_FAST(cond) : "fast" checks that won't degrade
+//   performance (default for Release builds).
+// - OIIO_CONTRACT_ASSERT_EXTENSIVE(cond) : checks that could degrade
+//   performance (for deployment in security-senstive environments).
+// - OIIO_CONTRACT_ASSERT_DEBUG(cond) : arbitrarily expensive checks,
+//   appropriate for DEBUG builds.
+//
+// Each of these has a "message" pair: OIIO_CONTRACT_ASSERT(cont,msg),
+// OIIO_CONTRACT_ASSERT_FAST_MSG(cond,msg), etc., that allows a custom
+// message.
+//
+// A build-time CMake variable, OIIO_HARDENING, determines which level is
+// active. The default is 1 = FAST for Release builds. For Debug builds, the
+// default is 3 = DEBUG (and may also be set this way for releases in more
+// security-sensitive environments).
+//
+// *Usage hints*
+//
+// - Checks that are per-pixel on performance-sensitive code paths should
+//   generally use EXTENSIVE -- even if cheap individually, they can add up if
+//   done on every value of an image.
+// - Most checks that are not performed per pixel in image-wide operations
+//   likely can use FAST.
+// - The most critical checks preventing memory access violations may use
+//   OIIO_CONTRACT_ASSERT directly.
+//
+// *Obsolete assertion types*
+//
+// - OIIO_DASSERT (debug only) and OIIO_ASSERT (print and exit for Debug,
+//   print only for Release) are considered obsolete. These are somewhat
+//   analogous to the old C/C++ assert() call. They don't call the contract
+//   violation handler, and don't have the "levels" that signal expense and
+//   can be throttled by build-time choices. In general, don't use this; favor
+//   the CONTRACT and HARDENING varieties.
+// - assert() is the old C/C++ version. Similar to OIIO_DASSERT, but
+//   a message formatting that can differ between platforms. Avoid.
+//
+// *What about static assertions?*
+//
+// YES, use C++ static_assert for compile-time checks. It's free (at runtime).
+//
+// Don't use the obsolete OIIO_STATIC_ASSERT, it's a pre-C++11 macro.
+// Today, it is equivalent to static_assert, so just use that directly.
+//
 // General resources about security and hardening for C++:
 //
 // https://best.openssf.org/Compiler-Hardening-Guides/Compiler-Options-Hardening-Guide-for-C-and-C++.html
@@ -26,6 +79,13 @@
 // https://en.cppreference.com/w/cpp/contract
 // https://en.cppreference.com/w/cpp/language/contracts
 
+
+#include <cassert>
+#include <cstdio>
+#include <cstdlib>
+
+#include <OpenImageIO/oiioversion.h>
+#include <OpenImageIO/platform.h>
 
 
 // Define hardening levels for OIIO: which checks should we do?
@@ -116,38 +176,55 @@
 
 // Macros to use to select whether or not to do a contract check, based on the
 // hardening level:
-// - OIIO_HARDENING_ASSERT_FAST : only checks contract for >= FAST hardening.
-// - OIIO_HARDENING_ASSERT_EXTENSIVE : only checks contract for >= EXTENSIVE.
-// - OIIO_HARDENING_ASSERT_DEBUG : only checks contract for DEBUG hardening.
+// - OIIO_CONTRACT_ASSERT_FAST : only checks contract for >= FAST hardening.
+// - OIIO_CONTRACT_ASSERT_EXTENSIVE : only checks contract for >= EXTENSIVE.
+// - OIIO_CONTRACT_ASSERT_DEBUG : only checks contract for DEBUG hardening.
 #if OIIO_HARDENING_DEFAULT >= OIIO_HARDENING_FAST
-#    define OIIO_HARDENING_ASSERT_FAST_MSG(condition, message) \
+#    define OIIO_CONTRACT_ASSERT_FAST_MSG(condition, message) \
         OIIO_CONTRACT_ASSERT_MSG(condition, message)
 #else
-#    define OIIO_HARDENING_ASSERT_FAST_MSG(...) (void)0
+#    define OIIO_CONTRACT_ASSERT_FAST_MSG(...) (void)0
 #endif
 
 #if OIIO_HARDENING_DEFAULT >= OIIO_HARDENING_EXTENSIVE
-#    define OIIO_HARDENING_ASSERT_EXTENSIVE_MSG(condition, message) \
+#    define OIIO_CONTRACT_ASSERT_EXTENSIVE_MSG(condition, message) \
         OIIO_CONTRACT_ASSERT_MSG(condition, message)
 #else
-#    define OIIO_HARDENING_ASSERT_EXTENSIVE_MSG(...) (void)0
+#    define OIIO_CONTRACT_ASSERT_EXTENSIVE_MSG(...) (void)0
 #endif
 
 #if OIIO_HARDENING_DEFAULT >= OIIO_HARDENING_DEBUG
-#    define OIIO_HARDENING_ASSERT_DEBUG_MSG(condition, message) \
+#    define OIIO_CONTRACT_ASSERT_DEBUG_MSG(condition, message) \
         OIIO_CONTRACT_ASSERT_MSG(condition, message)
 #else
-#    define OIIO_HARDENING_ASSERT_DEBUG_MSG(...) (void)0
+#    define OIIO_CONTRACT_ASSERT_DEBUG_MSG(...) (void)0
 #endif
 
-#define OIIO_HARDENING_ASSERT_NONE(condition) \
-    OIIO_HARDENING_ASSERT_NONE_MSG(condition, #condition)
+#define OIIO_CONTRACT_ASSERT_FAST(condition) \
+    OIIO_CONTRACT_ASSERT_FAST_MSG(condition, #condition)
+#define OIIO_CONTRACT_ASSERT_EXTENSIVE(condition) \
+    OIIO_CONTRACT_ASSERT_EXTENSIVE_MSG(condition, #condition)
+#define OIIO_CONTRACT_ASSERT_DEBUG(condition) \
+    OIIO_CONTRACT_ASSERT_DEBUG_MSG(condition, #condition)
+
+
+// OLD names -- for compatibility. For a while we used
+// OIIO_HARDENING_ASSERT_*, but now we prefer OIIO_CONTRACT_ASSERT_*.
+// These are all DEPRECATED(3.3).
+#define OIIO_HARDENING_ASSERT_NONE(condition) (void)0
 #define OIIO_HARDENING_ASSERT_FAST(condition) \
-    OIIO_HARDENING_ASSERT_FAST_MSG(condition, #condition)
+    OIIO_CONTRACT_ASSERT_FAST_MSG(condition, #condition)
 #define OIIO_HARDENING_ASSERT_EXTENSIVE(condition) \
-    OIIO_HARDENING_ASSERT_EXTENSIVE_MSG(condition, #condition)
+    OIIO_CONTRACT_ASSERT_EXTENSIVE_MSG(condition, #condition)
 #define OIIO_HARDENING_ASSERT_DEBUG(condition) \
-    OIIO_HARDENING_ASSERT_DEBUG_MSG(condition, #condition)
+    OIIO_CONTRACT_ASSERT_DEBUG_MSG(condition, #condition)
+#define OIIO_HARDENING_ASSERT_NONE_MSG(condition, message) (void)0
+#define OIIO_HARDENING_ASSERT_FAST_MSG(condition, message) \
+    OIIO_CONTRACT_ASSERT_FAST_MSG(condition, message)
+#define OIIO_HARDENING_ASSERT_EXTENSIVE_MSG(condition, message) \
+    OIIO_CONTRACT_ASSERT_EXTENSIVE_MSG(condition, message)
+#define OIIO_HARDENING_ASSERT_DEBUG_MSG(condition, message) \
+    OIIO_CONTRACT_ASSERT_DEBUG_MSG(condition, message)
 
 
 OIIO_NAMESPACE_3_1_BEGIN
@@ -212,8 +289,10 @@ OIIO_NAMESPACE_END
 #endif
 
 
-/// OIIO_STATIC_ASSERT(cond) is a wrapper around static_assert(cond).
+// OIIO_STATIC_ASSERT(cond) is a wrapper around static_assert(cond).
+// DEPRECATED(3.3) -- just use static_assert
 #define OIIO_STATIC_ASSERT(cond) static_assert(cond)
 
-/// Deprecated synonym:
+// Deprecated synonym:
+// DEPRECATED(3.3) -- just use static_assert
 #define OIIO_STATIC_ASSERT_MSG(cond, msg) static_assert(cond, msg)
