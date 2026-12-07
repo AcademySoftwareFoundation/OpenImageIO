@@ -93,6 +93,8 @@ static IIMtag iimtag[] = {
 //   reference, could be outdated or incorrect):
 //   https://exiftool.org/TagNames/IPTC.html
 
+constexpr size_t n_iimtags = std::size(iimtag) - 1;
+
 }  // anonymous namespace
 
 OIIO_NAMESPACE_END
@@ -115,6 +117,12 @@ decode_iptc_iim(const void* iptc, int length, ImageSpec& spec)
 bool
 decode_iptc_iim(string_view iptc, ImageSpec& spec)
 {
+    // Repeatable tags are joined here and stored once at the end: re-storing
+    // the growing join per record is quadratic in time and in never-freed
+    // ustrings.
+    std::vector<std::string> joined(n_iimtags);
+    std::vector<bool> seen(n_iimtags, false);
+
 #if DEBUG_IPTC_READ
     print(stderr, "IPTC dump (len={}):\n", iptc.size());
     for (size_t i = 0; i < std::min(iptc.size(), size_t(1000)); ++i) {
@@ -152,17 +160,24 @@ decode_iptc_iim(string_view iptc, ImageSpec& spec)
 
         if (secondbyte == 0x02) {
             std::string s = iptc.substr(0, tagsize);
-            for (int i = 0; iimtag[i].name; ++i) {
+            for (size_t i = 0; i < n_iimtags; ++i) {
                 if (tagtype == iimtag[i].tag) {
                     if (iimtag[i].repeatable) {
                         // For repeatable IIM tags, concatenate them
                         // together separated by semicolons
-                        s               = Strutil::strip(s);
-                        std::string old = spec.get_string_attribute(
-                            iimtag[i].name);
-                        if (old.size())
-                            old += "; ";
-                        spec.attribute(iimtag[i].name, old + s);
+                        std::string& j = joined[i];
+                        if (!seen[i]) {
+                            seen[i] = true;
+                            j       = spec.get_string_attribute(iimtag[i].name);
+                            // Placeholder keeps the attribute order
+                            if (!spec.find_attribute(iimtag[i].name))
+                                spec.attribute(iimtag[i].name, "");
+                        }
+                        if (j.size())
+                            j += "; ";
+                        // A NUL ends its own record, not the whole join
+                        string_view rec = Strutil::strip(s);
+                        j += rec.substr(0, rec.find('\0'));
                     } else {
                         spec.attribute(iimtag[i].name, s);
                     }
@@ -181,6 +196,9 @@ decode_iptc_iim(string_view iptc, ImageSpec& spec)
         iptc.remove_prefix(tagsize);
     }
 
+    for (size_t i = 0; i < n_iimtags; ++i)
+        if (seen[i])
+            spec.attribute(iimtag[i].name, joined[i]);
     return true;
 }
 
