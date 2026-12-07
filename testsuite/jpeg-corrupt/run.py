@@ -99,6 +99,9 @@ iconvert short-icc-app2-len13.jpg out.null && echo short-icc-app2-len13-ok
 # This file had corrupted IPTC data
 command += oiiotool("-oiioattrib imageinput:strict 1 -info -v src/corrupt-iptc-8011.jpg")
 
+# Repeatable IPTC tags split across several APP13 segments are joined in order
+command += info_command("src/iptc-repeated.jpg", safematch=True, hash=False)
+
 # These files' Exif blocks hold a thumbnail stream with a bogus marker segment
 # length: one too small to cover its own length field, one running past the end
 # of the Exif block. Both used to be papered over, the scan resyncing at an

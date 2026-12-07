@@ -115,6 +115,13 @@ oiiotool ERROR: read : JPEG error: Corrupt JPEG data: 256 extraneous bytes befor
 Corrupted IPTC data
 Full command line was:
 > oiiotool -oiioattrib imageinput:strict 1 -info -v src/corrupt-iptc-8011.jpg
+Reading src/iptc-repeated.jpg
+src/iptc-repeated.jpg :    1 x    1, 1 channel, uint8 jpeg
+    channel list: Y
+    IPTC:Creator: "Ann; Bob"
+    IPTC:Keywords: "alpha; beta; gamma"
+    IPTC:ObjectName: "Title"
+    oiio:ColorSpace: "srgb_rec709_scene"
 oiiotool ERROR: read : "thumbnail-sof-len0.jpg": Corrupted thumbnail data
 Full command line was:
 > oiiotool -oiioattrib imageinput:strict 1 -info -v thumbnail-sof-len0.jpg

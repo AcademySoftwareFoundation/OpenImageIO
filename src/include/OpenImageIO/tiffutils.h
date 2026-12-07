@@ -212,6 +212,13 @@ OIIO_API bool gps_tag_lookup (string_view name, int &tag,
 /// replaced by an XML scheme called XMP.
 OIIO_API bool decode_iptc_iim (string_view iptc, ImageSpec &spec);
 
+/// Like `decode_iptc_iim(string_view, ImageSpec&)`, but decode several IIM
+/// blocks belonging to one image (for example, one per JPEG APP13 segment)
+/// as a single IPTC record set. Values of repeatable tags that span blocks
+/// are joined in order. Prefer this to calling the single-block version
+/// once per block, which re-joins the accumulated values on each call.
+OIIO_API bool decode_iptc_iim (cspan<string_view> blocks, ImageSpec &spec);
+
 // DEPRECATED(3.2) -- unsafe version
 OIIO_API bool decode_iptc_iim (const void *iptc, int length, ImageSpec &spec);
 
