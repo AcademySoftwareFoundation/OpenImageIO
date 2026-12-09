@@ -184,6 +184,7 @@ FORMAT_SOURCES = {
         ("../oiio-images",           ["tif", "tiff"]),
         ("../oiio-images/libtiffpic",["tif", "tiff"]),
         ("testsuite/tiff-suite/src", ["tif", "tiff"]),
+        ("testsuite/texture-mixed-tiling/src", ["tif"]),
     ],
     "webp": [
         ("testsuite/webp/src",       ["webp"]),

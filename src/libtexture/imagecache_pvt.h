@@ -336,6 +336,8 @@ public:
         bool full_pixel_range : 1;   ///< pixel data window matches image window
         bool onetile : 1;            ///< Whole level fits on one tile
         bool polecolorcomputed : 1;  ///< Pole color was computed
+        bool untiled : 1;            ///< This level is not tiled in the file
+        bool autotiled : 1;          ///< This level is autotiled
 
         LevelInfo(ImageSpec* spec, ImageDims* dims = nullptr);
         LevelInfo(const LevelInfo& src);  // needed for vector<LevelInfo>
@@ -349,10 +351,9 @@ public:
         TypeDesc datatype;              ///< Type of pixels we store internally
         unsigned int channelsize = 0;   ///< Channel size, in bytes
         unsigned int pixelsize   = 0;   ///< Pixel size, in bytes
-        bool untiled             = false;  ///< Not tiled
+        bool untiled             = false;  ///< Some level is not tiled
         bool unmipped            = false;  ///< Not really MIP-mapped
         bool volume              = false;  ///< It's a volume image
-        bool autotiled           = false;  ///< We are autotiling this image
         bool full_pixel_range    = false;  ///< data window matches image window
         bool is_constant_image   = false;  ///< Is the image a constant color?
         bool has_average_color   = false;  ///< We have an average color

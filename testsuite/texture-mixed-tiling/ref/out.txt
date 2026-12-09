@@ -1,0 +1,4 @@
+Comparing "tiled-then-strip.tif" and "tiled-then-tiled.tif"
+PASS
+Comparing "strip-then-tiled.tif" and "tiled-then-tiled.tif"
+PASS
