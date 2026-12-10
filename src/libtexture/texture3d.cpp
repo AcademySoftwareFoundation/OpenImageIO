@@ -363,9 +363,9 @@ TextureSystemImpl::accum3d_sample_closest(
                                 * dims.tile_width
                             + tile_s;
     int startchan_in_tile = options.firstchannel - id.chbegin();
-    imagesize_t offset    = dims.nchannels * tilepel + startchan_in_tile;
+    imagesize_t offset    = id.nchannels() * tilepel + startchan_in_tile;
     OIIO_DASSERT((size_t)offset
-                 < dims.nchannels * si.get_tile_pixels(miplevel));
+                 < id.nchannels() * si.get_tile_pixels(miplevel));
     if (pixeltype == TypeDesc::UINT8) {
         const unsigned char* texel = tile->bytedata() + offset;
         for (int c = 0; c < actualchannels; ++c)
@@ -576,7 +576,6 @@ TextureSystemImpl::accum3d_sample_bilinear(
     bool r_onetile     = (tile_r != tiledepthmask) & (rtex[0] + 1 == rtex[1]);
     bool onetile       = (s_onetile & t_onetile & r_onetile);
     size_t channelsize = texturefile.channelsize(options.subimage);
-    size_t pixelsize   = texturefile.pixelsize(options.subimage);
     int tile_chbegin = 0, tile_chend = dims.nchannels;
     if (dims.nchannels > m_max_tile_channels) {
         // For files with many channels, narrow the range we cache
@@ -585,6 +584,9 @@ TextureSystemImpl::accum3d_sample_bilinear(
     }
     TileID id(texturefile, options.subimage, miplevel, 0, 0, 0, tile_chbegin,
               tile_chend, options.colortransformid);
+    size_t pixelsize                       = channelsize * id.nchannels();
+    [[maybe_unused]] imagesize_t tilebytes = si.get_tile_pixels(miplevel)
+                                             * pixelsize;
     int startchan_in_tile = options.firstchannel - id.chbegin();
 
     if (onetile && valid_storage.ivalid == all_valid) {
@@ -599,9 +601,9 @@ TextureSystemImpl::accum3d_sample_bilinear(
         imagesize_t tilepel = (tile_r * dims.tile_height + imagesize_t(tile_t))
                                   * dims.tile_width
                               + tile_s;
-        imagesize_t offset  = (dims.nchannels * tilepel + startchan_in_tile)
+        imagesize_t offset  = (id.nchannels() * tilepel + startchan_in_tile)
                               * channelsize;
-        OIIO_DASSERT(offset < si.get_tile_bytes(miplevel));
+        OIIO_DASSERT(offset < tilebytes);
 
         const unsigned char* b = tile->bytedata() + offset;
         texel[0][0][0]         = b;
@@ -639,17 +641,17 @@ TextureSystemImpl::accum3d_sample_bilinear(
                                            + imagesize_t(tile_t))
                                               * dims.tile_width
                                           + tile_s;
-                    imagesize_t offset  = (dims.nchannels * tilepel
+                    imagesize_t offset  = (id.nchannels() * tilepel
                                            + startchan_in_tile)
                                           * channelsize;
 #ifndef NDEBUG
-                    if (offset >= si.get_tile_bytes(miplevel))
+                    if (offset >= tilebytes)
                         std::cerr << "offset=" << offset << ", whd "
                                   << dims.tile_width << ' ' << dims.tile_height
                                   << ' ' << dims.tile_depth << " pixsize "
                                   << pixelsize << "\n";
 #endif
-                    OIIO_DASSERT((size_t)offset < si.get_tile_bytes(miplevel));
+                    OIIO_DASSERT((size_t)offset < tilebytes);
                     texel[k][j][i] = tile->bytedata() + offset;
                     OIIO_DASSERT(tile->id() == id);
                 }
