@@ -321,8 +321,12 @@ JpgOutput::open(const std::string& name, const ImageSpec& newspec,
     else
         clear_outbuffer();
     if (!jpeg_call([&]() {
-            jpeg_create_compress(&m_cinfo);
+            // jpeg_create_compress can fail after allocating, so flag it
+            // first for destroy_compress to clean up. It can also fail
+            // before zeroing m_cinfo, so clear a stale mem pointer.
+            m_cinfo.mem   = nullptr;
             m_comp_create = true;
+            jpeg_create_compress(&m_cinfo);
             if (fd)
                 jpeg_stdio_dest(&m_cinfo, fd);
             else {
@@ -941,7 +945,7 @@ JpgOutput::copy_image(ImageInput* in)
         // happen while the input file is still open.  So we go ahead
         // and close() now, so that the caller of copy_image() doesn't
         // close the input file first and then wonder why they crashed.
-        close();
+        ok = close() && ok;
         return ok;
     }
 
