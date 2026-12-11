@@ -1689,6 +1689,7 @@ ImageViewer::setDiffMode(DiffMode mode)
         glwin->clear_flipdiff_map();
     } else {
         m_comparison_image = pickComparisonImage();
+        m_flip_key.clear();
         glwin->clear_flipdiff_map();
     }
     displayCurrentImage();
@@ -1806,10 +1807,11 @@ ImageViewer::computeFlipDiff()
     QApplication::setOverrideCursor(Qt::BusyCursor);
     updateStatusBar();
     m_flip_thread = std::thread([this, a, b, colormap]() {
-        ImageBuf err;
-        if (a.spec().width == b.spec().width
-            && a.spec().height == b.spec().height)
-            err = ImageBufAlgo::FLIP_diff(a, b);
+        ImageBuf err = ImageBufAlgo::FLIP_diff(a, b);
+        // FIXME: Output to stderr is not ideal. This should be a dialog box.
+        if (err.has_error())
+            OIIO::print(stderr, "iv: FLIP difference failed: {}\n",
+                        err.geterror());
         if (colormap && err.initialized())
             err = ImageBufAlgo::color_map(err, 0, "inferno");
         // Deliver on the GUI thread.
