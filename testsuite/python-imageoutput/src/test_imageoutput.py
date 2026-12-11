@@ -273,6 +273,10 @@ try:
     if can_limit :
         noise = np.random.default_rng (1).integers (0, 256, (1024, 1024, 3),
                                                     dtype=np.uint8)
+        noise_out = oiio.ImageOutput.create ("noise.jpg")
+        noise_out.open ("noise.jpg", oiio.ImageSpec (1024, 1024, 3, oiio.UINT8))
+        noise_out.write_image (noise)
+        noise_out.close ()
         sys.stdout.flush ()
         old_sig = signal.signal (signal.SIGXFSZ, signal.SIG_IGN)
         old_lim = resource.getrlimit (resource.RLIMIT_FSIZE)
@@ -283,14 +287,24 @@ try:
         full_write = full_out.write_image (noise)
         full_err = full_out.geterror ()
         full_close = full_out.close ()
+        copy_in = oiio.ImageInput.open ("noise.jpg")
+        copy_out = oiio.ImageOutput.create ("diskfull_copy.jpg")
+        copy_out.open ("diskfull_copy.jpg", copy_in.spec ())
+        copy_ok = copy_out.copy_image (copy_in)
+        copy_out.geterror ()
+        copy_close = copy_out.close ()
+        copy_in.close ()
         resource.setrlimit (resource.RLIMIT_FSIZE, old_lim)
         signal.signal (signal.SIGXFSZ, old_sig)
         results = (full_open, not full_write, "JPEG error" in full_err,
                    not full_close)
+        copy_results = (not copy_ok, copy_close)
     else :
         results = (True, True, True, True)  # can't simulate on this platform
+        copy_results = (True, True)
     print ("  disk full: open ok, write fails, error reported, close fails:",
            results)
+    print ("  disk full copy_image: fails, later close ok:", copy_results)
     print ("")
 
     print ("Done.")
