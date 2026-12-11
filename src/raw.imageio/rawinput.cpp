@@ -529,16 +529,18 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
     case 6: original_flip = 6; break;
     default: break;
     }
-    m_processor->adjust_sizes_info_only();
-
-    // Process image at half size if "raw:half_size" is not 0
+    // Process image at half size if "raw:half_size" is not 0. It must be set
+    // before adjust_sizes_info_only(), which then reports the size LibRaw
+    // will produce: (width + 1) / 2 for a CFA image, and the full size for
+    // an image LibRaw does not shrink (no CFA: monochrome, linear DNG, ...).
     m_processor->imgdata.params.half_size
         = config.get_int_attribute("raw:half_size", 0);
-    int div = m_processor->imgdata.params.half_size == 0 ? 1 : 2;
+    m_processor->adjust_sizes_info_only();
 
-    // Set file information
-    m_spec = ImageSpec(m_processor->imgdata.sizes.iwidth / div,
-                       m_processor->imgdata.sizes.iheight / div,
+    // Set file information. The channel count is settled below, once the
+    // output colour space is known.
+    m_spec = ImageSpec(m_processor->imgdata.sizes.iwidth,
+                       m_processor->imgdata.sizes.iheight,
                        m_processor->imgdata.idata.colors, TypeDesc::UINT16);
     // Move the exif attribs we already read into the spec we care about
     m_spec.extra_attribs.swap(exifspec.extra_attribs);
@@ -729,6 +731,23 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
         return false;
     }
     m_spec.set_colorspace(cs);
+
+    // What dcraw_make_mem_image() will hand back: one channel for a
+    // monochrome sensor, and three once LibRaw converts to an output colour
+    // space, also for a four-colour sensor (CMYG, RGBE, ...). Only "raw"
+    // output of a four-colour sensor keeps idata.colors channels.
+    {
+        const int colors = m_processor->imgdata.idata.colors;
+        const int nchannels
+            = colors == 1 ? 1
+                          : (m_processor->imgdata.params.output_color == 0
+                                 ? colors
+                                 : 3);
+        if (nchannels != m_spec.nchannels) {
+            m_spec.nchannels = nchannels;
+            m_spec.default_channel_names();
+        }
+    }
 
     // Exposure adjustment
     float exposure = config.get_float_attribute("raw:Exposure", -1.0f);
@@ -1726,8 +1745,13 @@ RawInput::do_process()
             errorfmt("LibRaw did not return expected image type");
             return false;
         }
-        if (m_image->colors != 1 && m_image->colors != 3) {
-            errorfmt("LibRaw did not return a 1 or 3 channel image");
+        if (m_image->colors != m_spec.nchannels
+            || m_image->width != m_spec.width
+            || m_image->height < m_spec.height) {
+            errorfmt(
+                "LibRaw returned a {}x{}x{} image that does not match the {}x{}x{} spec of \"{}\"",
+                m_image->width, m_image->height, m_image->colors,
+                m_spec.width, m_spec.height, m_spec.nchannels, m_filename);
             return false;
         }
     }
