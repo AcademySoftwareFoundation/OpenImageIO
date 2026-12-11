@@ -75,6 +75,13 @@ is_icc_profile_marker(jpeg_saved_marker_ptr marker)
                       sizeof(icc_marker_prefix));
 }
 
+static bool
+is_iptc_marker(jpeg_saved_marker_ptr marker)
+{
+    return marker->marker == (JPEG_APP0 + 13) && marker->data_length >= 13
+           && !memcmp(marker->data, "Photoshop 3.0", 13);
+}
+
 // Ultra HDR files using the ISO 21496-1 gain map format (as written by
 // libultrahdr 1.x) signal the gain map metadata in an APP2 marker whose
 // payload begins with "urn:iso:std:". This is distinct from the legacy Adobe
@@ -340,6 +347,23 @@ JpgInput::open(const std::string& name, ImageSpec& newspec)
     if (!subsampling.empty())
         m_spec.attribute(JPEG_SUBSAMPLING_ATTR, subsampling);
 
+    // A file may split IPTC over several APP13 segments; decode them all in
+    // one pass where the first one appears.
+    std::vector<string_view> iptc_blocks;
+    bool iptc_ok      = true;
+    bool iptc_decoded = false;
+    for (jpeg_saved_marker_ptr m = m_cinfo.marker_list; m; m = m->next) {
+        if (is_iptc_marker(m)) {
+            string_view block;
+            if (jpeg_iptc_block(string_view((const char*)m->data,
+                                            m->data_length),
+                                block))
+                iptc_blocks.push_back(block);
+            else
+                iptc_ok = false;
+        }
+    }
+
     bool iso_gainmap_signal = false;
     for (jpeg_saved_marker_ptr m = m_cinfo.marker_list; m; m = m->next) {
         if (is_iso_gainmap_marker(m))
@@ -371,11 +395,12 @@ JpgInput::open(const std::string& name, ImageSpec& newspec)
                 close();
                 return false;
             }
-        } else if (m->marker == (JPEG_APP0 + 13) && m->data_length >= 13
-                   && !strncmp((const char*)m->data, "Photoshop 3.0", 13)) {
-            bool ok = jpeg_decode_iptc(
-                string_view((const char*)m->data, m->data_length));
-            if (!ok && OIIO::get_int_attribute("imageinput:strict")) {
+        } else if (is_iptc_marker(m)) {
+            if (iptc_decoded)
+                continue;
+            iptc_decoded = true;
+            decode_iptc_iim(iptc_blocks, m_spec);
+            if (!iptc_ok && OIIO::get_int_attribute("imageinput:strict")) {
                 errorfmt("Corrupted IPTC data");
                 close();
                 return false;
@@ -824,7 +849,7 @@ JpgInput::close()
 
 
 bool
-JpgInput::jpeg_decode_iptc(string_view buf)
+JpgInput::jpeg_iptc_block(string_view buf, string_view& block)
 {
     // APP13 blob doesn't have to be IPTC info.  Look for the IPTC marker,
     // which is the string "Photoshop 3.0" followed by a null character.
@@ -865,9 +890,8 @@ JpgInput::jpeg_decode_iptc(string_view buf)
     // then restrict buf to exactly segmentsize bytes.
     if (segmentsize > buf.size())
         return false;
-    buf = buf.substr(0, segmentsize);
-
-    return decode_iptc_iim(buf, m_spec);
+    block = buf.substr(0, segmentsize);
+    return true;
 }
 
 

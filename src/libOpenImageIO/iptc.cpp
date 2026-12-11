@@ -93,6 +93,15 @@ static IIMtag iimtag[] = {
 //   reference, could be outdated or incorrect):
 //   https://exiftool.org/TagNames/IPTC.html
 
+constexpr size_t n_iimtags = std::size(iimtag) - 1;
+
+// Repeatable tags are joined here and stored once per decode: re-storing the
+// growing join per record is quadratic in time and in never-freed ustrings.
+struct IIMjoin {
+    std::string joined[n_iimtags];
+    bool seen[n_iimtags] = {};
+};
+
 }  // anonymous namespace
 
 OIIO_NAMESPACE_END
@@ -112,8 +121,8 @@ decode_iptc_iim(const void* iptc, int length, ImageSpec& spec)
 
 
 
-bool
-decode_iptc_iim(string_view iptc, ImageSpec& spec)
+static void
+decode_iim_block(string_view iptc, ImageSpec& spec, IIMjoin& join)
 {
 #if DEBUG_IPTC_READ
     print(stderr, "IPTC dump (len={}):\n", iptc.size());
@@ -152,17 +161,22 @@ decode_iptc_iim(string_view iptc, ImageSpec& spec)
 
         if (secondbyte == 0x02) {
             std::string s = iptc.substr(0, tagsize);
-            for (int i = 0; iimtag[i].name; ++i) {
+            for (size_t i = 0; i < n_iimtags; ++i) {
                 if (tagtype == iimtag[i].tag) {
                     if (iimtag[i].repeatable) {
                         // For repeatable IIM tags, concatenate them
                         // together separated by semicolons
-                        s               = Strutil::strip(s);
-                        std::string old = spec.get_string_attribute(
-                            iimtag[i].name);
-                        if (old.size())
-                            old += "; ";
-                        spec.attribute(iimtag[i].name, old + s);
+                        std::string& joined = join.joined[i];
+                        if (!join.seen[i]) {
+                            join.seen[i] = true;
+                            joined = spec.get_string_attribute(iimtag[i].name);
+                            // Placeholder keeps the attribute order
+                            if (!spec.find_attribute(iimtag[i].name))
+                                spec.attribute(iimtag[i].name, "");
+                        }
+                        if (joined.size())
+                            joined += "; ";
+                        joined += Strutil::strip(s);
                     } else {
                         spec.attribute(iimtag[i].name, s);
                     }
@@ -180,8 +194,28 @@ decode_iptc_iim(string_view iptc, ImageSpec& spec)
 
         iptc.remove_prefix(tagsize);
     }
+}
 
+
+
+bool
+decode_iptc_iim(cspan<string_view> blocks, ImageSpec& spec)
+{
+    IIMjoin join;
+    for (string_view iptc : blocks)
+        decode_iim_block(iptc, spec, join);
+    for (size_t i = 0; i < n_iimtags; ++i)
+        if (join.seen[i])
+            spec.attribute(iimtag[i].name, join.joined[i]);
     return true;
+}
+
+
+
+bool
+decode_iptc_iim(string_view iptc, ImageSpec& spec)
+{
+    return decode_iptc_iim(cspan<string_view>(&iptc, 1), spec);
 }
 
 

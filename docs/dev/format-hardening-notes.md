@@ -184,6 +184,11 @@ Glue-check only; log library internals as deferrals.
   quadratic list append and attribute scan; encoder did not escape values.
   Open: double materialization of packet; `decode_xmp` never reports failure;
   `string_is_rational(xmlname)` likely meant the value.
+- iptc (`iptc.cpp`): repeatable-tag join re-stored per record (quadratic
+  time and retained ustring memory), also across JPEG APP13 segments; now
+  joined locally over all of a file's blocks and stored once per tag.
+  No TIFF fixture: libtiff 4.1 reads tag 33723 only as LONG, 4.2-4.4
+  only as UNDEFINED, so no static file reads on every supported libtiff.
 - icc (`icc.cpp`): OOB pointer formation, misaligned loads, uint32 pointer
   math; all through memcpy and 64-bit `range_in_bounds`. Later: quadratic
   time/memory from tags sharing data (D7): mluc nrecords bounded by tag
