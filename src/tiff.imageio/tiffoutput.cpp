@@ -1257,16 +1257,28 @@ TIFFOutput::write_extra_tag_directory(string_view tag_set_name)
                            || p.type().elementtype() == TypeURational)) {
                 // If the tag is a rational or floats, there are a number of types
                 // we can force into that form by converting to and then passing
-                // floats. But actually, libtiff uses C conventions, so we actually
-                // pass doubles.
+                // floats. A scalar float is promoted to double when passed to
+                // TIFFSetField.
                 if (count == 1) {
                     ok      = TIFFSetField(m_tif, tag, p.get_float());
                     handled = true;
                 } else if (count > 1) {
-                    auto vals = OIIO_ALLOCA_SPAN(double, count);
-                    for (int i = 0; i < count; ++i)
-                        vals[i] = p.get_float_indexed(i);
-                    ok      = TIFFSetField(m_tif, tag, vals.data());
+                    const bool is_lens_spec = tag == EXIF_LENSSPECIFICATION;
+                    if (is_lens_spec
+                        && p.type().numelements() * p.nvalues()
+                               != size_t(count))
+                        continue;
+
+                    const auto write_array = [&](auto scalar, int stride) {
+                        using Scalar = decltype(scalar);
+                        auto vals    = OIIO_ALLOCA_SPAN(Scalar, count);
+                        for (int i = 0; i < count; ++i)
+                            vals[i] = p.get_float_indexed(i * stride);
+                        return TIFFSetField(m_tif, tag, vals.data());
+                    };
+                    ok      = is_lens_spec
+                                  ? write_array(float {}, p.type().aggregate)
+                                  : write_array(double {}, 1);
                     handled = true;
                 }
             }
