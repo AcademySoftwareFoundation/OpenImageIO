@@ -143,6 +143,18 @@ extreme ratios (C2 N/A).
   library's worst valid case before picking the multiple.
 - Seen: jpegxl (`JxlMemoryManager`, lazy decode).
 
+### A11. Channel-subset tile indexed with the file's channel count
+ImageCache tiles for files with more than `max_tile_channels` channels hold
+only the requested channel range, but a sampler steps texels by the file's
+`nchannels`, reading up to `nchannels/subset - 1` tiles past the buffer.
+Reachable from any file whose type routes to that sampler (volume FITS,
+2D file tagged "Volume Texture"); returns heap bytes as texel values.
+- Find: `grep -n "dims.nchannels \*\|pixelsize(" src/libtexture/`; any texel
+  offset or stride near a `TileID` built with `tile_chbegin/tile_chend`.
+- Fix: stride by `id.nchannels()` (or `tile->pixelsize()`), as the 2D
+  samplers do.
+- Seen: texture3d closest and bilinear samplers (GHSA-4fr9-9vp6-r84m).
+
 ## B. Integer arithmetic
 
 ### B1. 32-bit product feeding a 64-bit use
