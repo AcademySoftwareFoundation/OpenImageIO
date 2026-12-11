@@ -167,8 +167,6 @@ src/crash-1chan-10bit-filled-methodA.dpx :   80 x   60, 3 channel, uint10 dpx
  subimage  0:   80 x   60, 3 channel, uint10 dpx
     SHA-1: 0071FD79957267E8C9978DB3360AF9C752E31556
     channel list: R, G, B
-    full/display size: 2143289344 x 2143289344
-    full/display origin: 0, 0
     ImageDescription: "view angle: left"
     Orientation: 1 (normal)
     PixelAspectRatio: 1
@@ -194,8 +192,6 @@ src/crash-1chan-10bit-filled-methodA.dpx :   80 x   60, 3 channel, uint10 dpx
  subimage  1:   80 x   60, 1 channel, uint10 dpx
     SHA-1: 26C5096595B63C5BF3AC347712B11353BB55F1EC
     channel list: channel0
-    full/display size: 2143289344 x 2143289344
-    full/display origin: 0, 0
     ImageDescription: "view angle: left"
     Orientation: 1 (normal)
     PixelAspectRatio: 1
@@ -345,3 +341,23 @@ src/bad-strings.dpx  :    2 x    1, 3 channel, uint8 dpx
     dpx:Version: "VVVVVVVV"
     oiio:BitsPerSample: 8
     oiio:subimages: 1
+Reading src/bad-display-window.dpx
+src/bad-display-window.dpx :    4 x    4, 3 channel, uint8 dpx
+    SHA-1: C17FD92682CA5B304AC71074B558DDA9E8EB4D66
+    channel list: R, G, B
+    Orientation: 1 (normal)
+    PixelAspectRatio: 1
+    dpx:Colorimetric: "User defined"
+    dpx:DittoKey: 1
+    dpx:EndOfImagePadding: 0
+    dpx:EndOfLinePadding: 0
+    dpx:ImageDescriptor: "RGB"
+    dpx:Packing: "Filled, method A"
+    dpx:Signal: "Undefined"
+    dpx:Transfer: "Undefined"
+    dpx:Version: "V2.0"
+    oiio:BitsPerSample: 8
+    oiio:subimages: 1
+oiiotool ERROR: read : "src/bad-display-window.dpx": DPX original size 2000000x16 exceeds 1048576; if valid, raise "limits:resolution"
+Full command line was:
+> oiiotool -oiioattrib imageinput:strict 1 -info src/bad-display-window.dpx

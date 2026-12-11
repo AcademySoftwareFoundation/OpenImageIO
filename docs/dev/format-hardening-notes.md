@@ -41,7 +41,9 @@ Check IDs (C1-C10) are defined in SKILL.md. "OK" = already satisfied.
   layer missing a required channel id gave a null ChannelInfo (#5594).
 - dpx: C2; 10-bit filled 1-channel swap overran a group of 3; UserData short
   read published uninitialized tail; large origin overflow in generic read
-  paths (origin must be set before `check_open`). libdpx RLE unimplemented.
+  paths (origin must be set before `check_open`). Out-of-range
+  `x/yOriginalSize` (display window) dropped, or error if strict
+  (GHSA-pp9q-5jh6-grj5). libdpx RLE unimplemented.
 - cineon: C2 via `Filesystem::file_size` (no ioproxy); valid_file delegates to
   base open(). libcineon per-row reads ignored short reads (A5); UserSize
   unbounded and its short read ignored (A4); hard error, matching dpx.

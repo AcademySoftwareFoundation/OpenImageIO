@@ -44,6 +44,13 @@ window, z/depth, subimage count, mip levels, frame counts, and the
 - Also order checks so deterministic ones (resolution) run before
   memory-dependent ones (`limits:imagesize_MB`): a corrupt file should fail the
   same way on every machine.
+- Also check every `full_*` assignment comes BEFORE `check_open`, or is
+  bounded by hand. DPX set the display window from `xOriginalSize` after
+  `check_open` (GHSA-pp9q-5jh6-grj5); a 715M-wide display window then
+  overflowed the `int` tap-buffer size in `IBA::resize`. A bad display window
+  cannot change pixels, so drop it unless `imageinput:strict` (fuzz fixtures
+  carried junk like 0x7FC00000 there). Sweep: for each reader, awk for
+  `full_(width|height|x|y) =` lines after the first `check_open(` line.
 
 ### A4. Declared length used to size a buffer without a file-size bound
 - Find: `resize(` / `reserve(` / `assign(` / `vector<..>(n)` where n comes
