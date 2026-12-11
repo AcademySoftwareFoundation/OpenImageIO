@@ -196,3 +196,5 @@ Glue-check only; log library internals as deferrals.
 - Failed-seek state leak across 8 readers after the TIFF report.
 - Callers: oiiotool failed-read deref, idiff/--diff comparing garbage.
 - ImageSpec/ImageBuf constructors allocating from unvalidated counts.
+- ImageCache trusts per-subimage summaries of per-level geometry (catalog
+  D10); readers that vary tiling per MIP level reach it (tiff).

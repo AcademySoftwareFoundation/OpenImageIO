@@ -429,6 +429,20 @@ when inserts shift indices (it skips originals).
   (GHSA-984v-h3xp-jfg2), also `sort()` alloca (D2) and `merge_overlaps`
   per-sample erase.
 
+### D10. Per-subimage decision applied to per-level geometry
+Each MIP level of a file may differ in tiling (TIFF re-reads it per
+directory), but a flag computed in the level loop and stored once per
+subimage reflects only some levels. A read of another level then takes the
+wrong path with that level's buffer size and stride.
+- Find: in `ImageCacheFile::open`'s per-level loop, assignments to `si.*`;
+  any per-subimage flag consulted with a `miplevel` in hand.
+- Fix: store the flag per level (`LevelInfo`); check the buffer covers the
+  read before a whole-level read into a tile buffer.
+- Test: two-level TIFF texture, one level tiled and the other striped, both
+  orders, read through ImageCache/testtex.
+- Seen: ImageCache `untiled`/`autotiled` (GHSA-68mp-2mf7-656h): whole level
+  read into one tile's buffer.
+
 
 ## E. Alignment and pointer formation
 
