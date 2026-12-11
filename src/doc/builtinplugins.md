@@ -2457,6 +2457,10 @@ options are supported:
        -1 - sort small-to-large, 0 - don't sort, use the original file order,
        1 - sort large-to-small.
        (Default: 0)
+   * - ``oiio:ioproxy``
+     - ptr
+     - Pointer to a ``Filesystem::IOProxy`` that will handle the I/O, for
+       example by reading from memory rather than the file system.
 ```
 
 (sec-bundledplugins-rla)=
