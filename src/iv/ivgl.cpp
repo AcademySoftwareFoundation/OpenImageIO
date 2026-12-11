@@ -289,6 +289,10 @@ IvGL::create_shaders(void)
         uniform int compare_mode;
         uniform sampler2D fliptex;
         uniform int fliptex_valid;
+        // Image pixel coordinates of texel (0,0) of the texture being drawn.
+        uniform vec2 tile_origin;
+        // Origin (xy) and size (zw) of the FLIP map, in image pixels.
+        uniform vec4 flip_window;
         uniform vec2 viewport_origin;
 
         vec4 rgba_mode (vec4 C)
@@ -381,8 +385,12 @@ IvGL::create_shaders(void)
             if (compare_mode == 2 && fliptex_valid != 0) {
                 // FLIP error map: already prepared for display (grayscale or
                 // colormapped on the CPU), so skip the per-image color modes
-                // and the display transform.
-                C = vec4(texture2D(fliptex, st).rgb, 1.0);
+                // and the display transform. The map covers the union of
+                // both images' data windows, so look it up by image pixel
+                // position rather than by this tile's texture coordinate.
+                vec2 pix = tile_origin + st * vec2(width, height);
+                vec2 fst = (pix - flip_window.xy) / flip_window.zw;
+                C = vec4(texture2D(fliptex, fst).rgb, 1.0);
             } else {
                 vec4 A = texture2D(imgtex, st);
                 vec4 B = texture2D(imgtexB, st);
@@ -728,6 +736,9 @@ IvGL::paintGL()
             if (m_use_shaders) {
                 glActiveTexture(GL_TEXTURE2);
                 glBindTexture(GL_TEXTURE_2D, m_flipdiff_tex);
+                glUniform2f(glGetUniformLocation(m_shader_program,
+                                                 "tile_origin"),
+                            xstart, ystart);
             }
             glActiveTexture(GL_TEXTURE0);
             gl_rect(xstart, ystart, xstart + tile_width, ystart + tile_height,
@@ -1078,6 +1089,9 @@ IvGL::paint_pixelview()
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, xend - xbegin, yend - ybegin,
                         glformat, gltype, zoombuffer.data());
         print_error("After tsi2d");
+        if (m_use_shaders)
+            glUniform2f(glGetUniformLocation(m_shader_program, "tile_origin"),
+                        spec.x + xbegin, spec.y + ybegin);
     } else {
         smin = -1;
         smax = -1;
@@ -1673,6 +1687,9 @@ IvGL::update_uniforms(int tex_width, int tex_height, bool pixelview)
     glUniform1i(loc, (int)m_diff_mode);
     loc = glGetUniformLocation(m_shader_program, "fliptex_valid");
     glUniform1i(loc, m_flipdiff_valid ? 1 : 0);
+    loc = glGetUniformLocation(m_shader_program, "flip_window");
+    glUniform4f(loc, m_flipdiff_x, m_flipdiff_y, std::max(1, m_flipdiff_width),
+                std::max(1, m_flipdiff_height));
 
     loc        = glGetUniformLocation(m_shader_program, "gain");
     float gain = powf(2.0, img->exposure());
@@ -2598,6 +2615,8 @@ IvGL::set_flipdiff_map(const ImageBuf& errmap)
         return;
     upload_flipdiff_texture((const unsigned char*)rgb.localpixels(),
                             rgb.spec().width, rgb.spec().height);
+    m_flipdiff_x = errmap.spec().x;
+    m_flipdiff_y = errmap.spec().y;
 }
 
 void
