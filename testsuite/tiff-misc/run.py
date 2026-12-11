@@ -87,4 +87,8 @@ command += info_command ("src/shadow-many-channels.tif", verbose=False,
 for f in [ "rgba-fallback-spp8-strip.tif", "rgba-fallback-spp8-tiled.tif" ] :
     command += oiiotool ("src/" + f + " --echo \"nchannels={TOP.nchannels}\" --ch R,G,B --echo \"avg={TOP.AVGCOLOR}\"")
 
+# IPTC round trip through the RichTIFFIPTC tag
+command += oiiotool ("--create 1x1 1 -d uint8 --attrib tiff:write_iptc 1 --attrib IPTC:Keywords alphabet --attrib IPTC:ObjectName Title -o iptc-write.tif")
+command += oiiotool ("iptc-write.tif --echo \"Keywords={TOP['IPTC:Keywords']} ObjectName={TOP['IPTC:ObjectName']}\"")
+
 outputs = [ "check1.tif", "out.txt" ]
