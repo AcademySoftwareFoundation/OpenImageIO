@@ -909,12 +909,15 @@ IvMainWindow::resize(int w, int h)
 
 
 
+// Like Qt, positions are of the window frame's top left corner; GLFW's are
+// of the content area, inside the title bar and borders.
 IvPoint
 IvMainWindow::pos() const
 {
-    int x, y;
+    int x, y, left = 0, top = 0;
     glfwGetWindowPos(m_window, &x, &y);
-    return IvPoint(int(x / ui_scale()), int(y / ui_scale()));
+    glfwGetWindowFrameSize(m_window, &left, &top, nullptr, nullptr);
+    return IvPoint(int((x - left) / ui_scale()), int((y - top) / ui_scale()));
 }
 
 
@@ -922,8 +925,10 @@ IvMainWindow::pos() const
 void
 IvMainWindow::move(int x, int y)
 {
-    float s = ui_scale();
-    glfwSetWindowPos(m_window, int(x * s), int(y * s));
+    float s  = ui_scale();
+    int left = 0, top = 0;
+    glfwGetWindowFrameSize(m_window, &left, &top, nullptr, nullptr);
+    glfwSetWindowPos(m_window, int(x * s) + left, int(y * s) + top);
 }
 
 
@@ -1294,12 +1299,16 @@ iv_post(IvMainWindow* /*context*/, std::function<void()> fn)
 
 
 void
-iv_available_screen(IvMainWindow* /*w*/, int& x, int& y, int& width,
-                    int& height)
+iv_available_screen(IvMainWindow* w, int& x, int& y, int& width, int& height)
 {
     x = y = 0, width = 1920, height = 1080;  // if there is no monitor
     if (GLFWmonitor* monitor = window_monitor())
         glfwGetMonitorWorkarea(monitor, &x, &y, &width, &height);
+    // Callers size the content area to fit, so leave room for the frame.
+    int left = 0, top = 0, right = 0, bottom = 0;
+    glfwGetWindowFrameSize(w->m_window, &left, &top, &right, &bottom);
+    width -= left + right;
+    height -= top + bottom;
     for (int* v : { &x, &y, &width, &height })
         *v = int(*v / ui_scale());
 }
