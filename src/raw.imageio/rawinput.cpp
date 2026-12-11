@@ -7,6 +7,7 @@
 #include <iostream>
 #include <memory>
 #include <system_error>
+#include <vector>
 
 #include <OpenImageIO/half.h>
 
@@ -57,6 +58,38 @@ template<class T> using auto_ptr = unique_ptr<T>;
 
 OIIO_PLUGIN_NAMESPACE_BEGIN
 
+// Serializes LibRaw construction, see RawInput::open_raw.
+static std::mutex libraw_ctr_mutex;
+
+
+
+// Open the raw image held by an IOProxy. LibRaw decodes from memory given
+// to open_buffer() directly, but through a custom datastream it would read
+// pixel data one byte per virtual call, several times slower. So hand it
+// the whole file: an IOMemReader's buffer as is, or else the contents of
+// the proxy read into `storage` (kept as is if it already holds them).
+// The memory must stay valid as long as LibRaw uses it.
+static int
+open_libraw_ioproxy(LibRaw& processor, Filesystem::IOProxy* io,
+                    std::vector<unsigned char>& storage)
+{
+    if (string_view(io->proxytype()) == "memreader") {
+        auto buffer = static_cast<Filesystem::IOMemReader*>(io)->buffer();
+        return processor.open_buffer(buffer.data(), buffer.size());
+    }
+    if (storage.empty()) {
+        storage.resize(io->size());
+        if (storage.empty()
+            || io->pread(storage.data(), storage.size(), 0) != storage.size()) {
+            storage.clear();
+            return LIBRAW_IO_ERROR;
+        }
+    }
+    return processor.open_buffer(storage.data(), storage.size());
+}
+
+
+
 class RawInput final : public ImageInput {
 public:
     RawInput() {}
@@ -65,8 +98,10 @@ public:
     int supports(string_view feature) const override
     {
         return (feature == "exif" || feature == "thumbnail"
+                || feature == "ioproxy"
                 /* not yet? || feature == "iptc"*/);
     }
+    bool valid_file(Filesystem::IOProxy* ioproxy) const override;
     bool open(const std::string& name, ImageSpec& newspec) override;
     bool open(const std::string& name, ImageSpec& newspec,
               const ImageSpec& config) override;
@@ -79,6 +114,8 @@ private:
     bool m_process  = true;
     bool m_unpacked = false;
     std::unique_ptr<LibRaw> m_processor;
+    // Contents of an IOProxy that isn't already in memory
+    std::vector<unsigned char> m_proxy_data;
     libraw_processed_image_t* m_image = nullptr;
     libraw_processed_image_t* m_thumb = nullptr;
     int m_thumb_index                 = -1;
@@ -94,6 +131,8 @@ private:
 
     bool do_unpack();
     bool do_process();
+    // Release LibRaw, but keep the IOProxy and its data for a reopen.
+    void close_libraw();
 
     // Do the actual open. It expects m_filename and m_config to be set.
     bool open_raw(bool unpack, bool process, const std::string& name,
@@ -411,11 +450,33 @@ exif_parser_cb(ImageSpec* spec, int tag, int tifftype, int len,
 
 
 bool
+RawInput::valid_file(Filesystem::IOProxy* ioproxy) const
+{
+    if (!ioproxy || ioproxy->mode() != Filesystem::IOProxy::Mode::Read) {
+        return false;
+    }
+
+    // Raw formats share no magic number, so let LibRaw identify the data.
+    // This only parses the headers, it doesn't unpack any pixels.
+    std::vector<unsigned char> storage;  // must outlive processor
+    std::unique_ptr<LibRaw> processor;
+    {
+        std::lock_guard<std::mutex> lock(libraw_ctr_mutex);
+        processor.reset(new LibRaw);
+    }
+
+    return open_libraw_ioproxy(*processor, ioproxy, storage) == LIBRAW_SUCCESS;
+}
+
+
+
+bool
 RawInput::open(const std::string& name, ImageSpec& newspec,
                const ImageSpec& config)
 {
     m_filename = name;
     m_config   = config;
+    ioproxy_retrieve_from_config(config);
 
     bool force_load = config.get_int_attribute("raw:ForceLoad");
 
@@ -446,7 +507,6 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
         // static mutex here to make sure only one thread is constructing a
         // LibRaw at a time. Cross fingers and hope all the rest of LibRaw
         // is re-entrant.
-        static std::mutex libraw_ctr_mutex;
         std::lock_guard<std::mutex> lock(libraw_ctr_mutex);
         m_processor.reset(new LibRaw);
     }
@@ -467,13 +527,21 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
             = (char*)bad_pixels_attr->get_ustring().c_str();
     }
 
+    int ret;
+    imagesize_t filesize;
+    if (Filesystem::IOProxy* io = ioproxy()) {
+        ret      = open_libraw_ioproxy(*m_processor, io, m_proxy_data);
+        filesize = io->size();
+    } else {
 #ifdef _WIN32
-    // Convert to wide chars, just on Windows.
-    int ret = m_processor->open_file(
-        Strutil::utf8_to_utf16wstring(name).c_str());
+        // Convert to wide chars, just on Windows.
+        ret = m_processor->open_file(
+            Strutil::utf8_to_utf16wstring(name).c_str());
 #else
-    int ret = m_processor->open_file(name.c_str());
+        ret = m_processor->open_file(name.c_str());
 #endif
+        filesize = Filesystem::file_size(name);
+    }
     if (ret != LIBRAW_SUCCESS) {
         errorfmt("Could not open file \"{}\", {}", m_filename,
                  libraw_errmsg(ret));
@@ -503,7 +571,6 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
             raw_bps = 8;
         imagesize_t declared_bytes = imagesize_t(raw_width) * raw_height
                                      * raw_bps / 8;
-        imagesize_t filesize       = Filesystem::file_size(name);
         if (!check_compression_ratio(declared_bytes, filesize))
             return false;
     }
@@ -547,7 +614,7 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
     // limits:imagesize_MB) and LibRaw's own 65535-per-dimension cap.
     // idata.colors maxes out at 4 (some 4-color CFA patterns).
     if (!check_open(m_spec, { 0, 1 << 16, 0, 1 << 16, 0, 1, 0, 4 })
-        || !check_compression_ratio(m_spec, Filesystem::file_size(name)))
+        || !check_compression_ratio(m_spec, filesize))
         return false;
 
     // Output 16 bit images
@@ -1659,6 +1726,18 @@ RawInput::get_colorinfo()
 bool
 RawInput::close()
 {
+    close_libraw();
+    m_proxy_data.clear();
+    m_proxy_data.shrink_to_fit();
+    ioproxy_clear();
+    return true;
+}
+
+
+
+void
+RawInput::close_libraw()
+{
     if (m_image) {
         LibRaw::dcraw_clear_mem(m_image);
         m_image = nullptr;
@@ -1672,7 +1751,6 @@ RawInput::close()
     m_processor.reset();
     m_unpacked = false;
     m_process  = true;
-    return true;
 }
 
 
@@ -1684,9 +1762,9 @@ RawInput::do_unpack()
         return true;
 
     // We need to unpack but we didn't when we opened the file. Close and
-    // re-open with unpack.
+    // re-open with unpack (from the same IOProxy, if there is one).
     ImageSpec oldspec = m_spec;
-    close();
+    close_libraw();
     if (!open_raw(true, false, m_filename, m_config))
         return false;
     m_unpacked = true;
