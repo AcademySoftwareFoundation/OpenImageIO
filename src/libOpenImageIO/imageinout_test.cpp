@@ -646,6 +646,51 @@ test_jxl_close_write_error()
 
 
 
+// A non-file IOProxy makes the JPEG writer compress to memory and copy the
+// result to the proxy in close().
+void
+test_jpeg_proxy_write_errors()
+{
+    if (!is_imageio_format_name("jpeg")
+        || (onlyformat.size() && onlyformat != "jpeg"))
+        return;
+    print("Testing jpeg IOProxy write errors\n");
+    ImageBuf buf = make_test_image("jpeg");
+    std::string errmsg;
+
+    struct IOFailWrite final : public Filesystem::IOVecOutput {
+        size_t write(const void*, size_t) override { return 0; }
+    } failproxy;
+    bool ok = checked_write(nullptr, "fail.jpg", buf.spec(), buf.spec().format,
+                            buf.localpixels_as_byte_image_span(),
+                            /*do_asserts=*/false, &errmsg, &failproxy);
+    print("    {}\n", errmsg);
+    OIIO_CHECK_ASSERT(!ok && errmsg.size());
+
+    // A large valid comment grows libjpeg's memory buffer before the
+    // oversized marker fails open(); cleanup must free the grown buffer, and
+    // the writer must still be usable afterwards.
+    ImageSpec spec = buf.spec();
+    spec.attribute("ImageDescription", std::string(60000, 'x'));
+    spec.attribute("jpeg:com_attributes", 1);
+    spec.attribute("Foo", std::string(70000, 'y'));
+    if (auto out = ImageOutput::create("big.jpg")) {
+        Filesystem::IOVecOutput bigproxy, goodproxy;
+        out->set_ioproxy(&bigproxy);
+        OIIO_CHECK_ASSERT(!out->open("big.jpg", spec));
+        errmsg = out->geterror();
+        print("    {}\n", errmsg);
+        OIIO_CHECK_ASSERT(Strutil::contains(errmsg, "exceeds 65533 bytes"));
+        out->set_ioproxy(&goodproxy);
+        OIIO_CHECK_ASSERT(checked_write(out.get(), "good.jpg", buf.spec(),
+                                        buf.spec().format,
+                                        buf.localpixels_as_byte_image_span()));
+        OIIO_CHECK_ASSERT(goodproxy.buffer().size());
+    }
+}
+
+
+
 // This tests a particular troublesome case where we got the logic wrong.
 // Read 1-channel float exr into 4-channel uint8 buffer with 4-byte xstride.
 // The correct behavior is to translate the one channel from float to uint8
@@ -1167,6 +1212,7 @@ main(int argc, char* argv[])
     test_all_formats();
     test_thumbnail_attribs();
     test_jxl_close_write_error();
+    test_jpeg_proxy_write_errors();
     test_read_tricky_sizes();
     test_span_nonzero_origin();
     test_tiff_unassoc_reads();

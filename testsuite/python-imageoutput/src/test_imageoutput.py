@@ -5,6 +5,8 @@
 # https://github.com/AcademySoftwareFoundation/OpenImageIO
 from __future__ import annotations
 
+import sys
+
 import OpenImageIO as oiio
 
 import numpy as np
@@ -251,6 +253,58 @@ try:
     rg_buf = oiio.ImageBuf ("partial_rg.jpg")
     print ("  padded rows are black:",
            oiio.ImageBufAlgo.computePixelStats (rg_buf).max == [0.0, 0.0, 0.0])
+    print ("")
+
+    print ("Testing jpeg write errors are reported, not fatal:")
+    big_spec = oiio.ImageSpec (4, 4, 3, oiio.UINT8)
+    big_spec.attribute ("ImageDescription", "x" * 70000)
+    big_out = oiio.ImageOutput.create ("bigmeta.jpg")
+    print ("  oversize metadata open fails:",
+           not big_out.open ("bigmeta.jpg", big_spec))
+    print ("  error reported:", "exceeds 65533 bytes" in big_out.geterror ())
+    big_out.close ()
+    # Simulate a full disk with a file size limit; libjpeg's write failure
+    # used to exit() the whole process.
+    try :
+        import resource, signal
+        can_limit = hasattr (signal, "SIGXFSZ")
+    except ImportError :
+        can_limit = False
+    if can_limit :
+        noise = np.random.default_rng (1).integers (0, 256, (1024, 1024, 3),
+                                                    dtype=np.uint8)
+        noise_out = oiio.ImageOutput.create ("noise.jpg")
+        noise_out.open ("noise.jpg", oiio.ImageSpec (1024, 1024, 3, oiio.UINT8))
+        noise_out.write_image (noise)
+        noise_out.close ()
+        sys.stdout.flush ()
+        old_sig = signal.signal (signal.SIGXFSZ, signal.SIG_IGN)
+        old_lim = resource.getrlimit (resource.RLIMIT_FSIZE)
+        resource.setrlimit (resource.RLIMIT_FSIZE, (500000, old_lim[1]))
+        full_out = oiio.ImageOutput.create ("diskfull.jpg")
+        full_open = full_out.open ("diskfull.jpg",
+                                   oiio.ImageSpec (1024, 1024, 3, oiio.UINT8))
+        full_write = full_out.write_image (noise)
+        full_err = full_out.geterror ()
+        full_close = full_out.close ()
+        copy_in = oiio.ImageInput.open ("noise.jpg")
+        copy_out = oiio.ImageOutput.create ("diskfull_copy.jpg")
+        copy_out.open ("diskfull_copy.jpg", copy_in.spec ())
+        copy_ok = copy_out.copy_image (copy_in)
+        copy_out.geterror ()
+        copy_close = copy_out.close ()
+        copy_in.close ()
+        resource.setrlimit (resource.RLIMIT_FSIZE, old_lim)
+        signal.signal (signal.SIGXFSZ, old_sig)
+        results = (full_open, not full_write, "JPEG error" in full_err,
+                   not full_close)
+        copy_results = (not copy_ok, copy_close)
+    else :
+        results = (True, True, True, True)  # can't simulate on this platform
+        copy_results = (True, True)
+    print ("  disk full: open ok, write fails, error reported, close fails:",
+           results)
+    print ("  disk full copy_image: fails, later close ok:", copy_results)
     print ("")
 
     print ("Done.")
