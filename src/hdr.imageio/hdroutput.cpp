@@ -228,9 +228,13 @@ HdrOutput::open(const std::string& name, const ImageSpec& newspec,
 
 
 bool
-HdrOutput::write_scanline(int /*y*/, int /*z*/, TypeDesc format,
-                          const void* data, stride_t xstride)
+HdrOutput::write_scanline(int y, int /*z*/, TypeDesc format, const void* data,
+                          stride_t xstride)
 {
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Attempt to write out-of-range scanline {}", y);
+        return false;
+    }
     data = to_native_scanline(format, data, xstride, scratch);
     return RGBE_WritePixels_RLE((float*)data, m_spec.width, 1);
 }

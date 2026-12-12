@@ -972,6 +972,8 @@ TGAInput::read_native_scanline(int subimage, int miplevel, int y, int /*z*/,
     lock_guard lock(*this);
     if (!seek_subimage(subimage, miplevel))
         return false;
+    if (y < 0 || y >= m_spec.height)  // out of range scanline
+        return false;
 
     if (!m_buf) {
         if (!readimg()) {

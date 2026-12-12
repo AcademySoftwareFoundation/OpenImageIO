@@ -307,6 +307,10 @@ ImageInput::read_scanline(int y, int z, TypeDesc format, void* data,
     lock_guard lock(*this);
     if (reject_deep(*this, "read_scanline", m_spec))
         return false;
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("read_scanline: invalid scanline {}", y);
+        return false;
+    }
 
     // native_pixel_bytes is the size of a pixel in the FILE, including
     // the per-channel format.
@@ -440,12 +444,13 @@ ImageInput::read_scanlines(int subimage, int miplevel, int ybegin, int yend,
 
     chend      = clamp(chend, chbegin + 1, spec.nchannels);
     int nchans = chend - chbegin;
-    yend       = std::min(yend, spec.y + spec.height);
-    if (ybegin < spec.y || ybegin > yend) {
+    if (ybegin < spec.y || ybegin > yend
+        || (ybegin < yend && ybegin >= spec.y + spec.height)) {
         errorfmt("read_scanlines: invalid scanline range [{},{})", ybegin,
                  yend);
         return false;
     }
+    yend                      = std::min(yend, spec.y + spec.height);
     size_t native_pixel_bytes = spec.pixel_bytes(chbegin, chend, true);
     imagesize_t native_scanline_bytes
         = clamped_mult64((imagesize_t)spec.width,
@@ -554,6 +559,13 @@ ImageInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
     lock_guard lock(*this);
     if (!seek_subimage(subimage, miplevel))
         return false;
+    if (ybegin == yend)
+        return true;
+    if (ybegin < m_spec.y || ybegin >= m_spec.y + m_spec.height
+        || ybegin > yend) {
+        errorfmt("Invalid scanline range requested: {}-{}", ybegin, yend);
+        return false;
+    }
     size_t ystride = m_spec.scanline_bytes(true);
     yend           = std::min(yend, m_spec.y + m_spec.height);
     for (int y = ybegin; y < yend; ++y) {

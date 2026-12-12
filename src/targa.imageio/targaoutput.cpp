@@ -517,6 +517,11 @@ bool
 TGAOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
                           stride_t xstride)
 {
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Attempt to write out-of-range scanline {} to {}", y,
+                 m_filename);
+        return false;
+    }
     y -= m_spec.y;
     m_spec.auto_stride(xstride, format, spec().nchannels);
     data = to_native_scanline(format, data, xstride, m_scratch, m_dither, y, z);

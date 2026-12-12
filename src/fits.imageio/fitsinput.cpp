@@ -111,6 +111,8 @@ FitsInput::read_native_scanline(int subimage, int miplevel, int y, int z,
     // we return true just to support 0x0 images
     if (!m_naxes)
         return true;
+    if (y < 0 || y >= m_spec.height || z < 0 || z >= m_spec.depth)
+        return false;  // out of range scanline
 
     std::vector<unsigned char> data_tmp(m_spec.scanline_bytes());
 

@@ -235,6 +235,8 @@ ZfileInput::read_native_scanline(int subimage, int miplevel, int y, int /*z*/,
     lock_guard lock(*this);
     if (!seek_subimage(subimage, miplevel))
         return false;
+    if (y < 0 || y >= m_spec.height)  // out of range scanline
+        return false;
 
     if (m_next_scanline > y) {
         // User is trying to read an earlier scanline than the one we're
@@ -349,6 +351,11 @@ ZfileOutput::write_scanline(int y, int /*z*/, TypeDesc format, const void* data,
 {
     if (!opened()) {
         errorfmt("File not open");
+        return false;
+    }
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Attempt to write out-of-range scanline {} to {}", y,
+                 m_filename);
         return false;
     }
 

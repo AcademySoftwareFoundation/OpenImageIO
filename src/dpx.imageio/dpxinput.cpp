@@ -654,6 +654,11 @@ DPXInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
     lock_guard lock(*this);
     if (!seek_subimage(subimage, miplevel))
         return false;
+    yend = std::min(yend, m_spec.y + m_spec.height);
+    if (ybegin < m_spec.y || ybegin >= yend) {
+        errorfmt("Invalid scanline range requested: {}-{}", ybegin, yend);
+        return false;
+    }
 
     dpx::Block block(0, ybegin - m_spec.y, m_dpx.header.Width() - 1,
                      yend - 1 - m_spec.y);
