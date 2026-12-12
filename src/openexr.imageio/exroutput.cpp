@@ -1914,8 +1914,8 @@ OpenEXROutput::write_scanlines(int ybegin, int yend, int z, TypeDesc format,
         return false;
     }
 
-    yend = std::min(yend, spec().y + spec().height);
-    if (ybegin < m_spec.y || ybegin >= yend) {
+    if (ybegin < m_spec.y || yend > m_spec.y + m_spec.height
+        || ybegin >= yend) {
         errorfmt("Attempt to write out-of-range scanlines {}-{}", ybegin, yend);
         return false;
     }
