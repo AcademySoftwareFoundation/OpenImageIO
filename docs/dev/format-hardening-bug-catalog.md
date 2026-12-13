@@ -485,6 +485,12 @@ metadata. ASan is silent while the read stays inside the enclosing object.
   past the list. Grep `channelnames\[` in readers; loop over
   `channelnames.size()` or check it first. Seen: fits STOKES/BANDn, tiff
   shadow maps.
+- Fixed-size per-channel arrays (`float m_bg[4]`, shifts/masks) indexed by
+  a channel loop bounded by the file's channel count. Modes with arbitrary
+  counts (PSD multichannel) overrun; ASan is silent while the read stays
+  inside the object, so the symptom is corrupted pixels. Grep
+  `m_\w+\[[0-9]+\];` and check each index. Seen: psd background color in
+  alpha conversion.
 - Zero-valued denominators from headers: bit depth 0 (raw_bps) collapsed
   declared_bytes to 0 and disabled the bomb guard; floor it. Check every
   divisor and every "declared size" that can legitimately evaluate to 0.
