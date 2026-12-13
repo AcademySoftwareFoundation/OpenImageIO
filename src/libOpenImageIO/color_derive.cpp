@@ -154,8 +154,9 @@ chromaticities(const M33d& rgb_to_xyz, std::array<double, 8>& xy)
         xy[2 * i]     = round_coordinate(XYZ.x / sum);
         xy[2 * i + 1] = round_coordinate(XYZ.y / sum);
     }
-    // A white with x equal to y is CIE XYZ's own, illuminant E.
-    if (xy[6] == xy[7])
+    // A white that rounds to (1/3, 1/3) is CIE XYZ's own, illuminant E. Any
+    // other white with x equal to y is left as it reads.
+    if (xy[6] == xy[7] && std::abs(xy[6] - 1.0 / 3.0) <= 1e-6)
         xy[6] = xy[7] = 1.0 / 3.0;
     return true;
 }

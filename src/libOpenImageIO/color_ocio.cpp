@@ -230,7 +230,7 @@ public:
     // What a color space's transforms establish about it, each worked out
     // the first time it is needed: -1 until then.
     struct Derived {
-        std::array<float, 8> xy;
+        std::array<float, 8> xy {};
         int8_t has_xy = -1;
         int8_t linear = -1;
     };
@@ -3004,7 +3004,9 @@ ColorConfig::Impl::derived(const OCIO::ColorSpace& cs,
     spin_rw_write_lock lock(m_mutex);
     Derived& stored = m_derived.try_emplace(std::string(name)).first->second;
     if (stored.has_xy < 0 && result.has_xy >= 0) {
-        stored.xy     = result.xy;
+        // Coordinates only from a derivation that succeeded.
+        if (result.has_xy > 0)
+            stored.xy = result.xy;
         stored.has_xy = result.has_xy;
     }
     if (stored.linear < 0 && result.linear >= 0)

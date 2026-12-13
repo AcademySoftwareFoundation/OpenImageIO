@@ -631,7 +631,12 @@ test_derived_color_space_properties()
             + display("Cinema P3-D60", "G2.6-P3-D60-BFD")
             + display("Cinema P3-DCI", "G2.6-P3-DCI-BFD")
             // A scene encoding on a display space is not linear for it.
-            + display("Mistagged 1886", "REC.1886-REC.709", "scene-linear")));
+            + display("Mistagged 1886", "REC.1886-REC.709", "scene-linear")
+            // RGB to CIE XYZ of diag(1, 1, 0.5): its white, (0.4, 0.4), has
+            // x equal to y but is not illuminant E.
+            + "  - !<ColorSpace>\n    name: Half Blue XYZ\n"
+              "    from_display_reference: !<MatrixTransform> "
+              "{matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1]}\n"));
 
     const float ap0[] = { .7347f, .2653f, 0.0f,    1.0f,
                           .0001f, -.077f, .32168f, .33767f };
@@ -650,6 +655,8 @@ test_derived_color_space_properties()
     // CIE XYZ taken as RGB, so R = G = B is illuminant E.
     const float xyz[]
         = { 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f / 3, 1.0f / 3 };
+    const float half_blue_xyz[] = { 1.0f, 0.0f, 0.0f, 1.0f,
+                                    0.0f, 0.0f, 0.4f, 0.4f };
     {
         ColorConfig config(filename);
         OIIO_CHECK_FALSE(config.has_error());
@@ -682,6 +689,7 @@ test_derived_color_space_properties()
                  Expected { "Cinema P3-D60", p3d60, 0.0f },
                  Expected { "Cinema P3-DCI", p3dci, 0.0f },
                  Expected { "Mistagged 1886", rec709, 0.0f },
+                 Expected { "Half Blue XYZ", half_blue_xyz, 1.0f },
              }) {
             // Compared as text, so a failure names the color space.
             auto describe = [&](cspan<float> xy, float gamma) {

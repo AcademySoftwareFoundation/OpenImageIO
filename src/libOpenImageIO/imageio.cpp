@@ -68,7 +68,8 @@ int limit_imagesize_MB(std::min(32 * 1024,
                                 int(Sysutil::physical_memory() >> 20)));
 int limit_resolution(1 << 20);  // max pixels along any single dimension
 int imageinput_strict(0);
-int colorconfig_analyze_transforms(1);
+// Atomic: color queries read it while OIIO::attribute() may set it.
+atomic_int colorconfig_analyze_transforms(1);
 ustring font_searchpath(Sysutil::getenv("OPENIMAGEIO_FONTS"));
 ustring plugin_searchpath(OIIO_DEFAULT_PLUGIN_SEARCHPATH);
 std::string format_list;         // comma-separated list of all formats
