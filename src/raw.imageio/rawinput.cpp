@@ -533,8 +533,11 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
     // before adjust_sizes_info_only(), which then reports the size LibRaw
     // will produce: (width + 1) / 2 for a CFA image, and the full size for
     // an image LibRaw does not shrink (no CFA: monochrome, linear DNG, ...).
+    // Without demosaicing the sensor data is read as it is, at full size.
+    const bool undebayered
+        = Strutil::iequals(config.get_string_attribute("raw:Demosaic"), "none");
     m_processor->imgdata.params.half_size
-        = config.get_int_attribute("raw:half_size", 0);
+        = undebayered ? 0 : config.get_int_attribute("raw:half_size", 0);
     m_processor->adjust_sizes_info_only();
 
     // Set file information. The channel count is settled below, once the
@@ -1747,7 +1750,7 @@ RawInput::do_process()
         }
         if (m_image->colors != m_spec.nchannels
             || m_image->width != m_spec.width
-            || m_image->height < m_spec.height) {
+            || m_image->height != m_spec.height) {
             errorfmt(
                 "LibRaw returned a {}x{}x{} image that does not match the {}x{}x{} spec of \"{}\"",
                 m_image->width, m_image->height, m_image->colors,
