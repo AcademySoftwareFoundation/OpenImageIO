@@ -1,4 +1,11 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!-- Copyright Contributors to the OpenImageIO Project. -->
+
 # Per-format notes from the 2026 audit
+
+Maintained by the `oiio-input-security-audit` agent skill
+(`.agents/skills/oiio-input-security-audit/SKILL.md`), which reads it
+during audits and updates it after each fix. Humans may edit it too.
 
 What each reader needed, and which checks are deliberately N/A. Formats are
 grouped by CLASS: how the reader is built, which decides how the audit is
@@ -31,16 +38,24 @@ Check IDs (C1-C10) are defined in SKILL.md. "OK" = already satisfied.
 - psd: check_open + bomb guard; uint32 overflow undersized ZIP layer buffer;
   signed overflow in layer/mask rect; thumbnail/color-data/layer-channel
   length underflows; assert on layer-info length aborted debug builds;
-  layer missing a required channel id gave a null ChannelInfo (#5594).
+  layer missing a required channel id gave a null ChannelInfo (#5594);
+  >4-channel multichannel composite read past the 4-float background color
+  in alpha conversion, and unassociate overflowed integer types.
 - dpx: C2; 10-bit filled 1-channel swap overran a group of 3; UserData short
   read published uninitialized tail; large origin overflow in generic read
   paths (origin must be set before `check_open`). libdpx RLE unimplemented.
 - cineon: C2 via `Filesystem::file_size` (no ioproxy); valid_file delegates to
-  base open().
+  base open(). libcineon per-row reads ignored short reads (A5); UserSize
+  unbounded and its short read ignored (A4); hard error, matching dpx.
+  2026-10 re-audit: unterminated header strings (E4), negative TypeDesc
+  arraylen for UserData, mixed channel bit depths (uninit output), 10-bit
+  read-size rounding, EOL padding per block row not file row (D8), padding
+  over INT_MAX, 64-bit offsets and Seek, missing close() on a reject path.
 - sgi: C2; RLE16 short scanline (#5321); RLE run value byte past buffer for
   8-bit data (#5513).
 - rla: corrupt RLE; `NextOffset` must advance; offset table indexed unchecked
-  (field-rendered images halve height but not table).
+  (field-rendered images halve height but not table); channel type 3 (gap
+  in the CT_ enum) passed the range check and hit an assert (B6).
 - iff: C2 open-time guard ahead of bespoke readimg check; heavily hardened.
   readimg offset/index math was still 32-bit after the dim caps rose to
   65536^2; promoted the flip-pass and tile indices to size_t (#5593). Raising
@@ -67,7 +82,9 @@ OIIO validates geometry, checks returns, bounds its own buffers.
   `TIFFClientOpenExt` or the options are silently skipped; InkNames read with
   wrong `TIFFGetField` convention (stack smash, catalog C-6);
   `read_native_tiles` copied whole edge tiles into a rect-sized buffer
-  (catalog A9). Deferred:
+  (catalog A9); RGBA-interface fallback kept SamplesPerPixel > 4 as
+  nchannels, over-reading the 4-byte/pixel buffer (catalog C-4); parallel
+  tile path's MinIsWhite `tilevals` in `int` (catalog B1). Deferred:
   `iptcsize *= 4` int overflow (>0.5 GB field); `compressBound((uLong)...)` on
   LLP64.
 - jpeg: C2 added; checks must precede `jpeg_start_decompress` /
@@ -78,7 +95,8 @@ OIIO validates geometry, checks returns, bounds its own buffers.
 - png: C2 added; rest OK. Chunk-borne eXIf/zTXt/iTXt are the routes into
   shared decoders (and unbounded size: PNG chunks have no small cap).
 - gif: C2; short graphics-control extension OOB read; subimage stream position
-  tracked separately from index.
+  tracked separately from index. Writer (C10): canvas pixels capped at
+  `INT_MAX/4` (gif.h int math) and row offset 64-bit (GHSA-4263-cfpj-85m5).
 - openexr: C2 on BOTH the C++ and C-API readers; tile/display-window limits
   were missing from `check_open`; library bounds its own framebuffer (C6 left).
   Deep paths: pixel-count math must be 64-bit in BOTH readers (classic
@@ -102,6 +120,9 @@ OIIO validates geometry, checks returns, bounds its own buffers.
   at all, and 2.5.4 mis-decodes odd-size subsampled HT.
   Open: truncated codestream decodes silently
   (no completeness signal from OpenJPH).
+  OpenJPH 0.32.0 NLT heap overflow is a library bug fixed in 0.33.0;
+  handled by version bumps only (C-8). OpenJPEG path: file
+  smaller than 14 bytes per declared tile rejected before `opj_decode`.
 - webp: check_open + C2 moved before the decoded-image allocation; no real
   bomb reachable (libwebp caps canvas, demux cross-validates).
 - heif: had NO check_open; C2 N/A (libheif has its own limits); `irot` +
@@ -109,7 +130,10 @@ OIIO validates geometry, checks returns, bounds its own buffers.
   one.
 - jpegxl: uint32 size check, unchecked `m_io->read()`, null `m_buffer` after
   basic-info-only; C2 N/A (extreme legit ratios). Writer: close-time failures
-  must propagate.
+  must propagate. open() is header-only (streams the file in chunks); pixels
+  decode on first read; libjxl allocations capped at 5x
+  `limits:imagesize_MB` + 64 MB via `JxlMemoryManager` (catalog A10;
+  libjxl 0.13 requests up to ~4.2x output for uint8, ~3x for 16-bit).
 - raw: bomb guard before `unpack()`; `raw_bps` 0/format-code collapsed the
   guard; undebayered flip table covered 4 of 8 codes (returned true without
   writing: heap disclosure); 64-bit index bounded by the real allocation
@@ -139,14 +163,16 @@ Glue-check only; log library internals as deferrals.
   readGrid; exception text clamped; state not reset on re-open; header,
   file metadata and grid descriptors pre-walked in `open_vdb_file()` with every
   declared length/count bounded by file size (fuzz OOM in `MetaMap::readMeta`
-  via `valid_file`). Open: OpenVDB `readGrid` still reads declared string
-  lengths unbounded and `TypedMetadata::readValue` leaves value
-  uninitialized.
+  via `valid_file`); file versions >= 300 rejected; for stream-written files
+  (no grid offsets) only the grid count and first descriptor are bounded.
+  Open: OpenVDB `readGrid`, and grid data plus later descriptors of
+  no-offset files, still read declared string lengths unbounded;
+  `TypedMetadata::readValue` leaves value uninitialized.
 
 ## Class D. Container of other readers, or no file input
 
 - ico: C2 on embedded-PNG path; DIB path capped 256x256.
-- null: filename-query args unvalidated (see bug-catalog A6).
+- null: filename-query args unvalidated (see bug catalog A6).
 - term: output-only, no ImageInput: N/A by construction.
 
 ## Shared decoders (audit units of their own)
@@ -154,8 +180,8 @@ Glue-check only; log library internals as deferrals.
 - exif (`src/libOpenImageIO/exif.cpp`): short blob into TIFF header (#5322);
   recursive IFD count overread at size-1; `size_t(-1)` unknown-type sentinel
   wrapping bounds math (also made Exif 3.0 UTF-8 decode); IFD depth cap 32;
-  alloca with file count. Open: unbounded RATIONAL arrays, fresh seen-set in
-  MakerNote handler.
+  alloca with file count; Canon MakerNote shares the outer IFD seen-set
+  (fresh set + fan-out was exponential). Open: unbounded RATIONAL arrays.
 - xmp (`xmp.cpp`): unbounded decode recursion (2.5 KB PNG segfaulted Release);
   quadratic list append and attribute scan; encoder did not escape values.
   Open: double materialization of packet; `decode_xmp` never reports failure;

@@ -1,10 +1,17 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!-- Copyright Contributors to the OpenImageIO Project. -->
+
 # Bug catalog for OIIO input readers
+
+Maintained by the `oiio-input-security-audit` agent skill
+(`.agents/skills/oiio-input-security-audit/SKILL.md`), which reads it
+during audits and updates it after each fix. Humans may edit it too.
 
 Each entry: pattern, how to find it, fix shape, a real example. Grep from the
 repo root; narrow to the plugin dir under audit.
 
-Append new classes at the end of their section (see SKILL.md "Feeding new
-lessons back"). Keep entries short.
+Append new classes at the end of their section (see "Feeding new lessons
+back" in SKILL.md). Keep entries short.
 
 
 ## A. Size, extent, and allocation
@@ -46,13 +53,18 @@ window, z/depth, subimage count, mip levels, frame counts, and the
   after earlier headers), and use unsigned comparison for 64-bit fields (PSB
   data_length cast to int64 wraps negative and slips past a `<` guard).
 - Seen: psd thumbnail (`length - 28` underflow), psd color data, psd layer
-  channel data, dpx UserSize (compared to total file size, not remaining).
+  channel data, dpx and cineon UserSize (compared to total file size, not
+  remaining).
 - Inside a dependency that opens the file by path (no IOProxy, no hook): if
   the layout it reads first is simple, pre-walk it in OIIO and bound every
   length/count by bytes remaining before calling the library. Remember
   `valid_file()` runs during format probing of ANY input, so a fuzzer on one
   format reaches every probing reader. Seen: openvdb `MetaMap::readMeta`
-  via `valid_file` (found by the raw fuzz job).
+  via `valid_file` (found by the raw fuzz job). The pre-walk must follow
+  every branch the library takes (openvdb no-grid-offsets files skipped the
+  descriptor walk and OOMed in `GridDescriptor::read`), and must not assume
+  the library rejects what the newest version rejects (OpenVDB < 14 only
+  warns on a future file version, then keeps parsing).
 
 ### A5. Default-initialized buffer published after short read
 A failed or short read leaves the tail of a buffer uninitialized, then the
@@ -63,7 +75,9 @@ buffer is published as metadata or pixels (disclosure of stale heap).
 - Fix: treat short read as error (pixel => always hard error; metadata =>
   strict rule), never publish the unread tail.
 - Seen: dpx UserData, zfile gzread (header and scanline), jpegxl input read,
-  raw undebayered flips that returned true without writing the buffer.
+  raw undebayered flips that returned true without writing the buffer,
+  libcineon per-row reads (libdpx had been fixed, its sibling had not: when
+  fixing a vendored lib, check its twin).
 
 ### A6. Pathological counts in names/vectors
 - Find: loops generating one string/ustring per channel, `default_channel_names`
@@ -110,6 +124,25 @@ public API with a rectangle-sized buffer.
 - Seen: exr (#5295); tiff serial and parallel-decompress paths.
 
 
+### A10. Full decode in open(); library working memory outside the limits
+A reader that decodes all pixels inside `open()` makes header-only callers
+(`iinfo`, ImageCache spec queries) pay full time and memory, and a small valid
+file with a large flat image becomes a cheap DoS. Separately, a decoder
+library's internal working memory can be several times the output buffer, so
+`limits:imagesize_MB` (checked by `check_open` on the spec) understates peak
+use. Neither is a ratio-guard problem when the format legitimately reaches
+extreme ratios (C2 N/A).
+- Find: `open()` loops that run to a full-image/success event, or allocate the
+  pixel buffer; library decoders that accept a custom allocator but get none.
+- Fix: `open()` decodes headers only and releases the decoder; decode lazily
+  on first pixel read, under the ImageInput lock, freeing the decoder after.
+  Hand the library a counting allocator capped at a measured multiple of
+  `limits:imagesize_MB` (the limit promises the decoded size, not peak
+  decode memory); on refusal, report which limit to raise. The cap counts
+  requested bytes, which can exceed touched (RSS) bytes, so measure the
+  library's worst valid case before picking the multiple.
+- Seen: jpegxl (`JxlMemoryManager`, lazy decode).
+
 ## B. Integer arithmetic
 
 ### B1. 32-bit product feeding a 64-bit use
@@ -136,9 +169,21 @@ used for allocation, indexing, or loop count.
   sample-count/pointer arrays from the wrapped value, then OpenEXR writes the
   real count past the end). Same function's tiled
   sibling was already widened; diff sibling paths for the same expression.
+  gif writer (C10: canvas allocated with 64-bit size but `write_scanline`
+  row offset `y*width*4` in `int`; 65535x16385 from a TGA bomb wraps
+  negative => OOB write before the canvas. Vendored gif.h also counts
+  pixels in `int`, so the writer caps pixels at `INT_MAX/4` like the reader
+  -- GHSA-4263-cfpj-85m5). A correctly sized allocation does not clear the
+  indexing math; check both.
 - Note: when a dimension or plausibility cap is raised, re-audit every
   downstream offset/index multiply. The iff flip overflow (#5593) was exactly
   that -- #5284 raised the caps to 65536^2 without revisiting the 32-bit math.
+- Note: widening a callee's parameter to 64-bit fixes nothing if a caller
+  still computes the argument in `int`; grep every call site. tiff
+  `invert_photometric(imagesize_t)` was widened, but the parallel tile path
+  still passed `int tilevals = tile_pixels() * nchannels`; a >= 2 GB tile
+  wrapped it negative, then sign-extended to a huge count (OOB write,
+  GHSA-36m5-fqvv-3xgp).
 
 ### B2. Signed overflow / negation UB
 - Find: `abs(`, unary `-x` on file-controlled signed fields, `right - left`
@@ -170,6 +215,16 @@ paths, step by 64-bit offsets and clamp partial edge tiles.
 `size_t(-1)` "unknown type" from a size table multiplied by a count wraps the
 bounds check (exif `tiff_data_size`). Find tables with -1/0 "unknown" returns
 and every caller that multiplies the result.
+
+### B6. Range test on a sparse enum
+`v < 0 || v > LAST` lets the gaps through when the enum is not contiguous,
+and the unlisted value then hits a `default:` that asserts or falls back.
+- Find: range tests against an enum's last member; then check the enum for
+  gaps (`= 4` after `= 2`).
+- Fix: test membership explicitly; have the mapping's `default:` return a
+  "bad" value (e.g. `TypeUnknown`), not `OIIO_ASSERT`.
+- Seen: rla `ColorChannelType` etc. checked `<= CT_FLOAT` (4), so type 3
+  reached `OIIO_ASSERT` in `get_channel_typedesc`.
 
 
 ## C. Library and IO return handling
@@ -208,7 +263,10 @@ Streams and rotated images can change geometry after the header.
   heif `irot` with `oiio:reorient=0` (spec swapped w/h, libheif returned the
   stored plane); raw returned channel count vs spec; tiff CMYK->RGB
   (`m_spec.nchannels`=3 while `m_inputchannels`=4: tile path unpacked 4
-  values into 3-channel buffer); jpeg2000 OpenJPH path assumed every
+  values into 3-channel buffer); tiff libtiff RGBA fallback (JPEG with
+  SamplesPerPixel != 3) kept header nchannels while the RGBA buffer holds
+  4 bytes/pixel, so spp > 4 over-read the heap (clamp to 4 and drop an
+  alpha index past the clamp); jpeg2000 OpenJPH path assumed every
   component full-res, so subsampled ones hung `codestream::pull()` and read
   `w` samples from shorter lines (now pulled per component at its own
   size and replicated). Fix: compare decoder-reported dims, channel
@@ -259,6 +317,22 @@ for the wrong layout and writes per-sample data into a per-pixel buffer.
   every format; `iconvert` lacked a deep path and needed one. ImageBuf,
   oiiotool, maketx, idiff were already deep-aware.
 
+### C-8. Memory bug in an older release of a dependency
+Fuzz stack ends inside the library; reproduces only with the version CI
+builds. Confirm with a few-line harness against that version's source (ASan
+build, no OIIO), then check the latest release.
+- Per SECURITY.md, a bug that needs anything but the latest dependency
+  release is not an OIIO vulnerability. If the latest release fixes it, the
+  fix is version bumps only: the auto-builder (`src/cmake/build_<dep>.cmake`,
+  plus `src/build-scripts/build_<dep>.bash`), and, since the fuzz CI takes
+  most deps from the ASWF container (check the job log for the version it
+  found), add the dep to `OpenImageIO_BUILD_LOCAL_DEPS` in `fuzz.yml`. Also
+  build locally anything that links the dep (OpenEXR links openjph), else
+  two copies get linked. Add an OIIO-side workaround only if exceptionally
+  simple. If the latest release still has it, report upstream.
+- Seen: OpenJPH 0.32.0 `param_nlt::read` overflowed a heap buffer on
+  LUT-style NLT markers with 8-bit points; fixed in 0.33.0.
+
 
 ## D. Structure walking: loops, recursion, state
 
@@ -267,7 +341,10 @@ for the wrong layout and writes per-sample data into a per-pixel buffer.
 - Fix: require strict forward progress (rla `NextOffset` must point past the
   current header) and/or a seen-set; plus a depth cap for recursion (exif IFD
   depth 32, xmp nesting 64).
-- Watch: a fresh seen-set per nested handler re-walks IFDs (exif MakerNote).
+- Watch: a fresh seen-set per nested handler re-walks IFDs. A depth cap does
+  NOT make that safe: it bounds height, not fan-out, so K pointers per level
+  give K^depth work (exif Canon MakerNote, 140 bytes hung for seconds,
+  GHSA-v6gq-pf2c-3w4x). Every re-entry path must share one visited set.
 
 ### D2. Stack exhaustion
 - Find: recursion over file nesting; `alloca`/`OIIO_ALLOCA` with a
@@ -327,6 +404,31 @@ attribute names also make `ImageSpec::attribute` (linear find) quadratic.
   decoded bytes against a budget proportional to the blob size.
 - Seen: icc mluc/text/desc tags (GHSA-m4j3-vvxr-9jp7).
 
+### D8. Block-relative row index in a file offset
+A per-row file offset built from the row's index within the requested block
+(`line`) instead of its absolute row (`line + y1`) is right only when the
+block starts at row 0. Whole-image reads (oiiotool force-reads files under
+50 MB) hide it; one-row scanline reads or ImageCache autotiles expose it.
+- Find: in multi-row read loops, each term of the offset; padding/stride terms
+  are the usual culprit.
+- Test: read one scanline at a time, or a block not starting at row 0.
+- Seen: libcineon and libdpx end-of-line padding.
+
+### D9. Loop bound re-read while the body grows the container
+`for (i = 0; i < count(); ++i)` whose body inserts elements re-visits the new
+ones, and each insert that shifts or regrows storage is itself O(n). A few KB
+of input can then cost O(n^3)-O(n^4) time. Snapshotting the count is NOT a fix
+when inserts shift indices (it skips originals).
+- Find: loop bounds that call a size getter (`samples(`, `size()`) where the
+  body calls `insert*`/`split`/`set_samples`; per-element `set_capacity(+1)`
+  or `vector::insert` in a loop; O(n^2) pairwise "precount" loops.
+- Fix: compute the full result size first, allocate once, fill in one pass
+  (back to front for in-place expansion); compact deletions in one pass; bound
+  the result by `limits:imagesize_MB`.
+- Seen: `DeepData::merge_deep_pixels` / `IBA::deep_merge`
+  (GHSA-984v-h3xp-jfg2), also `sort()` alloca (D2) and `merge_overlaps`
+  per-sample erase.
+
 
 ## E. Alignment and pointer formation
 
@@ -348,6 +450,17 @@ Public-header helpers that read the full vector then mask (NEON
 `vfloat4::load(values, n)` read 12 bytes past the buffer). Check `n<width`
 branches in `simd.h`.
 
+### E4. Unterminated fixed-width header strings
+`char field[N]` read straight from the file, then passed as `const char*`
+(attribute, `"{}"` format). A full-width field with no NUL makes strlen run
+into later fields and past the struct, leaking adjacent heap (pointers) into
+metadata. ASan is silent while the read stays inside the enclosing object.
+- Find: `grep -nE "attribute\([^,]+, *m_[a-z]+\.header\.[a-zA-Z]+\)"` and
+  `#define .*_SET_ATTRIB_STR`; any header `char[N]` used without a length.
+- Fix: `Strutil::safe_string_view(field, sizeof(field))`.
+- Seen: cineon slateInfo + reserved tail (pointer bytes in SlateInfo); dpx
+  `DPX_SET_ATTRIB_STR` and Copyright/Software/DocumentName.
+
 
 ## F. Format-specific patterns worth re-checking everywhere
 
@@ -356,6 +469,11 @@ branches in `simd.h`.
   16-bit variants with half-width lengths.
 - Packed-sample unpackers (DPX 10/12-bit methods A/B, 1-channel swap
   workaround): the group-of-N loop must confirm a full group remains.
+  Check read-size rounding with N = 1 mod 3 (cineon `n += n % 3` dropped the
+  last word).
+- Per-channel fields the decoder ignores: the spec built from the max of all
+  channels while the decoder uses channel 0 (cineon bit depth) leaves part of
+  the output buffer unwritten. Reject mixes the decoder cannot handle.
 - Palette/color-map indexing: bounds-check every index case, including
   bits-per-pixel variants.
 - Container sub-block / extension lengths (GIF graphics control extension):
@@ -367,6 +485,12 @@ branches in `simd.h`.
   past the list. Grep `channelnames\[` in readers; loop over
   `channelnames.size()` or check it first. Seen: fits STOKES/BANDn, tiff
   shadow maps.
+- Fixed-size per-channel arrays (`float m_bg[4]`, shifts/masks) indexed by
+  a channel loop bounded by the file's channel count. Modes with arbitrary
+  counts (PSD multichannel) overrun; ASan is silent while the read stays
+  inside the object, so the symptom is corrupted pixels. Grep
+  `m_\w+\[[0-9]+\];` and check each index. Seen: psd background color in
+  alpha conversion.
 - Zero-valued denominators from headers: bit depth 0 (raw_bps) collapsed
   declared_bytes to 0 and disabled the bomb guard; floor it. Check every
   divisor and every "declared size" that can legitimately evaluate to 0.

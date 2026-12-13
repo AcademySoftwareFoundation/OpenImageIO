@@ -244,7 +244,7 @@ jobs:
           key: windeps-${{inputs.nametag}}-c++${{inputs.cxx_std}}-${{inputs.build_type}}-py${{inputs.python_ver}}-${{ hashFiles('src/cmake/build_*.cmake', 'src/cmake/dependency_utils.cmake') }}
       - name: Install sonar build-wrapper
         if: inputs.sonar == '1'
-        uses: sonarsource/sonarqube-scan-action/install-build-wrapper@v8.4.0
+        uses: sonarsource/sonarqube-scan-action/install-build-wrapper@v8.5.0
       - name: Build
         if: inputs.skip_build != '1'
         shell: bash
@@ -347,7 +347,7 @@ jobs:
         run: src/build-scripts/ci-coverage.bash
       - name: Sonar-scanner
         if: inputs.sonar == '1'
-        uses: sonarsource/sonarqube-scan-action@v8.4.0
+        uses: sonarsource/sonarqube-scan-action@v8.5.0
         env:
           GITHUB_TOKEN: ${{ secrets.PASSED_GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.PASSED_SONAR_TOKEN }}

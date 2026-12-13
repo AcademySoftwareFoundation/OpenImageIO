@@ -235,7 +235,7 @@ set_target_properties(OpenImageIO
                      )
 
 set (OpenImageIO_LINK_FLAGS "${VISIBILITY_MAP_COMMAND} ${EXTRA_DSO_LINK_ARGS}")
-if (UNIX AND NOT APPLE)
+if (UNIX AND NOT APPLE AND NOT (CMAKE_SYSTEM_NAME STREQUAL "SunOS"))
     # Hide symbols from any static dependent libraries embedded here.
     set (OpenImageIO_LINK_FLAGS "${OpenImageIO_LINK_FLAGS} -Wl,--exclude-libs,ALL")
 endif ()
