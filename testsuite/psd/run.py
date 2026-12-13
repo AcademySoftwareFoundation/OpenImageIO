@@ -46,3 +46,7 @@ command += info_command ("src/crash-bomb-30000.psd", failureok=True)
 # size overflows the int scanline coordinates used by the read path. Per-layer
 # specs bypass check_open(), so the reader guards the origin itself.
 command += info_command ("src/crash-layer-origin.psd", failureok=True)
+# Multichannel composite with alpha and more channels than the 4-component
+# background color
+command += oiiotool ("--dumpdata src/multichannel-bg.psd")
+command += oiiotool ("--dumpdata -iconfig oiio:UnassociatedAlpha 1 src/multichannel-bg.psd")
