@@ -61,3 +61,7 @@ command += info_command ("src/crash-layer-origin.psd", failureok=True)
 command += info_command ("src/crash-missing-chan.psd", failureok=True)
 # PSB merged image whose 32-bit RLE row lengths far exceed the file size
 command += info_command ("src/crash-rlelen-psb.psb", failureok=True)
+# Multichannel composite with alpha and more channels than the 4-component
+# background color
+command += oiiotool ("--dumpdata src/multichannel-bg.psd")
+command += oiiotool ("--dumpdata -iconfig oiio:UnassociatedAlpha 1 src/multichannel-bg.psd")

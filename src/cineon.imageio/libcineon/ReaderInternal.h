@@ -70,13 +70,13 @@ namespace cineon
 		const int numberOfComponents = dpxHeader.NumberOfElements();
 
 		// end of line padding
-		int eolnPad = dpxHeader.EndOfLinePadding();
+		const int64_t eolnPad = dpxHeader.EndOfLinePadding();
 
 		// number of datums in one row
-		int datums = dpxHeader.Width() * numberOfComponents;
+		const int64_t datums = int64_t(dpxHeader.Width()) * numberOfComponents;
 
 		// Line length in bytes rounded to 32 bits boundary
-		int lineLength = ((datums - 1) / 3 + 1) * 4;
+		const int64_t lineLength = ((datums - 1) / 3 + 1) * 4;
 
 		// read in each line at a time directly into the user memory space
 		for (int line = 0; line < height; line++)
@@ -85,24 +85,24 @@ namespace cineon
 			int actline = line + block.y1;
 
 			// first get line offset
-			long offset = actline * lineLength;
+			int64_t offset = int64_t(actline) * lineLength;
 
 			// add in eoln padding
-			offset += line * eolnPad;
+			offset += int64_t(actline) * eolnPad;
 
 			// add in offset within the current line, rounding down so to catch any components within the word
-			offset += block.x1 * numberOfComponents / 3 * 4;
+			offset += int64_t(block.x1) * numberOfComponents / 3 * 4;
 
 
 			// get the read count in bytes, round to the 32-bit boundary
-			int readSize = (block.x2 - block.x1 + 1) * numberOfComponents;
-			readSize += readSize % 3;
-			readSize = readSize / 3 * 4;
+			int64_t readSize = int64_t(block.x2 - block.x1 + 1) * numberOfComponents;
+			readSize = (readSize + 2) / 3 * 4;
 
 			// determine buffer offset
-			int bufoff = line * dpxHeader.Width() * numberOfComponents;
+			int64_t bufoff = int64_t(line) * datums;
 
-			fd->Read(dpxHeader, offset, readBuf, readSize);
+			if (!fd->Read(dpxHeader, offset, readBuf, readSize))
+				return false;
 
 			// unpack the words in the buffer
 			BUF *obuf = data + bufoff;
@@ -198,7 +198,7 @@ namespace cineon
 		const int numberOfComponents = dpxHeader.NumberOfElements();
 
 		// end of line padding
-		int eolnPad = dpxHeader.EndOfLinePadding();
+		const int64_t eolnPad = dpxHeader.EndOfLinePadding();
 
 		// data size in bits
 		// FIXME!!!
@@ -212,7 +212,7 @@ namespace cineon
 		{
 			// determine offset into image element
 			int64_t offset = (line + block.y1) * (lineSize * sizeof(U32)) +
-						(int64_t(block.x1) * numberOfComponents * dataSize / 32 * sizeof(U32)) + (line * eolnPad);
+						(int64_t(block.x1) * numberOfComponents * dataSize / 32 * sizeof(U32)) + ((line + block.y1) * eolnPad);
 
 			// calculate read size
 			int64_t readSize = (int64_t(block.x2 - block.x1 + 1) * numberOfComponents * dataSize);
@@ -263,32 +263,32 @@ namespace cineon
 		const int height = block.y2 - block.y1 + 1;
 
 		// end of line padding
-		int eolnPad = dpxHeader.EndOfLinePadding();
-		if (eolnPad == ~0)
-			eolnPad = 0;
+		const int64_t eolnPad = dpxHeader.EndOfLinePadding();
 
 		// image width
-		const int imageWidth = dpxHeader.Width();
+		const int64_t imageWidth = dpxHeader.Width();
 
 		// read in each line at a time directly into the user memory space
-		for (int line = 0; line < height; line++)
+		for (int64_t line = 0; line < height; line++)
 		{
 
 			// determine offset into image element
-			long offset = (line + block.y1) * imageWidth * numberOfComponents * bytes +
-						block.x1 * numberOfComponents * bytes + (line * eolnPad);
+			int64_t offset = int64_t(line + block.y1) * imageWidth * numberOfComponents * bytes +
+						int64_t(block.x1) * numberOfComponents * bytes + int64_t(line + block.y1) * eolnPad;
 
 			if (BUFTYPE == SRCTYPE)
 			{
-				fd->ReadDirect(dpxHeader, offset, reinterpret_cast<unsigned char *>(data + (width*line)), width*bytes);
+				if (!fd->ReadDirect(dpxHeader, offset, reinterpret_cast<unsigned char *>(data + int64_t(width)*line), size_t(width)*bytes))
+					return false;
 			}
 			else
 			{
-				fd->Read(dpxHeader, offset, readBuf, width*bytes);
+				if (!fd->Read(dpxHeader, offset, readBuf, size_t(width)*bytes))
+					return false;
 
 				// convert data
 				for (int i = 0; i < width; i++)
-					BaseTypeConverter(readBuf[i], data[width*line+i]);
+					BaseTypeConverter(readBuf[i], data[int64_t(width)*line+i]);
 			}
 
 		}
@@ -319,16 +319,17 @@ namespace cineon
 		for (int line = 0; line < height; line++)
 		{
 			// determine offset into image element
-			long offset = (line + block.y1) * imageWidth * numberOfComponents * 2 +
-						block.x1 * numberOfComponents * 2 + (line * eolnPad);
+			int64_t offset = int64_t(line + block.y1) * imageWidth * numberOfComponents * 2 +
+						int64_t(block.x1) * numberOfComponents * 2 + int64_t(line + block.y1) * eolnPad;
 
-			fd->Read(dpxHeader, offset, readBuf, width*2);
+			if (!fd->Read(dpxHeader, offset, readBuf, int64_t(width)*2))
+				return false;
 
 			// convert data
 			for (int i = 0; i < width; i++)
 			{
 				U16 d1 = readBuf[i] << 4;
-				BaseTypeConverter(d1, data[width*line+i]);
+				BaseTypeConverter(d1, data[int64_t(width)*line+i]);
 			}
 		}
 

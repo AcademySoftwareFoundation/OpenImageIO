@@ -13,6 +13,7 @@
 #include <OpenImageIO/parallel.h>
 #include <OpenImageIO/unittest.h>
 
+#include <algorithm>
 #include <iostream>
 
 using namespace OIIO;
@@ -333,6 +334,46 @@ ImageBuf_test_appbuffer_strided()
 
 
 
+// Wrapping a buffer span too small for the spec must fail cleanly
+void
+ImageBuf_test_appbuffer_too_small()
+{
+    Strutil::print("Testing undersized app buffers\n");
+    const int res = 8, nchans = 3;
+    std::vector<float> mem(res * res * nchans, 0.0f);
+    const float red[nchans] = { 1.0f, 0.0f, 0.0f };
+
+    // Spec claims more channels than the span holds
+    ImageBuf wide(ImageSpec(res, res, nchans + 1, TypeFloat), make_span(mem));
+    OIIO_CHECK_ASSERT(!wide.initialized());
+    OIIO_CHECK_ASSERT(wide.has_error());
+    OIIO_CHECK_ASSERT(!ImageBufAlgo::fill(wide, cspan<float>(red)));
+    (void)wide.geterror();
+
+    // Strides walk past the end of the span
+    ImageBuf strided(ImageSpec(res, res, nchans, TypeFloat), make_span(mem),
+                     nullptr, 2 * nchans * sizeof(float));
+    OIIO_CHECK_ASSERT(!strided.initialized());
+    OIIO_CHECK_ASSERT(strided.has_error());
+    (void)strided.geterror();
+
+    // Same checks via reset()
+    ImageBuf B;
+    B.reset(ImageSpec(res, res, nchans + 1, TypeFloat), make_span(mem));
+    OIIO_CHECK_ASSERT(!B.initialized());
+    OIIO_CHECK_ASSERT(B.has_error());
+    (void)B.geterror();
+
+    // An exactly-sized span is fine, and nothing outside it was touched
+    ImageBuf ok(ImageSpec(res, res - 1, nchans, TypeFloat),
+                make_span(mem.data(), res * (res - 1) * nchans));
+    OIIO_CHECK_ASSERT(ok.initialized());
+    OIIO_CHECK_ASSERT(ImageBufAlgo::fill(ok, cspan<float>(red)));
+    OIIO_CHECK_EQUAL(mem[res * (res - 1) * nchans], 0.0f);
+}
+
+
+
 void
 test_open_with_config()
 {
@@ -397,6 +438,21 @@ test_set_get_pixels()
     float retrieved[2 * 2 * nchans] = { 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9 };
     A.get_pixels(ROI(1, 3, 1, 3, 0, 1), make_span(retrieved));
     OIIO_CHECK_ASSERT(0 == memcmp(retrieved, newdata, 2 * 2 * nchans));
+
+    // Requesting an UNKNOWN format (including an UNKNOWN basetype with an
+    // aggregate set) is an error, and must not write into the buffer.
+    for (TypeDesc unk :
+         { TypeUnknown, TypeDesc(TypeDesc::UNKNOWN, TypeDesc::VEC3) }) {
+        std::byte rawbuf[sizeof(retrieved)];
+        std::fill(std::begin(rawbuf), std::end(rawbuf), std::byte { 0x5a });
+        OIIO_CHECK_ASSERT(
+            !A.get_pixels(ROI(1, 3, 1, 3, 0, 1), unk, make_span(rawbuf)));
+        OIIO_CHECK_ASSERT(A.has_error());
+        (void)A.geterror();
+        OIIO_CHECK_ASSERT(
+            std::all_of(std::begin(rawbuf), std::end(rawbuf),
+                        [](std::byte b) { return b == std::byte { 0x5a }; }));
+    }
 }
 
 
@@ -990,6 +1046,7 @@ main(int argc, char* argv[])
 
     ImageBuf_test_appbuffer();
     ImageBuf_test_appbuffer_strided();
+    ImageBuf_test_appbuffer_too_small();
     test_open_with_config();
     test_read_channel_subset();
 

@@ -136,6 +136,12 @@ struct RLAHeader {
 /// format of data
 enum rla_channel_type { CT_BYTE = 0, CT_WORD = 1, CT_DWORD = 2, CT_FLOAT = 4 };
 
+inline bool
+rla_valid_channel_type(int t)
+{
+    return t == CT_BYTE || t == CT_WORD || t == CT_DWORD || t == CT_FLOAT;
+}
+
 inline rla_channel_type
 rla_type(TypeDesc t)
 {

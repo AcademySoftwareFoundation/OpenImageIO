@@ -32,6 +32,13 @@
 #    include <unistd.h>
 #endif
 
+#ifdef __sun__
+#    include <libproc.h>
+#    include <stropts.h>
+#    include <sys/termios.h>
+#    include <unistd.h>
+#endif
+
 #ifdef __APPLE__
 #    include <TargetConditionals.h>
 #    include <crt_externs.h>
@@ -129,6 +136,12 @@ Sysutil::memory_used(bool resident)
     else
         return 0;
 
+#elif defined(__sun__)
+    psinfo_t psp;
+    if (proc_get_psinfo(getpid(), &psp))
+        return 0;
+    return (resident ? psp.pr_rssize : psp.pr_size) * 1024;
+
 #elif defined(__FreeBSD__) || defined(__FreeBSD_kernel__) \
     || defined(__NetBSD__) || defined(__OpenBSD__)
 
@@ -209,6 +222,9 @@ Sysutil::physical_memory()
     sysctl(mib, 2, &physical_memory, &length, NULL, 0);
     return physical_memory;
 
+#elif defined(__sun__)
+    return (size_t)sysconf(_SC_PHYS_PAGES) * (size_t)getpagesize();
+
 #elif defined(__EMSCRIPTEN__)
     return 0;
 #else
@@ -277,6 +293,18 @@ Sysutil::this_program_path()
     size_t cb = sizeof(filename);
     int r     = 1;
     sysctl(mib, 4, filename, &cb, NULL, 0);
+#elif defined(__sun__)
+    // getexecname() gives arg(0) not the whole path, Pexecname() does.
+    int Perr;
+    int r = 1;
+    struct ps_prochandle* ph;
+    ph = Pgrab(getpid(), PGRAB_RDONLY | PGRAB_NOSTOP | PGRAB_RETAIN, &Perr);
+    if (ph) {
+        if (!Pexecname(ph, filename, sizeof(filename)))
+            r = 0;
+        Prelease(ph, PRELEASE_RETAIN);
+    } else
+        r = 0;
 #elif defined(__GNU__) || defined(__OpenBSD__) || defined(_WIN32) \
     || defined(__EMSCRIPTEN__)
     int r = 0;
@@ -325,7 +353,7 @@ Sysutil::terminal_columns()
 
 #if defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__) \
     || defined(__FreeBSD_kernel__) || defined(__NetBSD__)            \
-    || defined(__OpenBSD__) || defined(__GNU__)
+    || defined(__OpenBSD__) || defined(__GNU__) || defined(__sun__)
     struct winsize w;
     ioctl(0, TIOCGWINSZ, &w);
     columns = w.ws_col;
@@ -350,7 +378,7 @@ Sysutil::terminal_rows()
 
 #if defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__) \
     || defined(__FreeBSD_kernel__) || defined(__NetBSD__)            \
-    || defined(__OpenBSD__) || defined(__GNU__)
+    || defined(__OpenBSD__) || defined(__GNU__) || defined(__sun__)
     struct winsize w;
     ioctl(0, TIOCGWINSZ, &w);
     rows = w.ws_row;
@@ -545,7 +573,7 @@ Term::ansi_bgcolor(int r, int g, int b)
 bool
 Sysutil::put_in_background()
 {
-#if defined(__linux__) || defined(__GLIBC__)
+#if defined(__linux__) || defined(__GLIBC__) || defined(__sun__)
     // Simplest case:
     // daemon returns 0 if successful, thus return true if successful
     return daemon(1, 1) == 0;

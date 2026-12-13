@@ -3,15 +3,14 @@
 ## Supported Versions
 
 This gives guidance about which branches are supported with patches to
-security vulnerabilities.
+security vulnerabilities, and which accept vulnerability reports.
 
-| Version / branch  | Supported                                            |
-| ----------------- | ---------------------------------------------------- |
-| main              | :white_check_mark: :construction: ALL fixes immediately, but this is a branch under development with a frequently unstable ABI and occasionally unstable API. |
-| 3.2.x             | :white_check_mark: All fixes that can be backported without breaking ABI compatibility. New tagged releases monthly. |
-| 3.1.x             | :warning: All fixes that can be backported easily and without breaking ABI compatibility (less will be backported than to 3.2, because it has diverged for longer). New tagged releases monthly at first, but possibly becoming less frequent with time. |
-| 3.0.x             | :warning: :warning: Only the most critical bugs will be backported, only if it's very easy. Releases are sporadic now and support should be expected to end soon. |
-| <= 2.5.x          | :x: No longer receiving patches of any kind.        |
+| Version / branch  | Support Level | Explanation                                               |
+| ----------------- | -- | ---------------------------------------------------- |
+| main              | :construction: Unreleased    | ALL fixes immediately, but this is a branch under development with a frequently unstable ABI and occasionally unstable API. Because main is unreleased, we don't accept confidential security reports or file CVEs for issues that can only be reproduced in main. File a regular GitHub Issue instead. |
+| 3.2.x             | :white_check_mark: Full  | All fixes that can be backported without breaking ABI compatibility. New tagged releases monthly. We accept vulnerability reports and will file CVEs upon request for problems in this release branch. |
+| 3.1.x             | :warning: Partial | All fixes that can be backported *easily* and without breaking ABI compatibility (less will be backported than to 3.2, because it has diverged for longer). New tagged releases monthly at first, but possibly becoming less frequent with time.  We accept vulnerability reports and will file CVEs upon request for problems in this release branch, but may only fix the problems in fully supported branches. |
+| <= 3.0.x          | :x: NONE  | No longer planning patches of any kind, and no longer accepting vulnerability reports that can only be reproduced in these old versions.  |
 
 
 ## Reporting a Vulnerability
@@ -42,6 +41,7 @@ A true vulnerability, by our definition, requires the following:
   similarly serious outcome.
 - It can be plausibly exploited by an untrusted party through normal product
   inputs (for example, a maliciously crafted input image).
+- It is in a currently supported release branch.
 
 We would like to hear about these through the confidential GitHub
 vulnerability reporting mechanism described above.
@@ -75,6 +75,18 @@ could occur are expected to:
   OIIO's own "dependency auto-build" scripts. A problem that depends on
   having anything but the lastest dependencies is not an OIIO vulnerbility.
 
+**Versions vs. vulnerabilities**
+
+- Problems that can be reproduced in any tagged release of a branch marked as
+  "supported" in the table above will accept confidential security reports,
+  publish advisories, and request/issue CVE's.
+- Problems that can only be reproduced in unreleased main should just be filed
+  as an ordinary GitHub Issue, not a vulnerability report.
+- Problems that can only be reproduced in obsolete branches that are no longer
+  marked as "supported," and which never existed in any released version of a
+  currently supported branch, should not be reported as security
+  vulnerabilities. We will close them without investigation. This is a
+  limitation of maintainer resources.
 
 ## Other security features
 
@@ -97,6 +109,35 @@ None known
 
 Most recent fixes listed first, more or less:
 
+- CVE pending: Crafted EXIF MakerNote causes exponential CPU consumption via cycle detection reset [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-v6gq-pf2c-3w4x) / [Fix: PR #5703](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5703) (fixed in 3.2.3.0, 3.1.20.0)
+- CVE pending: TIFF parallel tile reader integer overflow in `tilevals` causes heap out-of-bounds write [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-36m5-fqvv-3xgp) / [Fix: PR #5702](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5702) (fixed in 3.2.3.0, 3.1.20.0)
+- CVE pending: Unbounded memory allocation in FITS parser: attacker-controlled NAXIS value triggers multi-GB allocation before bounds check [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-fr5c-w867-xhj7) / [Fix: PR #5370](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5370) (fixed in 3.2.0.3, 3.1.17.0)
+- CVE pending: Unbounded memory allocation in DPX parser: attacker-controlled UserSize field triggers multi-GB allocation [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-47p9-qfhp-hh3p) / [Fix: PR #5271](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5271) (fixed in 3.2.0.3, 3.1.16.0, 3.0.21.0)
+- CVE pending: Unbounded memory allocation in Cineon parser: attacker-controlled UserSize field triggers multi-GB allocation [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-8v7h-8vp9-636c) / [Fix: PR #5691](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5691) (fixed in 3.2.3.0, 3.1.20.0)
+- CVE pending: Algorithmic complexity DoS in deep merge via split loop re-evaluation [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-984v-h3xp-jfg2) / [Fix: PR #5701](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5701) (fixed in main, not yet released)
+- CVE pending: TIFF reader heap out-of-bounds read in RGBA fallback with SamplesPerPixel above 4 [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-26jr-532g-cjqh) / [Fix: PR #5694](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5694) (fixed in 3.2.3.0, 3.1.20.0)
+- CVE pending: Cineon reader ignored short reads expose uninitialized heap [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-j4rh-x766-3xrf) / [Fix: PR #5691](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5691) (fixed in 3.2.3.0, 3.1.20.0)
+- CVE pending: GIF writer integer overflow causes heap out-of-bounds write [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-4263-cfpj-85m5) / [Fix: PR #5690](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5690) (fixed in 3.2.3.0, 3.1.20.0)
+- CVE pending: Out-of-bounds function pointer table read and indirect call in the demosaic operation on a crafted image file [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-rx95-hrww-cc3q) / [Fix: PR #5680](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5680) (fixed in 3.2.3.0, 3.1.20.0)
+- CVE pending: Quadratic-time ICC profile parsing causes CPU denial of service when opening a crafted image [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-m4j3-vvxr-9jp7) / [Fix: PR #5678](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5678) (fixed in 3.2.3.0)
+- CVE pending: Deep EXR read through the OpenEXR C-core flat readers overruns the caller's buffer [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-xvhw-cg57-wvf9) / [Fix: PR #5676](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5676) (fixed in 3.2.3.0, 3.1.20.0)
+- CVE pending: ImageCache color-managed tile conversion with channel subset causes heap out-of-bounds write [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-q8w7-q5f9-9r23) / [Fix: PR #5670](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5670) (fixed in 3.2.3.0, 3.1.20.0)
+- CVE pending: TIFF reader heap out-of-bounds write on partial edge tiles [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-262m-g9q9-59c2) / [Fix: PR #5663](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5663) (fixed in 3.2.3.0, 3.1.20.0)
+- CVE pending: FITS reader heap out-of-bounds write on oversized NAXIS4 channel axis [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-r2g2-q534-vhq8) / [Fix: PR #5656](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5656) (fixed in 3.2.3.0)
+- CVE pending: `ImageInput::read_native_scanlines` heap out-of-bounds write via concurrent subimage reads [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-4q72-ppwm-p2fg) / [Fix: PR #5657](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5657) (fixed in 3.2.3.0, 3.1.20.0)
+- CVE pending: JPEG-2000 reader sYCC tag on a 1-channel image overflows every scanline buffer [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-f6x5-w777-jf87) / [Fix: PR #5634](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5634) (fixed in 3.2.3.0, 3.1.20.0)
+- CVE pending: JPEG writer `close()` pads scanlines from an undersized buffer, leaking heap into the output [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-r845-rvjx-cm2w) / [Fix: PR #5633](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5633) (fixed in 3.2.3.0, 3.1.20.0)
+- CVE pending: Heap write past the sample-count buffer in the OpenEXR deep-scanline reader [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-qh34-wf5g-cjfp) / [Fix: PR #5632](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5632) (fixed in 3.2.3.0, 3.1.20.0)
+- CVE pending: TIFF writer separate-planar plane buffer sized in int overflows, giving a heap out-of-bounds write [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-w59v-h2g4-75rw) / [Fix: PR #5613](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5613) (fixed in 3.2.2.0, 3.1.19.0)
+- CVE pending: Heap buffer over-read in DPX writer copies memory past a subimage's pixel buffer into the output [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-v6vx-fx9v-qjw3) / [Fix: PR #5608](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5608) (fixed in 3.2.2.0, 3.1.19.0)
+- CVE pending: IBAprep heap use-after-free write on images with more than limits:channels channels [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-4qvx-v25p-7hp9) / [Fix: PR #5607](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5607) (fixed in 3.2.2.0, 3.1.19.0)
+- CVE pending: Heap buffer overflow in IFF writer 16-bit RLE compression of 3-channel images with a Z channel [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-h98q-r2gv-55jh) / [Fix: PR #5605](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5605) (fixed in 3.2.3.0, 3.1.20.0)
+- CVE pending: IFF `readimg()` vertical-flip 32-bit offset overflow causes heap out-of-bounds read/write [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-8xp4-cxj7-9547) / [Fix: PR #5596](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5596) (fixed in 3.2.2.0)
+- CVE pending: Python bindings signed integer overflow in buffer-size computation permits heap buffer overflow [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-6mhj-qpxc-q6r9) / [Fix: PR #5569](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5569) (fixed in 3.2.2.0)
+- CVE pending: Integer overflow in DPX decoder scanline offset permits out-of-bounds write [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-mjr4-4wfh-9w9j) / [Fix: PR #5568](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5568) (fixed in 3.2.2.0, 3.1.19.0)
+- CVE pending: Integer overflow in `ImageInput::read_image()` scanline range causes a heap out-of-bounds write [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-w6rq-j323-vmjm) / [Fix: PR #5494](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5494) (fixed in 3.2.2.0, 3.1.19.0)
+- CVE pending: Incomplete IFF tile coverage exposes stale heap pixels across image reads [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-m5hv-364x-vg4j) / [Fix: PR #5466](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5466) (fixed in 3.2.0.5, 3.1.19.0)
+- CVE pending: Softimage PIC mixed packet bit-depth heap out-of-bounds write [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-4h82-v2cw-7hw9) / [Fix: PR #5309](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5309) (fixed in 3.2.0.3, 3.1.16.0)
 - CVE-2026-108386: TIFF failed-seek state confusion causes ImageCache heap-buffer overflow [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-h4p2-w2vv-76h5) / [Fix: PR #5468](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5468) (fixed in 3.2.0.4, 3.1.18.0)
 - CVE-2026-67549: TIFF 1-bit CMYK bit conversion heap out-of-bounds write [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-3wxw-rqhw-j2w4) / [Fix: PR #5296](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5296) (fixed in 3.2.0.3, 3.1.16.0)
 - CVE-2026-65970: TIFF multithreaded scanline read use-after-scope in `TIFFInput::read_native_scanlines`  [advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/GHSA-v278-gpwr-r836) / [Fix: PR #5294](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5294) (fixed in 3.2.0.3, 3.1.16.0)
@@ -128,13 +169,13 @@ Most recent fixes listed first, more or less:
 - TALOS-2023-1707 / CVE-2023-24473, TALOS-2023-1708 / CVE-2023-22845: Guard against corrupted Targa. [#3768](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/3768) (2.5.1.0/2.4.8.1)
 - TALOS-2022-1654 / CVE-2022-43596, TALOS-2022-1655 / CVE-2022-43597 CVE-2022-43598, TALOS-2022-1656 / CVE-2022-43599 CVE-2022-43600 CVE-2022-43601 CVE-2022-43602: Fix possible IFF write errors [#3676](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/3676) (2.4.6/2.5.0.0)
 - TALOS-2022-1653 / CVE-2022-43594: Fix possible errors when writing BMP files. [#3673](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/3673) (by lgritz) (2.4.6/2.5.0.0)
-- TALOS-2022-1651 / CVE-2022-43592, TALOS-2022-1652 / CVE-2022-4359: Fix possible DPX write errors. [#3672](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/3672) (2.4.6/2.5.0.0)
+- TALOS-2022-1651 / CVE-2022-43592, TALOS-2022-1652 / CVE-2022-43593: Fix possible DPX write errors. [#3672](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/3672) (2.4.6/2.5.0.0)
 - TALOS-2022-1657 / CVE-2022-43603: Zfile write safety. [#3670](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/3670) (2.4.6/2.5.0.0)
 - TALOS-2022-1633 / CVE-2022-41639, TALOS-2022-1643 / CVE-2022-41988: Guard TIFF against buffer overflow for certain CMYK files. [#3632](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/3632) (2.4.5/2.5.0.0)
 - TALOS-2022-1626, CVE-2022-41794: PSD files protect against corrupted embedded thumbnails. [#3629](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/3629) (2.4.5/2.5.0.0)
 - TALOS-2022-1627, CVE-2022-41977: Guard TIFF reads against corrupt files with buffer overflows. [#3628](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/3628) (2.4.5/2.5.0.0)
 - TALOS-2022-1626 / CVE-2022-41794, TALOS-2022-1632 / CVE-2022-41684, TALOS-2022-1636 / CVE-2022-41837: Exif (all formats that support it, TIFF/JPEG/PSD) fix bugs where corrupted Exif blocks could overrun memory. [#3627](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/3627) (2.4.5/2.5.0.0)
-- TALOS-2022-1634 / CVE-2022-41838, TALOS-2022-1635 / CVE-2022-41999: Fix DDS reading crashes for cubemap files when a cube face was not present, and check for invalid bits per pixel. [#3625](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/3625) (2.4.5/2.5.0.0) #3625 (2.4.5/2.5.0.0)
+- TALOS-2022-1634 / CVE-2022-41838, TALOS-2022-1635 / CVE-2022-41999: Fix DDS reading crashes for cubemap files when a cube face was not present, and check for invalid bits per pixel. [#3625](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/3625) (2.4.5/2.5.0.0)
 - TALOS-2022-1629, CVE-2022-36354: RLA potential buffer overrun. [#3624](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/3624) (2.4.5/2.5.0.0)
 - TALOS-2022-1628, CVE-2022-41981: Targa file string overflow safety. [#3622](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/3622) (2.4.5/2.5.0.0)
 - TALOS-2022-1630, CVE-2022-38143: Protect against corrupt pixel coordinates while reading BMP files. [#3620](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/3620) (by lgritz) (Fixed in 2.4.5/2.5.0.0)

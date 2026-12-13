@@ -1,0 +1,14 @@
+4080 x 3072, 4 channel, float jpeg
+    Stats Min: 0.000000 0.000000 0.000000 1.000000 (float)
+    Stats Max: 4.605469 4.605469 4.605469 1.000000 (float)
+    Stats Avg: 0.314801 0.358630 0.465507 1.000000 (float)
+    Stats StdDev: 0.463210 0.472019 0.496403 0.000000 (float)
+    Stats NanCount: 0 0 0 0 
+    Stats InfCount: 0 0 0 0 
+    Stats FiniteCount: 12533760 12533760 12533760 12533760 
+    Constant: No
+    Monochrome: No
+uhdr_write.jpg       :   64 x   64, 4 channel, half jpeg
+uhdr_fallback_type.jpg :   64 x   64, 3 channel, uint8 jpeg
+uhdr_fallback_channels.jpg :   64 x   64, 1 channel, uint8 jpeg
+uhdr_fallback_colorspace.jpg :   64 x   64, 3 channel, uint8 jpeg

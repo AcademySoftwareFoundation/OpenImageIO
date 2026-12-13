@@ -3025,21 +3025,22 @@ ImageCacheImpl::check_max_mem(ImageCachePerThreadInfo* /*thread_info*/)
 
 
 std::string
-ImageCacheImpl::resolve_filename(const std::string& filename) const
+ImageCacheImpl::resolve_filename(string_view filename) const
 {
     // Ask if the format can generate imagery procedurally. If so, don't
     // go looking for a file.
     if (OIIO::pvt::is_procedural_plugin(filename)
         || OIIO::pvt::is_procedural_plugin(
             Filesystem::extension(filename, false)))
-        return filename;
+        return std::string(filename);
     if (m_searchdirs.empty() || Filesystem::path_is_absolute(filename, true)) {
         // Don't bother with the searchpath_find call since it will do an
         // existence check that we don't need.
-        return filename;
+        return std::string(filename);
     }
-    std::string s = Filesystem::searchpath_find(filename, m_searchdirs, true);
-    return s.empty() ? filename : s;
+    std::string s = Filesystem::searchpath_find(std::string(filename),
+                                                m_searchdirs, true);
+    return s.empty() ? std::string(filename) : s;
 }
 
 
@@ -4606,11 +4607,11 @@ ImageCache::destroy(std::shared_ptr<ImageCache>& cache, bool teardown)
 bool
 ImageCache::attribute(string_view name, TypeDesc type, cspan<std::byte> value)
 {
-    if (value.size_bytes() != type.size()) {
-        errorfmt(
-            "ImageCache::attribute given a {}-byte span as data for a {}-byte attribute {} {}",
-            value.size(), type.size(), type, name);
-        OIIO_DASSERT(value.size_bytes() == type.size());
+    if (value.size_bytes() < type.size()) {
+        m_impl->error(
+            "ImageCache::attribute given a {}-byte span, too small for a {}-byte attribute {} {}",
+            value.size_bytes(), type.size(), type, name);
+        OIIO_CONTRACT_ASSERT(value.size_bytes() >= type.size());
         return false;
     }
     return m_impl->attribute(name, type, value.data());
@@ -4630,11 +4631,11 @@ bool
 ImageCache::getattribute(string_view name, TypeDesc type,
                          span<std::byte> value) const
 {
-    if (value.size_bytes() != type.size()) {
-        errorfmt(
-            "ImageCache::getattribute given a {}-byte span as data for a {}-byte attribute {} {}",
-            value.size(), type.size(), type, name);
-        OIIO_DASSERT(value.size_bytes() == type.size());
+    if (value.size_bytes() < type.size()) {
+        m_impl->error(
+            "ImageCache::getattribute given a {}-byte span, too small for a {}-byte attribute {} {}",
+            value.size_bytes(), type.size(), type, name);
+        OIIO_CONTRACT_ASSERT(value.size_bytes() >= type.size());
         return false;
     }
     return m_impl->getattribute(name, type, value.data());
@@ -4708,6 +4709,14 @@ ImageCache::filename_from_handle(ImageHandle* handle)
 
 
 std::string
+ImageCache::resolve_filename(string_view filename) const
+{
+    return m_impl->resolve_filename(filename);
+}
+
+
+
+std::string
 ImageCache::resolve_filename(const std::string& filename) const
 {
     return m_impl->resolve_filename(filename);
@@ -4732,6 +4741,42 @@ ImageCache::get_image_info(ImageHandle* file, Perthread* thread_info,
 {
     return m_impl->get_image_info(file, thread_info, subimage, miplevel,
                                   dataname, datatype, data);
+}
+
+
+
+bool
+ImageCache::get_image_info(ustring filename, int subimage, int miplevel,
+                           ustring dataname, TypeDesc datatype,
+                           span<std::byte> data)
+{
+    if (data.size_bytes() < datatype.size()) {
+        m_impl->error(
+            "ImageCache::get_image_info given a {}-byte span, too small for a {}-byte attribute {} {}",
+            data.size_bytes(), datatype.size(), datatype, dataname);
+        OIIO_CONTRACT_ASSERT(data.size_bytes() >= datatype.size());
+        return false;
+    }
+    return m_impl->get_image_info(filename, subimage, miplevel, dataname,
+                                  datatype, data.data());
+}
+
+
+
+bool
+ImageCache::get_image_info(ImageHandle* file, Perthread* thread_info,
+                           int subimage, int miplevel, ustring dataname,
+                           TypeDesc datatype, span<std::byte> data)
+{
+    if (data.size_bytes() < datatype.size()) {
+        m_impl->error(
+            "ImageCache::get_image_info given a {}-byte span, too small for a {}-byte attribute {} {}",
+            data.size_bytes(), datatype.size(), datatype, dataname);
+        OIIO_CONTRACT_ASSERT(data.size_bytes() >= datatype.size());
+        return false;
+    }
+    return m_impl->get_image_info(file, thread_info, subimage, miplevel,
+                                  dataname, datatype, data.data());
 }
 
 
