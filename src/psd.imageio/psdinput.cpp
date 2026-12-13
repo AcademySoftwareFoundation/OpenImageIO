@@ -318,12 +318,19 @@ private:
     bool bitmap_to_rgb(span<unsigned char> dst, cspan<unsigned char> src,
                        int width) const;
 
+    // The background color has only 4 components; channels beyond it
+    // (multichannel mode) get no background contribution.
+    static float bg_channel(cspan<float> background, int c)
+    {
+        return size_t(c) < background.size() ? background[c] : 0.0f;
+    }
+
     // Convert from photoshop native alpha to
     // associated/premultiplied
     template<class T>
     OIIO_NO_SANITIZE_UNDEFINED void
     removeBackground(T* data, int size, int nchannels, int alpha_channel,
-                     const float* background) const
+                     cspan<float> background) const
     {
         // RGB = CompRGB - (1 - alpha) * Background;
         float scale = std::numeric_limits<T>::is_integer
@@ -335,7 +342,8 @@ private:
                     float alpha = data[alpha_channel] * scale;
                     float f     = data[c];
                     float value = f
-                                  - (((1.0f - alpha) * background[c]) / scale);
+                                  - (((1.0f - alpha) * bg_channel(background, c))
+                                     / scale);
                     if (std::numeric_limits<T>::is_integer) {
                         if (value < 0.0f)
                             value = 0.0f;
@@ -348,7 +356,7 @@ private:
 
     template<class T>
     static void unassociateAlpha(T* data, int size, int nchannels,
-                                 int alpha_channel, const float* background)
+                                 int alpha_channel, cspan<float> background)
     {
         // RGB = (CompRGB - (1 - alpha) * Background) / alpha
         float scale = std::numeric_limits<T>::is_integer
@@ -360,12 +368,20 @@ private:
                 if (c != alpha_channel) {
                     float alpha = data[alpha_channel] * scale;
                     float f     = data[c];
-                    if (alpha > 0.0f)
-                        data[c] = T(
-                            (f - (((1.0f - alpha) * background[c]) / scale))
-                            / alpha);
-                    else
+                    if (alpha > 0.0f) {
+                        float value
+                            = (f
+                               - (((1.0f - alpha) * bg_channel(background, c))
+                                  / scale))
+                              / alpha;
+                        if (std::numeric_limits<T>::is_integer)
+                            value = std::clamp(
+                                value, 0.0f,
+                                float(std::numeric_limits<T>::max()));
+                        data[c] = T(value);
+                    } else {
                         data[c] = 0;
+                    }
                 }
     }
 
