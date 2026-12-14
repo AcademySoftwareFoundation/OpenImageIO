@@ -21,6 +21,8 @@ fi
 
 set -ex
 
+export HOMEBREW_PREFIX=${HOMEBREW_PREFIX:-$(brew --prefix)}
+
 if [[ "${DO_BREW_UPDATE:=0}" != "0" ]] ; then
     brew update >/dev/null
 fi
@@ -28,7 +30,10 @@ echo ""
 echo "Before my brew installs:"
 brew list --versions
 
-if [[ "$OIIO_BREW_INSTALL_PACKAGES" == "" ]] ; then
+if [[ "$OIIO_BREW_INSTALL_PACKAGES" == "0" ]] ; then
+    echo "Skipping brew install"
+    OIIO_BREW_INSTALL_PACKAGES=""
+elif [[ "$OIIO_BREW_INSTALL_PACKAGES" == "" ]] ; then
     OIIO_BREW_INSTALL_PACKAGES=" \
         ccache \
         dcmtk \
@@ -79,7 +84,7 @@ export PYTHONPATH=${HOMEBREW_PREFIX}/lib/python${PYTHON_VERSION}/site-packages:$
 if [[ "${PYTHON_VERSION:-}" != "" ]] && command -v python${PYTHON_VERSION} > /dev/null \
    && ! python${PYTHON_VERSION} -c "import numpy" 2> /dev/null ; then
     echo "Installing numpy via pip for python${PYTHON_VERSION}"
-    python${PYTHON_VERSION} -m pip install --user numpy || true
+    python${PYTHON_VERSION} -m pip install --user --break-system-packages numpy || true
 fi
 
 # Save the env for use by other stages

@@ -738,8 +738,9 @@ jobs:
             ctest_test_timeout: 1200
             setenvs: export MACOSX_DEPLOYMENT_TARGET=12.0
                             INSTALL_QT=0 INSTALL_OPENCV=0 INSTALL_OPENVDB=0
-            optional_deps_append: 'OpenCV;OpenVDB;Qt5;Qt6'
-            benchmark: 1
+                            DO_BREW_UPDATE=0
+                            OIIO_BREW_INSTALL_PACKAGES=0
+            required_deps: none
           - desc: MacOS-15-ARM aclang17/C++20/py3.13
             runner: macos-15
             nametag: macos15-arm-py313
