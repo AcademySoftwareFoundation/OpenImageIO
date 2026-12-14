@@ -3,6 +3,7 @@
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
 
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 #include <iomanip>
@@ -908,6 +909,60 @@ test_invalid_channel_designations()
     ROI roi;
     OIIO_CHECK_FALSE(ImageBufAlgo::IBAprep(roi, &B));
     (void)B.geterror();
+}
+
+
+
+// Float RGBA inputs into a dst that is not float RGBA, or into wrapped
+// buffers with gaps between pixels, must not use the SIMD fast path.
+void
+test_over_rgbafloat_layouts()
+{
+    std::cout << "test over rgba float layouts\n";
+    const int w = 8, h = 4;
+    const float Aval[] = { 0.25f, 0.25f, 0.25f, 0.5f };
+    const float Bval[] = { 0.5f, 0.5f, 0.5f, 1.0f };
+    const float Rval[] = { 0.5f, 0.5f, 0.5f, 1.0f };
+    ImageBuf A         = filled_image(Aval, w, h);
+    ImageBuf B         = filled_image(Bval, w, h);
+    const std::byte guard { 0xab };
+
+    auto check_vals = [&](const ImageBuf& R, float tol) {
+        float p[4];
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                R.getpixel(x, y, p);
+                for (int c = 0; c < 4; ++c)
+                    OIIO_CHECK_ASSERT(std::abs(p[c] - Rval[c]) <= tol);
+            }
+    };
+
+    for (TypeDesc dt : { TypeUInt8, TypeHalf, TypeUInt16 }) {
+        ImageSpec spec(w, h, 4, dt);
+        size_t nbytes = spec.image_bytes();
+        std::vector<std::byte> mem(nbytes * 4, guard);
+        ImageBuf R(spec, span<std::byte>(mem.data(), nbytes));
+        OIIO_CHECK_ASSERT(ImageBufAlgo::over(R, A, B));
+        check_vals(R, 1.0f / 255.0f);
+        OIIO_CHECK_ASSERT(std::all_of(mem.begin() + nbytes, mem.end(),
+                                      [&](std::byte b) { return b == guard; }));
+    }
+
+    // Float images with a pixel stride of 8 floats: 4 channels + 4 unused
+    const stride_t xstride = 8 * sizeof(float);
+    ImageSpec spec(w, h, 4, TypeFloat);
+    std::vector<float> Amem(w * h * 8, -1.0f), Rmem(w * h * 8, -1.0f);
+    ImageBuf Astrided(spec, make_span(Amem), nullptr, xstride);
+    ImageBufAlgo::copy(Astrided, A);
+    ImageBuf R(spec);
+    OIIO_CHECK_ASSERT(ImageBufAlgo::over(R, Astrided, B));
+    check_vals(R, 0.0f);
+    ImageBuf Rstrided(spec, make_span(Rmem), nullptr, xstride);
+    OIIO_CHECK_ASSERT(ImageBufAlgo::over(Rstrided, A, B));
+    check_vals(Rstrided, 0.0f);
+    for (size_t p = 0; p < size_t(w * h); ++p)
+        for (int c = 4; c < 8; ++c)
+            OIIO_CHECK_EQUAL(Rmem[p * 8 + c], -1.0f);
 }
 
 
@@ -2903,6 +2958,7 @@ main(int argc, char** argv)
     test_max();
     test_over(TypeFloat);
     test_over(TypeHalf);
+    test_over_rgbafloat_layouts();
     test_zover();
     test_invalid_channel_designations();
     test_resample_hwy_nearest();
