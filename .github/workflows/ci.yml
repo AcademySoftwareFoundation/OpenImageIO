@@ -258,6 +258,8 @@ jobs:
           # believe is the current standard against which we don't want to
           # break the ABI. Basically, we will build that version as well as
           # the current one, and compare the resulting libraries.
+          # abi-dumper wants -Og: -O2 function splitting/cloning confuses its
+          # DWARF matching and causes false positives.
           - desc: ABI check
             nametag: abi-check
             runner: ubuntu-latest
@@ -271,8 +273,9 @@ jobs:
             skip_tests: 1
             # abi_check: v3.2.0.3
             abi_check: 45414c1aedcd3cc98244b4c5802ec53e91976f70
-            setenvs: export OIIO_CMAKE_FLAGS="-DOIIO_BUILD_TOOLS=0 -DOIIO_BUILD_TESTS=0 -DUSE_PYTHON=0"
-                            USE_OPENCV=0 USE_FFMPEG=0 USE_PYTHON=0 USE_FREETYPE=0
+            setenvs: export DEXTRA_CPP_ARGS="-Og;-fno-eliminate-unused-debug-types"
+                            OIIO_BUILD_TOOLS=0 OIIO_BUILD_TESTS=0 USE_PYTHON=0
+                            USE_OPENCV=0 USE_FFMPEG=0 USE_FREETYPE=0
             optional_deps_append: "Qt6"
           - desc: ABI check 3.2
             nametag: abi-check-3.2
@@ -287,8 +290,9 @@ jobs:
             skip_tests: 1
             # abi_check: v3.2.0.3
             abi_check: 45414c1aedcd3cc98244b4c5802ec53e91976f70
-            setenvs: export OIIO_CMAKE_FLAGS="-DOIIO_BUILD_TOOLS=0 -DOIIO_BUILD_TESTS=0 -DUSE_PYTHON=0"
-                            USE_OPENCV=0 USE_FFMPEG=0 USE_PYTHON=0 USE_FREETYPE=0
+            setenvs: export DEXTRA_CPP_ARGS="-Og;-fno-eliminate-unused-debug-types"
+                            OIIO_BUILD_TOOLS=0 OIIO_BUILD_TESTS=0 USE_PYTHON=0
+                            USE_OPENCV=0 USE_FFMPEG=0 USE_FREETYPE=0
             optional_deps_append: "Qt6"
           - desc: ABI check 3.1
             nametag: abi-check-3.1
@@ -303,8 +307,9 @@ jobs:
             skip_tests: 1
             # abi_check: v3.1.17.0 -- make sure we don't break versus 3.1
             abi_check: 73bc189f7d8469a9760ce9c5099b686c77695074
-            setenvs: export OIIO_CMAKE_FLAGS="-DOIIO_BUILD_TOOLS=0 -DOIIO_BUILD_TESTS=0 -DUSE_PYTHON=0"
-                            USE_OPENCV=0 USE_FFMPEG=0 USE_PYTHON=0 USE_FREETYPE=0
+            setenvs: export DEXTRA_CPP_ARGS="-Og;-fno-eliminate-unused-debug-types"
+                            OIIO_BUILD_TOOLS=0 OIIO_BUILD_TESTS=0 USE_PYTHON=0
+                            USE_OPENCV=0 USE_FFMPEG=0 USE_FREETYPE=0
             optional_deps_append: "Qt6"
 
 
