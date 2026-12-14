@@ -780,8 +780,8 @@ resize_(ImageBuf& dst, const ImageBuf& src, const Filter2D* filter, ROI roi,
                     for (int c = roi.chbegin; c < chend; ++c)
                         pel[c] = 0.0f;
                     float totalweight = 0.0f;
-                    srcpel.rerange(src_x - radi, src_x + radi + 1, src_y - radi,
-                                   src_y + radi + 1, 0, 1, ImageBuf::WrapClamp);
+                    srcpel.rerange(src_x - radi, src_x + radi + 1, src_y - radj,
+                                   src_y + radj + 1, 0, 1, ImageBuf::WrapClamp);
                     for (int j = -radj; j <= radj; ++j) {
                         for (int i = -radi; i <= radi; ++i, ++srcpel) {
                             OIIO_DASSERT(!srcpel.done());
