@@ -1248,7 +1248,8 @@ TIFFOutput::write_extra_tag_directory(string_view tag_set_name)
                 handled = true;
             } else if ((tifftype == TIFF_RATIONAL || tifftype == TIFF_SRATIONAL
                         || tifftype == TIFF_FLOAT || tifftype == TIFF_DOUBLE)
-                       && (p.type().is_floating_point()
+                       && ((p.type().is_floating_point()
+                            && p.type().aggregate == TypeDesc::SCALAR)
                            || p.type().elementtype() == TypeUInt16
                            || p.type().elementtype() == TypeUInt32
                            || p.type().elementtype() == TypeInt16
@@ -1263,22 +1264,19 @@ TIFFOutput::write_extra_tag_directory(string_view tag_set_name)
                     ok      = TIFFSetField(m_tif, tag, p.get_float());
                     handled = true;
                 } else if (count > 1) {
-                    const bool is_lens_spec = tag == EXIF_LENSSPECIFICATION;
-                    if (is_lens_spec
-                        && p.type().numelements() * p.nvalues()
-                               != size_t(count))
+                    if (p.type().numelements() != size_t(count))
                         continue;
 
-                    const auto write_array = [&](auto scalar, int stride) {
+                    const auto write_array = [&](auto scalar) {
                         using Scalar = decltype(scalar);
                         auto vals    = OIIO_ALLOCA_SPAN(Scalar, count);
                         for (int i = 0; i < count; ++i)
-                            vals[i] = p.get_float_indexed(i * stride);
+                            vals[i] = p.get_float_indexed(i
+                                                          * p.type().aggregate);
                         return TIFFSetField(m_tif, tag, vals.data());
                     };
-                    ok      = is_lens_spec
-                                  ? write_array(float {}, p.type().aggregate)
-                                  : write_array(double {}, 1);
+                    ok = tag == EXIF_LENSSPECIFICATION ? write_array(float {})
+                                                       : write_array(double {});
                     handled = true;
                 }
             }
