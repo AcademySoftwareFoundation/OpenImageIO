@@ -47,6 +47,12 @@ Testing has_error/geterror on instance:
 Testing jpeg close() of partially written image:
   padded rows are black: True
 
+Testing jpeg write errors are reported, not fatal:
+  oversize metadata open fails: True
+  error reported: True
+  disk full: open ok, write fails, error reported, close fails: (True, True, True, True)
+  disk full copy_image: fails, later close ok: (True, True)
+
 Done.
 Comparing "grid-image.tif" and "../common/grid.tif"
 PASS
