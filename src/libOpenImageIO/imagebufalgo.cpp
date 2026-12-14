@@ -77,6 +77,26 @@ has_local_storage(ImageBuf& dst)
 
 
 
+// Pixel loops index by alpha_channel and z_channel, so reject any image
+// whose designations don't refer to an actual channel.
+static bool
+valid_channel_designations(ImageBuf& dst, const ImageBuf* img)
+{
+    if (!img || !img->initialized())
+        return true;
+    const ImageSpec& spec(img->spec());
+    if (spec.alpha_channel >= spec.nchannels
+        || spec.z_channel >= spec.nchannels) {
+        dst.errorfmt(
+            "Invalid alpha_channel ({}) or z_channel ({}) for a {}-channel image",
+            spec.alpha_channel, spec.z_channel, spec.nchannels);
+        return false;
+    }
+    return true;
+}
+
+
+
 bool
 ImageBufAlgo::IBAprep(ROI& roi, ImageBuf* dst, const ImageBuf* A,
                       const ImageBuf* B, const ImageBuf* C,
@@ -88,6 +108,9 @@ ImageBufAlgo::IBAprep(ROI& roi, ImageBuf* dst, const ImageBuf* A,
         dst->errorfmt("Uninitialized input image");
         return false;
     }
+    for (const ImageBuf* img : { (const ImageBuf*)dst, A, B, C })
+        if (!valid_channel_designations(*dst, img))
+            return false;
     // Channel ranges never start below 0
     if (roi.defined())
         roi.chbegin = std::max(roi.chbegin, 0);
@@ -406,6 +429,9 @@ ImageBufAlgo::IBAprep(ROI& roi, ImageBuf& dst, cspan<const ImageBuf*> srcs,
         dst.errorfmt("Uninitialized input image");
         return false;
     }
+    if (!valid_channel_designations(dst, &dst)
+        || ANY_SRC(!valid_channel_designations(dst, s)))
+        return false;
     // Channel ranges never start below 0
     if (roi.defined())
         roi.chbegin = std::max(roi.chbegin, 0);

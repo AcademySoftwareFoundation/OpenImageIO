@@ -681,6 +681,31 @@ test_read_channel_subset()
         OIIO_CHECK_EQUAL(p[1], 0.3f);
         OIIO_CHECK_EQUAL(p[2], 0.2f);
     }
+    OIIO_CHECK_EQUAL(B.spec().alpha_channel, 1);
+
+    // Alpha and z designations must follow the channels that were read
+    ImageSpec spec(2, 2, 5, TypeDesc::FLOAT);
+    spec.channelnames  = { "R", "G", "B", "A", "Z" };
+    spec.alpha_channel = 3;
+    spec.z_channel     = 4;
+    ImageBuf C(spec);
+    ImageBufAlgo::fill(C, cspan<float>(color6, 5));
+    OIIO_CHECK_ASSERT(C.write("rgbaz.exr"));
+
+    ImageBuf RGB("rgbaz.exr");
+    OIIO_CHECK_ASSERT(RGB.read(0, 0, 0, 3, true, TypeDesc::FLOAT));
+    OIIO_CHECK_EQUAL(RGB.nativespec().alpha_channel, 3);
+    OIIO_CHECK_EQUAL(RGB.nativespec().z_channel, 4);
+    OIIO_CHECK_EQUAL(RGB.spec().alpha_channel, -1);
+    OIIO_CHECK_EQUAL(RGB.spec().z_channel, -1);
+    ImageBuf sum = ImageBufAlgo::add(RGB, 1.0f);
+    OIIO_CHECK_ASSERT(!sum.has_error());
+    (void)sum.geterror();
+
+    ImageBuf GBAZ("rgbaz.exr");
+    OIIO_CHECK_ASSERT(GBAZ.read(0, 0, 1, 5, true, TypeDesc::FLOAT));
+    OIIO_CHECK_EQUAL(GBAZ.spec().alpha_channel, 2);
+    OIIO_CHECK_EQUAL(GBAZ.spec().z_channel, 3);
 }
 
 

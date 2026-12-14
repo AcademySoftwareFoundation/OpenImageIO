@@ -859,6 +859,7 @@ ImageCacheFile::open(ImageCachePerThreadInfo* thread_info)
             if (nativespec.nchannels > std::numeric_limits<uint16_t>::max())
                 return invalid_file(
                     "Images with more than 65535 channels are not supported.");
+            OIIO::pvt::sanitize_channel_designations(nativespec);
             tempspec = nativespec;
             if (nmip == 0) {
                 OIIO::pvt::set_source_provenance(tempspec, inp->format_name(),
