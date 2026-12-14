@@ -742,13 +742,21 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
     {
         const int colors = m_processor->imgdata.idata.colors;
         const int nchannels
-            = colors == 1 ? 1
-                          : (m_processor->imgdata.params.output_color == 0
-                                 ? colors
-                                 : 3);
+            = colors == 1
+                  ? 1
+                  : (m_processor->imgdata.params.output_color == 0 ? colors
+                                                                   : 3);
         if (nchannels != m_spec.nchannels) {
             m_spec.nchannels = nchannels;
             m_spec.default_channel_names();
+        }
+        if (nchannels == 4) {
+            // The fourth channel is a sensor colour, not alpha. Name the
+            // channels after the sensor's own colours (GMCY, RGBE, ...).
+            m_spec.alpha_channel = -1;
+            for (int c = 0; c < nchannels; ++c)
+                m_spec.channelnames[c]
+                    = std::string(1, m_processor->imgdata.idata.cdesc[c]);
         }
     }
 
@@ -1746,6 +1754,8 @@ RawInput::do_process()
 
         if (m_image->type != LIBRAW_IMAGE_BITMAP) {
             errorfmt("LibRaw did not return expected image type");
+            LibRaw::dcraw_clear_mem(m_image);
+            m_image = nullptr;
             return false;
         }
         if (m_image->colors != m_spec.nchannels
@@ -1753,8 +1763,12 @@ RawInput::do_process()
             || m_image->height != m_spec.height) {
             errorfmt(
                 "LibRaw returned a {}x{}x{} image that does not match the {}x{}x{} spec of \"{}\"",
-                m_image->width, m_image->height, m_image->colors,
-                m_spec.width, m_spec.height, m_spec.nchannels, m_filename);
+                m_image->width, m_image->height, m_image->colors, m_spec.width,
+                m_spec.height, m_spec.nchannels, m_filename);
+            // Do not keep the rejected image: a later read would take it for
+            // a processed one and skip this check.
+            LibRaw::dcraw_clear_mem(m_image);
+            m_image = nullptr;
             return false;
         }
     }
