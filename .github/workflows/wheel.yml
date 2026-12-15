@@ -308,8 +308,8 @@ jobs:
   # macOS Wheels
   # ---------------------------------------------------------------------------
 
-  macos:
-    name: Build wheels on macOS
+  macos-x86_64:
+    name: Build wheels on macOS Intel x86_64
     runs-on: macos-15-intel
     if: |
       github.event_name != 'schedule' || github.event.repository.fork == false
@@ -359,9 +359,9 @@ jobs:
           key: wheel-${{runner.os}}-${{matrix.python}}
           restore-keys: wheel-${{runner.os}}-${{matrix.python}}
 
-      - name: Install build tools
-        run: |
-            brew install ninja ccache || true
+      # - name: Install build tools
+      #   run: |
+      #       brew install ninja ccache || true
         
       - name: Brew uninstall problematic dependencies
         run: |
@@ -545,7 +545,7 @@ jobs:
 
 
   upload_pypi:
-    needs: [sdist, linux, linux-arm, macos, macos-arm, windows]
+    needs: [sdist, linux, linux-arm, macos-x86_64, macos-arm, windows]
     runs-on: ubuntu-24.04
     permissions:
       id-token: write
