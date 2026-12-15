@@ -360,6 +360,9 @@ WebpInput::read_current_subimage()
     uint8_t* okptr = nullptr;
     if (m_subimage == 0 || !m_iter.has_alpha) {
         // No alpha supplied (or first image) -- full overwrite
+        if (m_subimage == 0
+            && (m_iter.width != m_spec.width || m_iter.height != m_spec.height))
+            memset(m_decoded_image.get(), 0, m_spec.image_bytes());
         size_t offset = (m_iter.y_offset * m_spec.width + m_iter.x_offset)
                         * m_spec.pixel_bytes();
         if (m_spec.nchannels == 3) {

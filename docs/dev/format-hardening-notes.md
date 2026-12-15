@@ -124,7 +124,9 @@ OIIO validates geometry, checks returns, bounds its own buffers.
   handled by version bumps only (C-8). OpenJPEG path: file
   smaller than 14 bytes per declared tile rejected before `opj_decode`.
 - webp: check_open + C2 moved before the decoded-image allocation; no real
-  bomb reachable (libwebp caps canvas, demux cross-validates).
+  bomb reachable (libwebp caps canvas, demux cross-validates). Canvas
+  cleared before a frame 0 smaller than the canvas (A11; was uninitialized
+  heap). Compositing of later frames is still approximate (deferral log).
 - heif: had NO check_open; C2 N/A (libheif has its own limits); `irot` +
   `oiio:reorient=0` transposed dims => OOB read; subimage-to-item-id off by
   one.
