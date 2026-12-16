@@ -34,7 +34,7 @@
 
 #define TEX_FAST_MATH 1
 
-#define SMART_BUCUBIC_SKIP 0
+#define SMART_BICUBIC_SKIP 1
 
 using namespace OIIO::simd;
 
@@ -2138,8 +2138,7 @@ TextureSystemImpl::texture_lookup_trilinear_mipmap(
         drds_sum.clear();
         drdt_sum.clear();
     }
-#if SMART_BUCUBIC_SKIP
-#else
+#if !SMART_BICUBIC_SKIP
     const int naturalsres = natural_res(dsdx, dsdy);
     const int naturaltres = natural_res(dtdx, dtdy);
 #endif
@@ -2150,7 +2149,7 @@ TextureSystemImpl::texture_lookup_trilinear_mipmap(
         sampler_prototype levelsampler = sampler;
         if (options.interpmode == TextureOpt::InterpSmartBicubic) {
             const int lev = miplevel[level];
-#if SMART_BUCUBIC_SKIP
+#if SMART_BICUBIC_SKIP
             const bool bicubic = lev == 0;
 #else
             const auto& dims
