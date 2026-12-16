@@ -327,9 +327,11 @@ RawInput::open(const std::string& name, ImageSpec& newspec)
 
 
 static void
-exif_parser_cb(ImageSpec* spec, int tag, int tifftype, int len,
-               unsigned int byteorder, LibRaw_abstract_datastream* ifp)
+exif_parser_cb(void* context, int tag, int tifftype, int len,
+               unsigned int byteorder, void* ifp_ptr, INT64 /*base*/)
 {
+    auto* spec = static_cast<ImageSpec*>(context);
+    auto* ifp  = static_cast<LibRaw_abstract_datastream*>(ifp_ptr);
     // Oy, the data offsets are all going to be relative to the start of the
     // stream, not relative to our current position and data block. So we
     // need to remember that offset and pass its negative as the
@@ -453,8 +455,7 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
 
     // Temp spec for exif parser callback to dump into
     ImageSpec exifspec;
-    m_processor->set_exifparser_handler((exif_parser_callback)exif_parser_cb,
-                                        &exifspec);
+    m_processor->set_exifparser_handler(exif_parser_cb, &exifspec);
 
     // Force flip value if needed. If user_flip is -1, libraw ignores it
     m_processor->imgdata.params.user_flip
