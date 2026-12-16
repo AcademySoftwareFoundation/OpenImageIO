@@ -1182,8 +1182,10 @@ TIFFOutput::write_extra_tag_directory(string_view tag_set_name)
 {
     using TagLookupFunc       = bool (*)(string_view, int&, int&, int&);
     TagLookupFunc lookup_func = nullptr;
+    bool pass_doubles         = false;
     if (tag_set_name == "GPS") {
-        lookup_func = gps_tag_lookup;
+        lookup_func  = gps_tag_lookup;
+        pass_doubles = true;
     } else {
         lookup_func = exif_tag_lookup;
     }
@@ -1248,7 +1250,8 @@ TIFFOutput::write_extra_tag_directory(string_view tag_set_name)
                 handled = true;
             } else if ((tifftype == TIFF_RATIONAL || tifftype == TIFF_SRATIONAL
                         || tifftype == TIFF_FLOAT || tifftype == TIFF_DOUBLE)
-                       && (p.type().is_floating_point()
+                       && ((p.type().is_floating_point()
+                            && p.type().aggregate == TypeDesc::SCALAR)
                            || p.type().elementtype() == TypeUInt16
                            || p.type().elementtype() == TypeUInt32
                            || p.type().elementtype() == TypeInt16
@@ -1257,16 +1260,27 @@ TIFFOutput::write_extra_tag_directory(string_view tag_set_name)
                            || p.type().elementtype() == TypeURational)) {
                 // If the tag is a rational or floats, there are a number of types
                 // we can force into that form by converting to and then passing
-                // floats. But actually, libtiff uses C conventions, so we actually
-                // pass doubles.
+                // floats. A scalar float is promoted to double when passed to
+                // TIFFSetField.
                 if (count == 1) {
                     ok      = TIFFSetField(m_tif, tag, p.get_float());
                     handled = true;
                 } else if (count > 1) {
-                    auto vals = OIIO_ALLOCA_SPAN(double, count);
-                    for (int i = 0; i < count; ++i)
-                        vals[i] = p.get_float_indexed(i);
-                    ok      = TIFFSetField(m_tif, tag, vals.data());
+                    if (p.type().numelements() != size_t(count))
+                        continue;
+
+                    const auto write_array = [&](auto scalar) {
+                        using Scalar = decltype(scalar);
+                        auto vals    = OIIO_ALLOCA_SPAN(Scalar, count);
+                        for (int i = 0; i < count; ++i)
+                            vals[i] = p.get_float_indexed(i
+                                                          * p.type().aggregate);
+                        return TIFFSetField(m_tif, tag, vals.data());
+                    };
+                    // LibTIFF expects double* for GPS arrays and float*
+                    // for Exif arrays.
+                    ok      = pass_doubles ? write_array(double {})
+                                           : write_array(float {});
                     handled = true;
                 }
             }
