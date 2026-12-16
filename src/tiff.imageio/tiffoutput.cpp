@@ -1182,8 +1182,10 @@ TIFFOutput::write_extra_tag_directory(string_view tag_set_name)
 {
     using TagLookupFunc       = bool (*)(string_view, int&, int&, int&);
     TagLookupFunc lookup_func = nullptr;
+    bool pass_doubles         = false;
     if (tag_set_name == "GPS") {
-        lookup_func = gps_tag_lookup;
+        lookup_func  = gps_tag_lookup;
+        pass_doubles = true;
     } else {
         lookup_func = exif_tag_lookup;
     }
@@ -1275,10 +1277,10 @@ TIFFOutput::write_extra_tag_directory(string_view tag_set_name)
                                                           * p.type().aggregate);
                         return TIFFSetField(m_tif, tag, vals.data());
                     };
-                    // LibTIFF expects float* for LensSpecification and
-                    // double* for the GPS arrays handled here.
-                    ok = tag == EXIF_LENSSPECIFICATION ? write_array(float {})
-                                                       : write_array(double {});
+                    // LibTIFF expects double* for GPS arrays and float*
+                    // for Exif arrays.
+                    ok      = pass_doubles ? write_array(double {})
+                                           : write_array(float {});
                     handled = true;
                 }
             }
