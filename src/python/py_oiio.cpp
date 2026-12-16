@@ -378,6 +378,28 @@ make_numpy_array(TypeDesc format, void* data, int dims, size_t chans,
 
 
 
+// ---------------------------------------------------------------------
+// Shared pickling utilities for ImageSpec and ImageBuf.
+// ---------------------------------------------------------------------
+
+py::bytes
+to_pybytes(const void* data, size_t size)
+{
+    static const char empty = '\0';
+    return py::bytes(data ? static_cast<const char*>(data) : &empty, size);
+}
+
+
+
+py::tuple
+typedesc_to_state(TypeDesc t)
+{
+    return py::make_tuple(int(t.basetype), int(t.aggregate),
+                          int(t.vecsemantics), t.arraylen);
+}
+
+
+
 py::object
 make_pyobject(const void* data, TypeDesc type, int nvalues,
               py::object defaultvalue)
