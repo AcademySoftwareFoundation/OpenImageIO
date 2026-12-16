@@ -113,5 +113,6 @@ nchannels=4
 avg=0.501961,0.501961,0.501961
 nchannels=4
 avg=0.501961,0.501961,0.501961
+Keywords=alphabet ObjectName=Title
 Comparing "check1.tif" and "ref/check1.tif"
 PASS
