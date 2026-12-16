@@ -6,6 +6,170 @@
 
 namespace PyOpenImageIO {
 
+namespace {
+
+// Serialize a ParamValue as (name, type state, nvalues, interp, data).
+// String data is stored as a list of bytes because the C++ storage holds
+// interned string pointers, not characters. All other data is stored as
+// raw bytes.
+py::tuple
+paramvalue_to_state(const ParamValue& p)
+{
+    TypeDesc t = p.type();
+    py::object data;
+    if (t.basetype == TypeDesc::STRING) {
+        py::list strings;
+        for (ustring u : p.as_cspan<ustring>()) {
+            const std::string& s = u.string();
+            strings.append(to_pybytes(s.data(), s.size()));
+        }
+        data = strings;
+    } else {
+        data = to_pybytes(p.data(), size_t(p.datasize()));
+    }
+    return py::make_tuple(py_str_escaped(p.name().string()),
+                          typedesc_to_state(t), p.nvalues(), int(p.interp()),
+                          data);
+}
+
+
+
+template<typename OBJ>
+ParamValue
+paramvalue_from_state(const OBJ& obj)
+{
+    std::string name = state_string(obj[0]);
+    TypeDesc t       = typedesc_from_state(py::cast<py::tuple>(obj[1]));
+    int nvalues      = py::cast<int>(obj[2]);
+    int interp       = py::cast<int>(obj[3]);
+    auto data        = py::cast<py::object>(obj[4]);
+    ParamValue pv;
+    if (t.basetype == TypeDesc::STRING) {
+        py::list str_data = py::cast<py::list>(data);
+        std::vector<ustring> values;
+        size_t n = size_t(py::len(str_data));
+        values.reserve(n);
+        for (size_t i = 0; i < n; ++i) {
+            auto elem = str_data[i];
+            values.emplace_back(state_bytes(py::cast<py::object>(elem)));
+        }
+        if (n != size_t(nvalues) * t.basevalues())
+            throw std::invalid_argument(
+                "Invalid ImageSpec pickle state: string data size mismatch");
+        pv.init(name, t, nvalues, ParamValue::Interp(interp),
+                values.empty() ? static_cast<const void*>(nullptr)
+                               : static_cast<const void*>(values.data()));
+    } else {
+        std::string bytes = state_bytes(data);
+        if (bytes.size() != size_t(nvalues) * t.size())
+            throw std::invalid_argument(
+                "Invalid ImageSpec pickle state: data size mismatch");
+        pv.init(name, t, nvalues, ParamValue::Interp(interp),
+                bytes.empty() ? static_cast<const void*>(nullptr)
+                              : static_cast<const void*>(bytes.data()));
+    }
+    return pv;
+}
+
+
+
+template<typename OBJ>
+ImageSpec
+image_spec_from_state(const OBJ& state)
+{
+    if (size_t(py::len(state)) < 6
+        || py::cast<int>(state[0]) != oiio_pickle_version)
+        throw std::invalid_argument("Invalid ImageSpec pickle state");
+    py::tuple fields = py::cast<py::tuple>(state[1]);
+    ImageSpec spec;
+    spec.x             = py::cast<int>(fields[0]);
+    spec.y             = py::cast<int>(fields[1]);
+    spec.z             = py::cast<int>(fields[2]);
+    spec.width         = py::cast<int>(fields[3]);
+    spec.height        = py::cast<int>(fields[4]);
+    spec.depth         = py::cast<int>(fields[5]);
+    spec.full_x        = py::cast<int>(fields[6]);
+    spec.full_y        = py::cast<int>(fields[7]);
+    spec.full_z        = py::cast<int>(fields[8]);
+    spec.full_width    = py::cast<int>(fields[9]);
+    spec.full_height   = py::cast<int>(fields[10]);
+    spec.full_depth    = py::cast<int>(fields[11]);
+    spec.tile_width    = py::cast<int>(fields[12]);
+    spec.tile_height   = py::cast<int>(fields[13]);
+    spec.tile_depth    = py::cast<int>(fields[14]);
+    spec.nchannels     = py::cast<int>(fields[15]);
+    spec.alpha_channel = py::cast<int>(fields[16]);
+    spec.z_channel     = py::cast<int>(fields[17]);
+    spec.deep          = py::cast<bool>(fields[18]);
+    spec.format        = typedesc_from_state(py::cast<py::tuple>(state[2]));
+
+    py::list channelformats = py::cast<py::list>(state[3]);
+    spec.channelformats.clear();
+    for (size_t i = 0; i < size_t(py::len(channelformats)); ++i) {
+        auto elem = channelformats[i];
+        spec.channelformats.push_back(
+            typedesc_from_state(py::cast<py::tuple>(elem)));
+    }
+
+    py::list channelnames = py::cast<py::list>(state[4]);
+    spec.channelnames.clear();
+    for (size_t i = 0; i < size_t(py::len(channelnames)); ++i) {
+        auto elem = channelnames[i];
+        spec.channelnames.push_back(state_string(py::cast<py::object>(elem)));
+    }
+
+    py::list attribs = py::cast<py::list>(state[5]);
+    spec.extra_attribs.clear();
+    for (size_t i = 0; i < size_t(py::len(attribs)); ++i) {
+        auto elem = attribs[i];
+        spec.extra_attribs.push_back(
+            paramvalue_from_state(py::cast<py::tuple>(elem)));
+    }
+    return spec;
+}
+
+}  // end anonymous namespace
+
+
+
+py::tuple
+image_spec_getstate(const ImageSpec& spec)
+{
+    py::tuple fields = py::make_tuple(spec.x, spec.y, spec.z, spec.width,
+                                      spec.height, spec.depth, spec.full_x,
+                                      spec.full_y, spec.full_z, spec.full_width,
+                                      spec.full_height, spec.full_depth,
+                                      spec.tile_width, spec.tile_height,
+                                      spec.tile_depth, spec.nchannels,
+                                      spec.alpha_channel, spec.z_channel,
+                                      spec.deep);
+
+    py::list channelformats;
+    for (auto&& f : spec.channelformats)
+        channelformats.append(typedesc_to_state(f));
+
+    py::list channelnames;
+    for (auto&& n : spec.channelnames)
+        channelnames.append(py_str_escaped(n));
+
+    py::list attribs;
+    for (auto&& p : spec.extra_attribs)
+        attribs.append(paramvalue_to_state(p));
+
+    return py::make_tuple(oiio_pickle_version, fields,
+                          typedesc_to_state(spec.format), channelformats,
+                          channelnames, attribs);
+}
+
+
+
+ImageSpec
+image_spec_setstate(const py::tuple& state)
+{
+    return image_spec_from_state(state);
+}
+
+
 
 // Accessor for channelformats, converts a vector<TypeDesc> to a tuple.
 static py::tuple
@@ -296,9 +460,23 @@ declare_imagespec(py_module& m)
                  self.erase_attribute(key);
              })
         // __contains__ is the dict-like `key in ImageSpec`
-        .def("__contains__", [](const ImageSpec& self, const std::string& key) {
-            return self.extra_attribs.contains(key);
-        });
+        .def("__contains__",
+             [](const ImageSpec& self, const std::string& key) {
+                 return self.extra_attribs.contains(key);
+             })
+
+    // Pickle support (this also enables copy/deepcopy and use with
+    // multiprocessing).
+#if defined(OIIO_PY_BACKEND_NANOBIND)
+        .def("__getstate__", &image_spec_getstate)
+        .def("__setstate__",
+             [](ImageSpec& self, const py::tuple& state) {
+                 new (&self) ImageSpec(image_spec_setstate(state));
+             })
+#else
+        .def(py::pickle(&image_spec_getstate, &image_spec_setstate))
+#endif
+        ;
 }
 
 }  // namespace PyOpenImageIO

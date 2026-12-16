@@ -20,6 +20,7 @@
 // clang-format on
 
 #include <memory>
+#include <new>
 
 // Avoid a compiler warning from a duplication in tiffconf.h/pyconfig.h
 #undef SIZEOF_LONG
@@ -704,6 +705,50 @@ py::object make_numpy_array(T* data, int dims, size_t chans, size_t width,
 
 py::object make_numpy_array(TypeDesc format, void* data, int dims, size_t chans,
                             size_t width, size_t height, size_t depth = 1);
+
+
+
+// Shared pickle helpers for ImageSpec and ImageBuf. The state consists
+// entirely of plain Python objects (ints, bools, str, bytes, lists, tuples)
+// so that it survives pickle and multiprocessing.
+inline constexpr int oiio_pickle_version = 1;
+
+py::bytes to_pybytes(const void* data, size_t size);
+py::tuple typedesc_to_state(TypeDesc t);
+
+// Extract a Python str as std::string.
+template<typename OBJ>
+inline std::string
+state_string(const OBJ& obj)
+{
+    return oiio_py::str_to_stdstring(obj);
+}
+
+// Extract a Python bytes object as std::string.
+template<typename OBJ>
+inline std::string
+state_bytes(const OBJ& obj)
+{
+    return oiio_py::bytes_to_stdstring(py::cast<py::bytes>(obj));
+}
+
+// Rebuild a TypeDesc from its (basetype, aggregate, vecsemantics,
+// arraylen) tuple state.
+template<typename OBJ>
+inline TypeDesc
+typedesc_from_state(const OBJ& obj)
+{
+    return TypeDesc(TypeDesc::BASETYPE(py::cast<int>(obj[0])),
+                    TypeDesc::AGGREGATE(py::cast<int>(obj[1])),
+                    TypeDesc::VECSEMANTICS(py::cast<int>(obj[2])),
+                    py::cast<int>(obj[3]));
+}
+
+// Pickle state conversion for ImageSpec and ImageBuf.
+py::tuple image_spec_getstate(const ImageSpec& spec);
+ImageSpec image_spec_setstate(const py::tuple& state);
+py::tuple image_buf_getstate(const ImageBuf& buf);
+ImageBuf image_buf_setstate(const py::tuple& state);
 
 
 

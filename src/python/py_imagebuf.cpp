@@ -4,6 +4,7 @@
 
 #include "py_oiio.h"
 
+#include <cstring>
 #include <memory>
 
 #include <OpenImageIO/filesystem.h>
@@ -11,6 +12,219 @@
 
 
 namespace PyOpenImageIO {
+
+namespace {
+
+
+template<typename OBJ>
+ImageBuf
+image_buf_from_state(const OBJ& state)
+{
+    if (size_t(py::len(state)) < 6
+        || py::cast<int>(state[0]) != oiio_pickle_version)
+        throw std::invalid_argument("Invalid ImageBuf pickle state");
+    bool initialized = py::cast<bool>(state[1]);
+    std::string name = state_string(state[3]);
+    ImageBuf buf;
+    if (!initialized) {
+        if (!name.empty())
+            buf.set_name(name);
+        return buf;
+    }
+
+    ImageSpec spec   = image_spec_setstate(py::cast<py::tuple>(state[2]));
+    py::tuple pixels = py::cast<py::tuple>(state[4]);
+    bool deep        = py::cast<bool>(pixels[0]);
+
+    // Build a fresh local ImageBuf with the saved spec.
+    buf.reset(spec, InitializePixels::No);
+    if (!buf.initialized())
+        throw std::invalid_argument(
+            "Invalid ImageBuf pickle state: bad image spec");
+
+    if (deep) {
+        py::list ctypes_state = py::cast<py::list>(pixels[1]);
+        std::vector<TypeDesc> ctypes;
+        for (size_t i = 0; i < size_t(py::len(ctypes_state)); ++i) {
+            auto elem = ctypes_state[i];
+            ctypes.push_back(typedesc_from_state(py::cast<py::tuple>(elem)));
+        }
+        py::list cnames_state = py::cast<py::list>(pixels[2]);
+        std::vector<std::string> cnames;
+        for (size_t i = 0; i < size_t(py::len(cnames_state)); ++i) {
+            auto elem = cnames_state[i];
+            cnames.push_back(state_string(py::cast<py::object>(elem)));
+        }
+        std::string counts_bytes = state_bytes(pixels[3]);
+        std::string raw_bytes    = state_bytes(pixels[4]);
+        int64_t npixels          = int64_t(spec.image_pixels());
+        int nchannels            = int(ctypes.size());
+        if (nchannels < 1 || int(cnames.size()) < nchannels
+            || counts_bytes.size() != size_t(npixels) * sizeof(unsigned int))
+            throw std::invalid_argument(
+                "Invalid ImageBuf pickle state: bad deep data layout");
+
+        DeepData* dd = buf.deepdata();
+        if (!dd)
+            throw std::invalid_argument(
+                "Invalid ImageBuf pickle state: missing deep data");
+        dd->init(npixels, nchannels,
+                 cspan<TypeDesc>(ctypes.data(), ctypes.size()),
+                 cspan<std::string>(cnames.data(), cnames.size()));
+        std::vector<unsigned int> counts;
+        counts.resize(static_cast<size_t>(npixels));
+        if (npixels > 0)
+            std::memcpy(counts.data(), counts_bytes.data(),
+                        counts_bytes.size());
+        dd->set_all_samples(cspan<unsigned int>(counts.data(), counts.size()));
+        if (!raw_bytes.empty())
+            dd->all_data();  // Force allocation before filling samples.
+
+        size_t offset = 0;
+        for (int64_t p = 0; p < npixels; ++p) {
+            int nsamples = dd->samples(p);
+            for (int s = 0; s < nsamples; ++s) {
+                for (int c = 0; c < nchannels; ++c) {
+                    size_t csize = dd->channelsize(c);
+                    if (offset + csize > raw_bytes.size())
+                        throw std::invalid_argument(
+                            "Invalid ImageBuf pickle state: truncated deep data");
+                    void* ptr = dd->data_ptr(p, c, s);
+                    if (!ptr)
+                        throw std::invalid_argument(
+                            "Invalid ImageBuf pickle state: bad deep sample");
+                    std::memcpy(ptr, raw_bytes.data() + offset, csize);
+                    offset += csize;
+                }
+            }
+        }
+        if (offset != raw_bytes.size())
+            throw std::invalid_argument(
+                "Invalid ImageBuf pickle state: trailing deep data");
+
+        // Do not restore the file name on deep buffers: their pixel-valid
+        // flag is false, so a non-empty name would trigger a lazy file
+        // read when the pixels are next accessed.
+    } else {
+        std::string pixel_bytes = state_bytes(pixels[1]);
+        ROI roi                 = get_roi(spec);
+        size_t expected         = size_t(roi.npixels()) * roi.nchannels()
+                                  * spec.format.size();
+        if (pixel_bytes.size() != expected)
+            throw std::invalid_argument(
+                "Invalid ImageBuf pickle state: pixel data size mismatch");
+        if (expected > 0) {
+            cspan<std::byte> bytes(reinterpret_cast<const std::byte*>(
+                                       pixel_bytes.data()),
+                                   pixel_bytes.size());
+            if (!buf.set_pixels(roi, spec.format, bytes))
+                throw std::runtime_error("Cannot restore ImageBuf pixels: "
+                                         + buf.geterror());
+        }
+        if (!name.empty())
+            buf.set_name(name);
+    }
+
+    py::list thumbs = py::cast<py::list>(state[5]);
+    if (size_t(py::len(thumbs)) > 0) {
+        auto elem      = thumbs[0];
+        ImageBuf thumb = image_buf_from_state(py::cast<py::tuple>(elem));
+        if (thumb.initialized())
+            buf.set_thumbnail(thumb);
+    }
+    return buf;
+}
+
+}  // end anonymous namespace
+
+
+
+py::tuple
+image_buf_getstate(const ImageBuf& buf)
+{
+    std::string name(buf.name());
+    if (!buf.initialized()) {
+        py::list no_thumbs;
+        return py::make_tuple(oiio_pickle_version, false, py::none(),
+                              py_str_escaped(name), py::none(), no_thumbs);
+    }
+
+    const ImageSpec& spec = buf.spec();
+    py::tuple spec_state  = image_spec_getstate(spec);
+    py::object pixels_state;
+
+    if (spec.deep) {
+        const DeepData* dd = buf.deepdata();
+        if (!dd)
+            throw std::runtime_error(
+                "Cannot pickle ImageBuf: missing deep data");
+        dd->all_data();  // Force allocation so data_ptr() is valid.
+
+        py::list channeltypes;
+        for (auto t : dd->all_channeltypes())
+            channeltypes.append(typedesc_to_state(t));
+        int nchannels = dd->channels();
+        py::list channelnames;
+        for (int c = 0; c < nchannels; ++c)
+            channelnames.append(py_str_escaped(dd->channelname(c)));
+
+        auto nsamples = dd->all_samples();
+        size_t total  = 0;
+        for (auto n : nsamples)
+            total += n;
+        std::vector<char> values;
+        values.reserve(total * dd->samplesize());
+        for (int64_t p = 0; p < dd->pixels(); ++p) {
+            int ns = dd->samples(p);
+            for (int s = 0; s < ns; ++s) {
+                for (int c = 0; c < nchannels; ++c) {
+                    size_t csize    = dd->channelsize(c);
+                    const void* ptr = dd->data_ptr(p, c, s);
+                    if (ptr)
+                        values.insert(values.end(),
+                                      static_cast<const char*>(ptr),
+                                      static_cast<const char*>(ptr) + csize);
+                    else
+                        values.insert(values.end(), csize, 0);
+                }
+            }
+        }
+        std::string counts(reinterpret_cast<const char*>(nsamples.data()),
+                           nsamples.size() * sizeof(unsigned int));
+        pixels_state = py::make_tuple(true, channeltypes, channelnames,
+                                      to_pybytes(counts.data(), counts.size()),
+                                      to_pybytes(values.data(), values.size()));
+    } else {
+        ROI roi         = buf.roi();
+        TypeDesc format = spec.format;
+        size_t size = size_t(roi.npixels()) * roi.nchannels() * format.size();
+        std::vector<std::byte> pixels(size);
+        if (size > 0
+            && !buf.get_pixels(roi, format,
+                               make_span(pixels.data(), pixels.size())))
+            throw std::runtime_error("Cannot pickle ImageBuf pixels: "
+                                     + buf.geterror());
+        pixels_state = py::make_tuple(false,
+                                      to_pybytes(pixels.data(), pixels.size()));
+    }
+
+    py::list thumbs;
+    if (buf.has_thumbnail()) {
+        auto thumb = buf.get_thumbnail();
+        if (thumb && thumb->initialized())
+            thumbs.append(image_buf_getstate(*thumb));
+    }
+    return py::make_tuple(oiio_pickle_version, true, spec_state,
+                          py_str_escaped(name), pixels_state, thumbs);
+}
+
+
+
+ImageBuf
+image_buf_setstate(const py::tuple& state)
+{
+    return image_buf_from_state(state);
+}
 
 
 
@@ -546,6 +760,18 @@ declare_imagebuf(py_module& m)
             "deepdata", [](ImageBuf& self) { return *self.deepdata(); },
             oiio_py::ref_internal)
         .def("_repr_png_", &ImageBuf_repr_png)
+
+    // Pickle support (this also enables copy/deepcopy and use with
+    // multiprocessing).
+#if defined(OIIO_PY_BACKEND_NANOBIND)
+        .def("__getstate__", &image_buf_getstate)
+        .def("__setstate__",
+             [](ImageBuf& self, const py::tuple& state) {
+                 new (&self) ImageBuf(image_buf_setstate(state));
+             })
+#else
+        .def(py::pickle(&image_buf_getstate, &image_buf_setstate))
+#endif
 
         // FIXME -- do we want to provide pixel iterators?
         ;
