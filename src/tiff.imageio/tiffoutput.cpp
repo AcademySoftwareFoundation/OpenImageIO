@@ -940,8 +940,15 @@ TIFFOutput::open(const std::string& name, const ImageSpec& userspec,
         // Should we re-enable it by default in the future?
         std::vector<char> iptc;
         encode_iptc_iim(m_spec, iptc);
-        if (iptc.size()) {
-            TIFFSetField(m_tif, TIFFTAG_RICHTIFFIPTC, iptc.size(), &iptc[0]);
+        // The count is in units of the tag's type, which libtiff < 4.2
+        // defines as LONG and later versions as UNDEFINED. The reader
+        // handles only those two element widths.
+        const TIFFField* field = TIFFFieldWithTag(m_tif, TIFFTAG_RICHTIFFIPTC);
+        int width = field ? TIFFDataWidth(TIFFFieldDataType(field)) : 0;
+        if (iptc.size() && (width == 1 || width == 4)) {
+            iptc.resize(round_to_multiple(iptc.size(), size_t(width)), 0);
+            TIFFSetField(m_tif, TIFFTAG_RICHTIFFIPTC,
+                         uint32_t(iptc.size() / width), iptc.data());
         }
     }
 
