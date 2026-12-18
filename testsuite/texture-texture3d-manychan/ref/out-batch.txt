@@ -1,0 +1,8 @@
+Created texture system
+Testing BATCHED texture3d vol.null?RES=8x8x4&TILE=8x8x4&CHANNELS=8&TYPE=float&PIXEL=1,2,3,4,5,6,7,8, output = closest.exr
+Created texture system
+Testing BATCHED texture3d vol.null?RES=8x8x4&TILE=8x8x4&CHANNELS=8&TYPE=float&PIXEL=1,2,3,4,5,6,7,8, output = bilinear.exr
+Comparing "closest.exr" and "ref/closest.exr"
+PASS
+Comparing "bilinear.exr" and "ref/bilinear.exr"
+PASS
