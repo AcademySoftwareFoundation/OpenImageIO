@@ -266,6 +266,7 @@ macro (oiio_add_all_tests)
                     texture-levels-stochaniso
                     texture-levels-stochmip
                     texture-mip-nomip texture-mip-onelevel
+                    texture-mixed-tiling
                     texture-mip-trilinear
                     texture-mip-stochastictrilinear
                     texture-mip-stochasticaniso
