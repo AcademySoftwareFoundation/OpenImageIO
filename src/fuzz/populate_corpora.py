@@ -100,6 +100,7 @@ FORMAT_SOURCES = {
     ],
     "fits": [
         ("testsuite/fits/src",       ["fits", "fit"]),
+        ("testsuite/texture-texture3d-manychan/src", ["fits"]),
         ("../fits-images/ftt4b",     ["fits", "fit"]),
         ("../fits-images/pg93",      ["fits", "fit"]),
     ],

@@ -1,0 +1,8 @@
+Created texture system
+Testing texture3d src/vol-8ch.fits, output = closest.exr
+Created texture system
+Testing texture3d src/vol-8ch.fits, output = bilinear.exr
+Comparing "closest.exr" and "ref/closest.exr"
+PASS
+Comparing "bilinear.exr" and "ref/bilinear.exr"
+PASS
