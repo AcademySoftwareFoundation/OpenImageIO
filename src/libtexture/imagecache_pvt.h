@@ -1154,7 +1154,8 @@ public:
                                           ImageCachePerThreadInfo* thread_info);
 
     /// Find the tile specified by id.  If found, return true and place
-    /// the tile ref in thread_info->tile; if not found, return false.
+    /// the tile ref in thread_info->tile; if not found, or if its pixels
+    /// could not be read, return false.
     /// Try to avoid looking to the big cache (and locking) most of the
     /// time for fairly coherent tile access patterns, by using the
     /// per-thread microcache to boost our hit rate over the big cache.
@@ -1170,7 +1171,7 @@ public:
             if (tile->id() == id) {
                 if (mark_same_tile_used)
                     tile->use();
-                return true;  // already have the tile we want
+                return tile->valid();  // already have the tile we want
             }
             // Tile didn't match, maybe lasttile will?  Swap tile
             // and last tile.  Then the new one will either match,
@@ -1178,7 +1179,7 @@ public:
             tile.swap(thread_info->lasttile);
             if (tile && tile->id() == id) {
                 tile->use();
-                return true;
+                return tile->valid();
             }
         }
         return find_tile_main_cache(id, tile, thread_info);
