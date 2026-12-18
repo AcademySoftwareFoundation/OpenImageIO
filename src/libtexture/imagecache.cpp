@@ -1359,6 +1359,7 @@ ImageCacheFile::read_untiled(ImageCachePerThreadInfo* thread_info,
             std::string err = inp->geterror();
             if (!err.empty() && errors_should_issue())
                 imagecache().error("{}", err);
+            return false;
         }
         size_t b = (y1 - y0 + 1) * si.get_scanline_bytes(miplevel);
         thread_info->m_stats.bytes_read += b;
@@ -1946,6 +1947,8 @@ ImageCacheTile::read(ImageCachePerThreadInfo* thread_info)
     } else {
         // (! m_valid)
         m_used = false;  // Don't let it hold mem if invalid
+        // Never expose uninitialized or partially read pixels
+        memset(m_pixels.get(), 0, size);
         if (file.mod_time() != Filesystem::last_write_time(file.filename()))
             file.imagecache().error(
                 "File \"{}\" was modified after being opened by OIIO",
@@ -2888,7 +2891,7 @@ ImageCacheImpl::find_tile_main_cache(const TileID& id, ImageCacheTileRef& tile,
             tile->use();
             OIIO_DASSERT(id == tile->id());
             OIIO_DASSERT(tile);
-            return true;
+            return tile->valid();
         }
     }
 
@@ -3715,8 +3718,13 @@ ImageCacheImpl::get_pixels(ImageCacheFile* file,
                     TileID tileid(*file, subimage, miplevel, tx, ty, tz,
                                   cache_chbegin, cache_chend);
                     ok &= find_tile(tileid, thread_info, npixelsread == 0);
-                    if (!ok)
-                        return false;  // Just stop if file read failed
+                    if (!ok) {
+                        // Just stop if file read failed. A tile that failed
+                        // earlier hasn't issued an error for this request.
+                        if (!has_error() && file->errors_should_issue())
+                            error("Invalid tile in \"{}\"", file->filename());
+                        return false;
+                    }
                     old_tx = tx;
                     old_ty = ty;
                     old_tz = tz;

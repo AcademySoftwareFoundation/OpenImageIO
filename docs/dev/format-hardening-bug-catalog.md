@@ -410,6 +410,10 @@ specs of a failed read (no subimages); idiff/`--diff` compared uninitialized
 lazy ImageCache tiles after a failed pixel read and could report a false PASS.
 Check callers that go through ImageCache (lazy reads: header opens, pixels
 fail later) and procedural readers that claim `supports("procedural")`.
+A cache in between must remember the failure: ImageCache autotiling entered
+the neighbors of a failed tile as valid, and a repeat request for a failed
+tile found it in cache and returned success, both with uninitialized pixels.
+Test the second request and the neighbors, not only the first failure.
 
 ### D5. Lookup that inserts a default
 `std::map::operator[]` on a file-derived key silently inserts a null pointer
