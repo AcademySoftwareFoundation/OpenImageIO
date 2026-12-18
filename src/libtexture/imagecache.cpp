@@ -312,6 +312,8 @@ LevelInfo::LevelInfo(ImageSpec* spec_, ImageDims* dims_)
     full_pixel_range      = has_full_pixel_range(dims);
     onetile               = has_one_tile(dims);
     polecolorcomputed     = false;
+    untiled               = false;
+    autotiled             = false;
     // Allocate bit field for which tiles have been read at least once.
     if (!onetile) {
         nxtiles = (dims.width + dims.tile_width - 1) / dims.tile_width;
@@ -337,6 +339,8 @@ LevelInfo::LevelInfo(const LevelInfo& src)
     , full_pixel_range(src.full_pixel_range)
     , onetile(src.onetile)
     , polecolorcomputed(src.polecolorcomputed)
+    , untiled(src.untiled)
+    , autotiled(src.autotiled)
 {
     if (src.polecolor) {
         polecolor.reset(new float[2 * nchannels]);
@@ -840,6 +844,7 @@ ImageCacheFile::open(ImageCachePerThreadInfo* thread_info)
         ImageSpec* sispec       = nullptr;
         bool clamp_texture_dims = false;
         do {
+            bool lvl_untiled = false, lvl_autotiled = false;
             nativespec = inp->spec(nsubimages, nmip);
             if (nativespec.nchannels > std::numeric_limits<uint16_t>::max())
                 return invalid_file(
@@ -860,6 +865,7 @@ ImageCacheFile::open(ImageCachePerThreadInfo* thread_info)
             }
             if (tempspec.tile_width == 0 || tempspec.tile_height == 0) {
                 si.untiled   = true;
+                lvl_untiled  = true;
                 int autotile = imagecache().autotile();
                 // Special consideration: for TIFF files, there is extra
                 // efficiency from making our fake tiles correspond to the
@@ -868,7 +874,7 @@ ImageCacheFile::open(ImageCachePerThreadInfo* thread_info)
                 int rps = tempspec["tiff:RowsPerStrip"].get<int>();
                 if (rps > 1)
                     autotile = round_to_multiple(std::max(autotile, 64), rps);
-                si.autotiled = (autotile != 0);
+                lvl_autotiled = (autotile != 0);
                 if (autotile) {
                     // Automatically make it appear as if it's tiled
                     if (imagecache().autoscanline() || rps > 1) {
@@ -916,6 +922,8 @@ ImageCacheFile::open(ImageCachePerThreadInfo* thread_info)
                 OIIO_DASSERT(dims);
             }
             si.levels.emplace_back(LevelInfo(sispec, dims));
+            si.levels.back().untiled   = lvl_untiled;
+            si.levels.back().autotiled = lvl_autotiled;
             ++nmip;
         } while (inp->seek_subimage(nsubimages, nmip));
 
@@ -1104,7 +1112,7 @@ ImageCacheFile::read_tile(ImageCachePerThreadInfo* thread_info,
         return false;
 
     // Special case for untiled images -- need to do tile emulation
-    if (si.untiled)
+    if (si.levelinfo(miplevel).untiled)
         return read_untiled(thread_info, inp.get(), id, data);
 
     // Ordinary tiled
@@ -1299,7 +1307,7 @@ ImageCacheFile::read_untiled(ImageCachePerThreadInfo* thread_info,
     ImageSpec::auto_stride(xstride, ystride, zstride, format, nchans, tw, th);
 
     bool ok = true;
-    if (subimageinfo(subimage).autotiled) {
+    if (si.levelinfo(miplevel).autotiled) {
         // Auto-tile is on, with a tile size that isn't the whole image.
         // We're only being asked for one tile, but since it's a
         // scanline image, we are forced to read (at the very least) a
@@ -1363,6 +1371,13 @@ ImageCacheFile::read_untiled(ImageCachePerThreadInfo* thread_info,
         }
     } else {
         // No auto-tile -- the tile is the whole image
+        if (tw < dims.width || th < dims.height
+            || std::max(dims.tile_depth, 1) < dims.depth) {
+            if (errors_should_issue())
+                imagecache().error("Invalid tile geometry for \"{}\"",
+                                   filename());
+            return false;
+        }
         ok = inp->read_image(subimage, miplevel, chbegin, chend, format, data,
                              xstride, ystride, zstride);
         if (!ok) {
