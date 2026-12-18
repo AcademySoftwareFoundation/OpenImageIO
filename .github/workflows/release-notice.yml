@@ -30,4 +30,7 @@ jobs:
         slack_bot_token: ${{ secrets.SLACK_BOT_TOKEN }}
         slack_channel: "#release-announcements"
         project_logo: "https://artwork.aswf.io/projects/openimageio/icon/color/openimageio-icon-color.png"
+        # The action splices this into a bash command line, so the default
+        # (the release body) breaks on backticks in our notes. Keep it plain.
+        release_notes: "Full release notes: ${{ github.event.release.html_url }}"
       uses: linuxfoundation/slack-release-notifier@20261119
