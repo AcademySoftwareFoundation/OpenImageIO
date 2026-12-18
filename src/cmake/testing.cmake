@@ -289,6 +289,12 @@ macro (oiio_add_all_tests)
     oiio_add_tests (${all_texture_tests}
                     SUFFIX ".batch"
                     ENVIRONMENT TESTTEX_BATCH=1)
+    oiio_add_tests (texture-texture3d-manychan
+                    ENABLEVAR ENABLE_FITS)
+    oiio_add_tests (texture-texture3d-manychan
+                    SUFFIX ".batch"
+                    ENVIRONMENT TESTTEX_BATCH=1
+                    ENABLEVAR ENABLE_FITS)
 
     # Tests that require oiio-images:
     oiio_add_tests (gpsread
