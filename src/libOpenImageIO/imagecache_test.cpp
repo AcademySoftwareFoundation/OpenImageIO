@@ -8,6 +8,7 @@
 #include <OpenImageIO/imagebufalgo.h>
 #include <OpenImageIO/imagecache.h>
 #include <OpenImageIO/imageio.h>
+#include <OpenImageIO/texture.h>
 #include <OpenImageIO/unittest.h>
 
 #include <iostream>
@@ -653,6 +654,111 @@ test_attribute_span_size()
 
 
 
+// Reader whose pixel data is bad from row 32 on: those reads scribble on the
+// buffer, then fail.
+class BadRowsInput final : public ImageInput {
+public:
+    BadRowsInput(bool tiled) : m_tiled(tiled) {}
+    const char* format_name() const override { return "badrows"; }
+    bool open(const std::string& /*name*/, ImageSpec& newspec) override
+    {
+        m_spec = ImageSpec(64, 64, 1, TypeUInt8);
+        if (m_tiled)
+            m_spec.tile_width = m_spec.tile_height = 16;
+        newspec = m_spec;
+        return true;
+    }
+    bool close() override { return true; }
+    bool read_native_scanline(int /*subimage*/, int /*miplevel*/, int y,
+                              int /*z*/, void* data) override
+    {
+        return fill(y, m_spec.scanline_bytes(), data);
+    }
+    bool read_native_tile(int /*subimage*/, int /*miplevel*/, int /*x*/, int y,
+                          int /*z*/, void* data) override
+    {
+        return fill(y, m_spec.tile_bytes(), data);
+    }
+
+private:
+    bool m_tiled;
+
+    bool fill(int y, size_t size, void* data)
+    {
+        bool ok = y < 32;
+        memset(data, ok ? 0x22 : 0xab, size);
+        if (!ok)
+            errorfmt("bad row {}", y);
+        return ok;
+    }
+};
+
+
+
+// Pixels from a failed read must never be returned as if they were good, no
+// matter how many times they, or their neighbors, are requested.
+static void
+test_failed_read(bool tiled, int autotile)
+{
+    print("\nTesting failed reads, tiled={} autotile={}\n", tiled, autotile);
+    auto ic = ImageCache::create(false);
+    ic->attribute("autotile", autotile);
+    ic->attribute("autoscanline", 0);
+    ustring name("badrows");
+    ImageInput::Creator creator = []() -> ImageInput* {
+        return new BadRowsInput(false);
+    };
+    if (tiled)
+        creator = []() -> ImageInput* { return new BadRowsInput(true); };
+    OIIO_CHECK_ASSERT(ic->add_file(name, creator));
+
+    auto get = [&](int x, int y, unsigned char& val) {
+        return ic->get_pixels(name, 0, 0, x, x + 1, y, y + 1, 0, 1, TypeUInt8,
+                              &val);
+    };
+    // Second pass finds the tiles already in the cache. Repeating each pixel
+    // finds it in the per-thread microcache.
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int x = 0; x < 64; x += 16) {
+            for (int repeat = 0; repeat < 2; ++repeat) {
+                unsigned char val = 0x11;
+                OIIO_CHECK_FALSE(get(x, 32, val));
+                OIIO_CHECK_EQUAL(int(val), 0x11);
+                OIIO_CHECK_ASSERT(ic->has_error());
+                ic->geterror();
+                OIIO_CHECK_ASSERT(ic->get_tile(name, 0, 0, x, 32, 0)
+                                  == nullptr);
+                ic->geterror();
+            }
+        }
+    }
+
+    // Good rows of an autotiled file are unaffected. (Otherwise, the image is
+    // one tile, or the failed tile read marked the whole file as broken.)
+    if (autotile) {
+        for (int x = 0; x < 64; x += 16) {
+            unsigned char val = 0x11;
+            OIIO_CHECK_ASSERT(get(x, 16, val));
+            OIIO_CHECK_EQUAL(int(val), 0x22);
+        }
+    }
+
+    // get_texels may write to the caller's buffer even on failure
+    auto ts = TextureSystem::create(false, ic);
+    for (int repeat = 0; repeat < 2; ++repeat) {
+        TextureOpt opt;
+        std::vector<unsigned char> texels(64, 0x11);
+        OIIO_CHECK_FALSE(ts->get_texels(name, opt, 0, 0, 64, 48, 49, 0, 1, 0, 1,
+                                        TypeUInt8, texels.data()));
+        for (auto t : texels)
+            OIIO_CHECK_NE(int(t), 0xab);
+        ts->geterror();
+    }
+    ic->geterror();
+}
+
+
+
 int
 main(int /*argc*/, char* /*argv*/[])
 {
@@ -675,6 +781,9 @@ main(int /*argc*/, char* /*argv*/[])
     test_attribute_span_size();
     test_get_cache_dimensions();
     test_autotile_chunks();
+    test_failed_read(false, 0);
+    test_failed_read(false, 16);
+    test_failed_read(true, 0);
 
     auto ic = ImageCache::create();
     Strutil::print("\n\n{}\n", ic->getstats(5));
