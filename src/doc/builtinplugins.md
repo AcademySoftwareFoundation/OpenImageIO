@@ -3128,6 +3128,9 @@ aware of:
   request (for signed integers, TIFF output can accommodate 2, 4, 8, 10, 12,
   and 16 bits).
 - JPEG compression is limited to 8-bit per channel, 3-channel files.
+- "Sparse" TIFF files, a GDAL extension in which strips or tiles that are not
+  stored in the file have an offset and byte count of 0, are not supported.
+  Trying to read one of the missing strips or tiles is an error.
 
 **TIFF Attributes**
 

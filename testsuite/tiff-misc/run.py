@@ -91,6 +91,12 @@ for f in [ "rgba-fallback-spp8-strip.tif", "rgba-fallback-spp8-tiled.tif" ] :
 command += oiiotool ("--create 1x1 1 -d uint8 --attrib tiff:write_iptc 1 --attrib IPTC:Keywords alphabet --attrib IPTC:ObjectName Title -o iptc-write.tif")
 command += oiiotool ("iptc-write.tif --echo \"Keywords={TOP['IPTC:Keywords']} ObjectName={TOP['IPTC:ObjectName']}\"")
 
+# Tiles or strips missing from the offset table must be an error. libtiff may
+# estimate their sizes and "read" them from offset 0, the file header.
+for f in [ "missing-tile-offsets.tif", "missing-strip-offsets.tif",
+           "missing-strip-offsets-ycbcr.tif" ] :
+    command += oiiotool ("--oiioattrib try_all_readers 0 src/" + f + " -o out.exr", failureok = True)
+
 outputs = [ "check1.tif", "out.txt" ]
 
 deps = subprocess.check_output([oiio_app("oiiotool").strip(), "--echo",

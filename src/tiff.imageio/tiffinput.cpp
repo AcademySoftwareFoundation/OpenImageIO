@@ -4,6 +4,7 @@
 
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -181,6 +182,7 @@ private:
     bool m_separate;                 ///< Separate planarconfig?
     bool m_testopenconfig;           ///< Debug aid to test open-with-config
     bool m_use_rgba_interface;       ///< Sometimes we punt
+    bool m_rgba_failed;              ///< RGBA image decode failed
     bool m_is_byte_swapped;          ///< Is the file opposite our endian?
     int m_rowsperstrip;              ///< For scanline imgs, rows per strip
     unsigned short m_planarconfig;   ///< Planar config of the file
@@ -190,7 +192,8 @@ private:
     unsigned short m_predictor;      ///< TIFF compression predictor tag
     unsigned short m_inputchannels;  ///< Channels in the file (careful with CMYK)
     std::vector<unsigned short> m_colormap;   ///< Color map for palette images
-    std::vector<uint32_t> m_rgbadata;         ///< Sometimes we punt
+    std::vector<uint32_t> m_rgbadata;         ///< RGBA interface: image
+    std::vector<uint32_t> m_rgbatile;         ///< RGBA interface: one tile
     std::vector<ImageSpec> m_subimage_specs;  ///< Cached subimage specs
 
     // Reset everything to initial state
@@ -209,6 +212,7 @@ private:
         m_testopenconfig          = false;
         m_colormap.clear();
         m_use_rgba_interface = false;
+        m_rgba_failed        = false;
         m_subimage_specs.clear();
         ioproxy_clear();
     }
@@ -222,6 +226,8 @@ private:
             m_tif = NULL;
             m_rgbadata.clear();
             m_rgbadata.shrink_to_fit();
+            m_rgbatile.clear();
+            m_rgbatile.shrink_to_fit();
         }
     }
 
@@ -587,7 +593,8 @@ private:
 
     void uncompress_one_strip(const void* compressed_buf, unsigned long csize,
                               void* uncompressed_buf, size_t strip_bytes,
-                              int channels, int width, int height, bool* ok)
+                              int channels, int width, int height,
+                              std::atomic<bool>& ok)
     {
         OIIO_DASSERT (m_compression == COMPRESSION_ADOBE_DEFLATE /*||
                       m_compression == COMPRESSION_NONE*/);
@@ -603,7 +610,7 @@ private:
         auto zok = uncompress((Bytef*)uncompressed_buf, &uncompressed_size,
                               (const Bytef*)compressed_buf, csize);
         if (zok != Z_OK || uncompressed_size != strip_bytes) {
-            *ok = false;
+            ok = false;
             return;
         }
         if (m_is_byte_swapped && m_spec.format == TypeUInt16)
@@ -618,6 +625,18 @@ private:
                                           (unsigned short*)uncompressed_buf,
                                           channels, width, height);
         }
+    }
+
+    // Is this strip or tile in the file? If not, its offset is 0, but libtiff
+    // may still "read" the file header. Old-style JPEG may omit the offsets.
+    bool check_strile_offset(uint32_t strile)
+    {
+        if (m_compression == COMPRESSION_OJPEG
+            || TIFFGetStrileOffset(m_tif, strile) != 0)
+            return true;
+        errorfmt("Missing data for {} {}", m_spec.tile_width ? "tile" : "strip",
+                 strile);
+        return false;
     }
 
     int tile_index(int x, int y, int z)
@@ -1790,6 +1809,7 @@ TIFFInput::readspec_photometric()
                             || m_photometric == PHOTOMETRIC_LOGL
                             || m_photometric == PHOTOMETRIC_LOGLUV);
     m_use_rgba_interface = false;
+    m_rgba_failed        = false;
     m_rgbadata.clear();
     if ((is_jpeg && m_spec.nchannels != 3)
         || (is_nonspectral && !m_raw_color)) {
@@ -2017,13 +2037,27 @@ TIFFInput::read_native_scanline_locked(int subimage, int miplevel, int y,
         // We punted and used the RGBA image interface -- copy from buffer.
         // libtiff has no way to read just one scanline as RGBA. So we
         // buffer the whole image.
+        if (m_rgba_failed) {
+            errorfmt("Earlier attempt to read TIFF as RGBA failed");
+            return false;
+        }
         if (!m_rgbadata.size()) {  // first time through: allocate & read
+            uint32_t nstriles = m_spec.tile_width ? TIFFNumberOfTiles(m_tif)
+                                                  : TIFFNumberOfStrips(m_tif);
+            for (uint32_t s = 0; s < nstriles; ++s)
+                if (!check_strile_offset(s))
+                    return false;
             m_rgbadata.resize(m_spec.image_pixels());
             bool ok = TIFFReadRGBAImageOriented(m_tif, m_spec.width,
                                                 m_spec.height,
                                                 m_rgbadata.data(),
-                                                ORIENTATION_TOPLEFT, 0);
+                                                ORIENTATION_TOPLEFT,
+                                                /*stop_on_error=*/1);
             if (!ok) {
+                // Don't let later reads use the buffer or repeat the decode
+                m_rgba_failed = true;
+                m_rgbadata.clear();
+                m_rgbadata.shrink_to_fit();
                 std::string err = oiio_tiff_last_error();
                 errorfmt("Unknown error trying to read TIFF as RGBA ({})",
                          err.size() ? err.c_str() : "unknown error");
@@ -2046,6 +2080,9 @@ TIFFInput::read_native_scanline_locked(int subimage, int miplevel, int y,
 
     // How many color planes to read
     int planes = m_separate ? m_inputchannels : 1;
+    for (int c = 0; c < planes; ++c)
+        if (!check_strile_offset(TIFFComputeStrip(m_tif, y, c)))
+            return false;
 
     // For compression modes that don't support random access to scanlines
     // (which I *think* is only LZW), we need to emulate random access by
@@ -2335,7 +2372,8 @@ TIFFInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
     // Make room for, and read the raw (still compressed) strips. As each
     // one is read, kick off the decompress and any other extras, to execute
     // in parallel.
-    bool ok        = true;  // failed compression will stash a false here
+    bool ok = true;
+    std::atomic<bool> decompress_ok(true);  // set by thread pool tasks
     int y          = ybegin;
     size_t ystride = m_spec.scanline_bytes(true);
     int stripchans = m_separate ? 1 : m_spec.nchannels;  // chans in each strip
@@ -2362,8 +2400,12 @@ TIFFInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
              y += m_rowsperstrip, ++stripidx) {
             char* cbuf        = compressed_scratch.get() + stripidx * cbound;
             tstrip_t stripnum = (y - m_spec.y) / m_rowsperstrip;
-            tsize_t csize     = TIFFReadRawStrip(m_tif, stripnum, cbuf,
-                                                 tmsize_t(cbound));
+            if (!check_strile_offset(stripnum)) {
+                ok = false;
+                break;
+            }
+            tsize_t csize = TIFFReadRawStrip(m_tif, stripnum, cbuf,
+                                             tmsize_t(cbound));
             if (csize < 0) {
                 std::string err = oiio_tiff_last_error();
                 errorfmt("TIFFRead{}Strip failed reading line y={}: {}",
@@ -2373,12 +2415,12 @@ TIFFInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
                 break;  // failed strip read -- bail, don't decompress
             }
             auto out            = this;
-            auto uncompress_etc = [=, &ok](int /*id*/) {
+            auto uncompress_etc = [=, &decompress_ok](int /*id*/) {
                 out->uncompress_one_strip(cbuf, (unsigned long)csize,
                                           data.data(), strip_bytes,
                                           out->m_spec.nchannels,
                                           out->m_spec.width,
-                                          out->m_rowsperstrip, &ok);
+                                          out->m_rowsperstrip, decompress_ok);
                 if (out->m_photometric == PHOTOMETRIC_MINISWHITE)
                     out->invert_photometric(stripvals, data.data());
             };
@@ -2404,9 +2446,18 @@ TIFFInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
             imagesize_t mystripvals   = imagesize_t(m_spec.width) * stripchans
                                         * (strip_endy - y);
             imagesize_t mystrip_bytes = mystripvals * m_spec.format.size();
+            int stripidx_in_plane     = (y - m_spec.y) / m_rowsperstrip;
+            bool present              = true;
+            for (int c = 0; present && c < planes; ++c)
+                present = check_strile_offset(stripidx_in_plane
+                                              + c * strips_in_file);
+            if (!present) {
+                // Don't return: m_next_scanline must still be updated
+                ok = false;
+                break;
+            }
             for (int c = 0; c < planes; ++c) {
-                tstrip_t stripnum = ((y - m_spec.y) / m_rowsperstrip)
-                                    + c * strips_in_file;
+                tstrip_t stripnum = stripidx_in_plane + c * strips_in_file;
                 tsize_t csize = TIFFReadEncodedStrip(m_tif, stripnum,
                                                      (char*)data.data()
                                                          + c * mystrip_bytes,
@@ -2447,6 +2498,10 @@ TIFFInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
         data = data.subspan(ystride);
     }
     tasks.wait();
+    if (ok && !decompress_ok) {
+        errorfmt("Decompression failed");
+        ok = false;
+    }
     return ok;
 }
 
@@ -2471,12 +2526,18 @@ TIFFInput::read_native_tile_locked(int subimage, int miplevel, int x, int y,
     x -= m_spec.x;
     y -= m_spec.y;
 
+    int planes = m_separate ? m_inputchannels : 1;
+    for (int c = 0; c < planes; ++c)
+        if (!check_strile_offset(TIFFComputeTile(m_tif, x, y, z, c)))
+            return false;
+
     if (m_use_rgba_interface) {
         // We punted and used the RGBA image interface
         // libtiff has a call to read just one tile as RGBA. So that's all
         // we need to do, not buffer the whole image.
-        m_rgbadata.resize(m_spec.tile_pixels());
-        bool ok = TIFFReadRGBATile(m_tif, x, y, m_rgbadata.data());
+        m_rgbatile.resize(m_spec.tile_pixels());
+        bool ok = TIFFReadRGBATileExt(m_tif, x, y, m_rgbatile.data(),
+                                      /*stop_on_error=*/1);
         if (!ok) {
             std::string err = oiio_tiff_last_error();
             errorfmt("Unknown error trying to read TIFF as RGBA ({})",
@@ -2494,8 +2555,12 @@ TIFFInput::read_native_tile_locked(int subimage, int miplevel, int x, int y,
         // (Again, because TIFFReadRGBATile reverses the scanline order.)
         int vert_offset = m_spec.tile_height - th;
 
+        // Don't leave the part of an edge tile outside the image uninitialized
+        if (tw < m_spec.tile_width || th < m_spec.tile_height)
+            std::fill(data.begin(), data.end(), std::byte(0));
+
         copy_image(m_spec.nchannels, tw, th, 1,
-                   &m_rgbadata[vert_offset * m_spec.tile_width
+                   &m_rgbatile[vert_offset * m_spec.tile_width
                                + (th - 1) * m_spec.tile_width],
                    m_spec.nchannels, 4, -m_spec.tile_width * 4, AutoStride,
                    data.data(), m_spec.nchannels,
@@ -2529,7 +2594,6 @@ TIFFInput::read_native_tile_locked(int subimage, int miplevel, int x, int y,
     } else {
         // Not palette
         imagesize_t plane_bytes = tile_pixels * m_spec.format.size();
-        int planes              = m_separate ? m_inputchannels : 1;
         imagesize_t input_bytes = plane_bytes * m_inputchannels;
         // CMYK->RGB consumes more channels than it produces, so it can't be
         // done in place in the user's buffer.
@@ -2753,8 +2817,9 @@ TIFFInput::read_native_tiles_locked(int subimage, int miplevel, int xbegin,
     size_t cbound        = compressBound((uLong)tile_bytes);
     std::unique_ptr<char[]> compressed_scratch(new char[cbound * ntiles]);
     std::unique_ptr<char[]> scratch(new char[tile_bytes * ntiles]);
+    bool ok = true;
+    std::atomic<bool> decompress_ok(true);  // set by thread pool tasks
     task_set tasks(pool);
-    bool ok = true;  // failed compression will stash a false here
 
     // Strutil::printf ("Parallel tile case %d %d  %d %d  %d %d\n",
     //                  xbegin, xend, ybegin, yend, zbegin, zend);
@@ -2764,10 +2829,15 @@ TIFFInput::read_native_tiles_locked(int subimage, int miplevel, int xbegin,
         for (int y = ybegin, yh = 0; ok && y < yend; y += yh) {
             yh = std::min(yend - y, m_spec.tile_height);
             for (int x = xbegin, xw = 0; ok && x < xend; x += xw, ++tileidx) {
-                xw         = std::min(xend - x, m_spec.tile_width);
-                char* cbuf = compressed_scratch.get() + tileidx * cbound;
-                char* ubuf = scratch.get() + tileidx * tile_bytes;
-                auto csize = TIFFReadRawTile(m_tif, tile_index(x, y, z), cbuf,
+                xw          = std::min(xend - x, m_spec.tile_width);
+                char* cbuf  = compressed_scratch.get() + tileidx * cbound;
+                char* ubuf  = scratch.get() + tileidx * tile_bytes;
+                int tilenum = tile_index(x, y, z);
+                if (!check_strile_offset(tilenum)) {
+                    ok = false;
+                    break;
+                }
+                auto csize = TIFFReadRawTile(m_tif, tilenum, cbuf,
                                              tmsize_t(cbound));
                 if (csize < 0) {
                     std::string err = oiio_tiff_last_error();
@@ -2779,13 +2849,13 @@ TIFFInput::read_native_tiles_locked(int subimage, int miplevel, int xbegin,
                 }
                 // Push the rest of the work onto the thread pool queue
                 auto out = this;
-                tasks.push(pool->push([=, &ok](int /*id*/) {
+                tasks.push(pool->push([=, &decompress_ok](int /*id*/) {
                     out->uncompress_one_strip(cbuf, (unsigned long)csize, ubuf,
                                               tile_bytes, out->m_spec.nchannels,
                                               out->m_spec.tile_width,
                                               out->m_spec.tile_height
                                                   * out->m_spec.tile_depth,
-                                              &ok);
+                                              decompress_ok);
                     if (out->m_photometric == PHOTOMETRIC_MINISWHITE)
                         out->invert_photometric(tilevals, ubuf);
                     copy_image(out->m_spec.nchannels, xw, yh, zd, ubuf,
@@ -2800,6 +2870,10 @@ TIFFInput::read_native_tiles_locked(int subimage, int miplevel, int xbegin,
         }
     }
     tasks.wait();
+    if (ok && !decompress_ok) {
+        errorfmt("Decompression failed");
+        ok = false;
+    }
     return ok;
 }
 

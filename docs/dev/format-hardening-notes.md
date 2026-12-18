@@ -86,7 +86,9 @@ OIIO validates geometry, checks returns, bounds its own buffers.
   `read_native_tiles` copied whole edge tiles into a rect-sized buffer
   (catalog A9); RGBA-interface fallback kept SamplesPerPixel > 4 as
   nchannels, over-reading the 4-byte/pixel buffer (catalog C-4); parallel
-  tile path's MinIsWhite `tilevals` in `int` (catalog B1). Deferred:
+  tile path's MinIsWhite `tilevals` in `int` (catalog B1); tiles/strips
+  missing from a short offset table decoded from the file header (catalog
+  C-9). Deferred:
   `iptcsize *= 4` int overflow (>0.5 GB field); `compressBound((uLong)...)` on
   LLP64.
 - jpeg: C2 added; checks must precede `jpeg_start_decompress` /

@@ -11,4 +11,47 @@ Testing ImageCache read after a rejected subimage:
   get_pixels ok: True
   get_pixels value: 17 (expected 17)
 
+Testing scanline reads after a failed RGBA decode: rgba-strips-past-eof.tif
+  scanline 0 rejected: True
+  scanline 1 rejected: True
+  error: Earlier attempt to read TIFF as RGBA failed
+
+Testing scanline reads after a failed RGBA decode: rgba-later-strips-past-eof.tif
+  scanline 0 rejected: True
+  scanline 1 rejected: True
+  error: Earlier attempt to read TIFF as RGBA failed
+
+Testing old-style JPEG without StripOffsets:
+  read ok: True
+  pixels ok: True
+
+Testing scanline read after a missing strip:
+  scanlines 0-7 rejected: True
+  scanline 0 ok: True
+
+Testing scanline reads of tiled RGBA-interface files:
+  intact file ok: True
+  missing tile rejected: True
+  error: Missing data for tile 1
+
+Testing scanline read after tile read, RGBA interface:
+  tile ok: True
+  scanline ok: True
+
+Testing deflate files with missing offsets:
+  rejected: True
+  error: Missing data for strip 2
+  rejected: True
+  error: Missing data for tile 2
+
+Testing corrupt deflate data:
+  rejected: True
+  has error message: True
+  rejected: True
+  has error message: True
+
+Testing edge tile padding, RGBA interface:
+  image pixels nonzero: True
+  padding is zero: True
+
 Done.
