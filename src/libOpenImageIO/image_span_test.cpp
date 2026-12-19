@@ -224,6 +224,56 @@ test_image_span_copy_image()
 
 
 
+// Correctness of copy_image for layouts that take the non-contiguous paths:
+// planar, padded pixels, and negative strides.
+template<typename T>
+void
+test_image_span_copy_image_strides()
+{
+    print("\nTesting copy_image strided layouts {}\n",
+          TypeDescFromC<T>::value());
+    const int nc = 4, w = 7, h = 5;
+    const stride_t cs = sizeof(T);
+    std::vector<T> sbuf(nc * w * h);
+    std::vector<T> dbuf(2 * nc * w * h);
+    image_span<T> interleaved(sbuf.data(), nc, w, h, 1);
+    image_span<T> planar(sbuf.data(), nc, w, h, 1, cs * w * h, cs, cs * w);
+    image_span<T> flipped(sbuf.data() + nc * (w * h - 1), nc, w, h, 1, cs,
+                          -cs * nc, -cs * nc * w);
+
+    {
+        print("  interleaved -> planar\n");
+        image_span<T> d(dbuf.data(), nc, w, h, 1, cs * w * h, cs, cs * w);
+        fill_image_span(interleaved);
+        copy_image(d, interleaved);
+        OIIO_CHECK_ASSERT(check_image_span(d));
+    }
+    {
+        print("  planar -> interleaved\n");
+        image_span<T> d(dbuf.data(), nc, w, h, 1);
+        fill_image_span(planar);
+        copy_image(d, planar);
+        OIIO_CHECK_ASSERT(check_image_span(d));
+    }
+    {
+        print("  interleaved -> padded pixels\n");
+        image_span<T> d(dbuf.data(), nc, w, h, 1, cs, cs * (nc + 1),
+                        cs * (nc + 1) * w);
+        fill_image_span(interleaved);
+        copy_image(d, interleaved);
+        OIIO_CHECK_ASSERT(check_image_span(d));
+    }
+    {
+        print("  negative strides -> interleaved\n");
+        image_span<T> d(dbuf.data(), nc, w, h, 1);
+        fill_image_span(flipped);
+        copy_image(d, flipped);
+        OIIO_CHECK_ASSERT(check_image_span(d));
+    }
+}
+
+
+
 template<typename T = float>
 void
 test_image_span_contiguize()
@@ -640,6 +690,9 @@ main(int argc, char* argv[])
     test_image_span_copy_image<float>();
     test_image_span_copy_image<uint16_t>();
     test_image_span_copy_image<uint8_t>();
+    test_image_span_copy_image_strides<float>();
+    test_image_span_copy_image_strides<uint16_t>();
+    test_image_span_copy_image_strides<uint8_t>();
 
     test_image_span_contiguize<float>();
     test_image_span_contiguize<uint16_t>();
