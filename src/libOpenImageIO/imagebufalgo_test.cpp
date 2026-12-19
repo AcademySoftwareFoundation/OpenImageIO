@@ -865,6 +865,53 @@ test_over(TypeDesc dtype = TypeFloat)
 
 
 
+// alpha_channel or z_channel that doesn't name a real channel: ImageBuf
+// should drop it, and IBA should reject it if set later via specmod().
+void
+test_invalid_channel_designations()
+{
+    std::cout << "test invalid alpha_channel/z_channel\n";
+    ImageSpec spec(2, 1, 4, TypeUInt8);
+    spec.alpha_channel = 4;
+    spec.z_channel     = 7;
+    ImageBuf A(spec);
+    OIIO_CHECK_EQUAL(A.spec().alpha_channel, -1);
+    OIIO_CHECK_EQUAL(A.spec().z_channel, -1);
+    OIIO_CHECK_EQUAL(A.nativespec().alpha_channel, -1);
+    uint8_t pixels[8] = { 128, 128, 128, 255, 64, 64, 64, 255 };
+    ImageBuf W(spec, pixels);
+    OIIO_CHECK_EQUAL(W.spec().alpha_channel, -1);
+    A.reset(spec);
+    OIIO_CHECK_EQUAL(A.spec().alpha_channel, -1);
+
+    A.specmod().alpha_channel = 4;
+    ImageBuf R;
+    OIIO_CHECK_FALSE(ImageBufAlgo::premult(R, A));
+    OIIO_CHECK_ASSERT(R.has_error());
+    (void)R.geterror();
+    OIIO_CHECK_FALSE(ImageBufAlgo::unpremult(R, A));
+    (void)R.geterror();
+    OIIO_CHECK_FALSE(ImageBufAlgo::repremult(R, A));
+    (void)R.geterror();
+    OIIO_CHECK_FALSE(ImageBufAlgo::over(R, A, A));
+    (void)R.geterror();
+
+    ImageBuf B(ImageSpec(2, 1, 4, TypeUInt8));
+    B.specmod().z_channel = 4;
+    ImageBuf P = ImageBufAlgo::perpixel_op(B,
+                                           [](span<float> d, cspan<float> s) {
+                                               return true;
+                                           });
+    OIIO_CHECK_ASSERT(P.has_error());
+    (void)P.geterror();
+    // A bad dst is rejected too
+    ROI roi;
+    OIIO_CHECK_FALSE(ImageBufAlgo::IBAprep(roi, &B));
+    (void)B.geterror();
+}
+
+
+
 // Test ImageBuf::zover
 void
 test_zover()
@@ -2857,6 +2904,7 @@ main(int argc, char** argv)
     test_over(TypeFloat);
     test_over(TypeHalf);
     test_zover();
+    test_invalid_channel_designations();
     test_resample_hwy_nearest();
     test_resample_correctness();
     test_resample_channel_bounds();

@@ -140,6 +140,17 @@ set_source_provenance(ImageSpec& spec, string_view format_name,
     spec.attribute("oiio:SourcePath", filename);
 }
 
+/// Set the spec's alpha_channel and z_channel to -1 if they don't refer to
+/// an actual channel, since code uses them as pixel indices.
+inline void
+sanitize_channel_designations(ImageSpec& spec)
+{
+    if (spec.alpha_channel < 0 || spec.alpha_channel >= spec.nchannels)
+        spec.alpha_channel = -1;
+    if (spec.z_channel < 0 || spec.z_channel >= spec.nchannels)
+        spec.z_channel = -1;
+}
+
 /// Get the timing report from log_time entries.
 OIIO_API std::string timing_report();
 

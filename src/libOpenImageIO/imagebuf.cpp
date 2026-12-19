@@ -147,6 +147,12 @@ public:
     // up m_bufspan.
     void realloc();
 
+    void sanitize_channel_designations()
+    {
+        OIIO::pvt::sanitize_channel_designations(m_spec);
+        OIIO::pvt::sanitize_channel_designations(m_nativespec);
+    }
+
     void set_bufspan(void* data, stride_t xstride = AutoStride,
                      stride_t ystride = AutoStride,
                      stride_t zstride = AutoStride)
@@ -430,6 +436,7 @@ ImageBufImpl::ImageBufImpl(string_view filename, int subimage, int miplevel,
         // wraps a buffer or owns its own memory.
         m_spec       = *spec;
         m_nativespec = *spec;
+        sanitize_channel_designations();
         if (bufspan.data()) {
             m_bufspan      = bufspan;
             m_storage      = ImageBuf::APPBUFFER;
@@ -475,6 +482,7 @@ ImageBufImpl::ImageBufImpl(string_view filename, int subimage, int miplevel,
         // wraps a buffer or owns its own memory.
         m_spec       = *spec;
         m_nativespec = *spec;
+        sanitize_channel_designations();
         if (buforigin || bufspan.size()) {
             if (!buforigin)
                 buforigin = static_cast<const void*>(bufspan.data());
@@ -1000,6 +1008,7 @@ ImageBufImpl::reset(string_view filename, const ImageSpec& spec,
     }
     if (nativespec)
         m_nativespec = *nativespec;
+    sanitize_channel_designations();
 }
 
 
@@ -1128,6 +1137,7 @@ ImageBufImpl::alloc(const ImageSpec& spec, const ImageSpec* nativespec)
     m_spec.nchannels = std::max(1, m_spec.nchannels);
 
     m_nativespec = nativespec ? *nativespec : spec;
+    sanitize_channel_designations();
     realloc();
     // N.B. realloc sets m_bufspan
     m_spec_valid = true;
@@ -1212,6 +1222,7 @@ ImageBufImpl::init_spec(string_view filename, int subimage, int miplevel,
         m_spec  = m_nativespec;
         ok &= m_imagecache->get_cache_dimensions(m_name, m_spec, subimage,
                                                  miplevel);
+        sanitize_channel_designations();
         if (!ok || m_nativespec.format == TypeUnknown) {
             std::string cacheerr = m_imagecache->geterror();
             error("Unable to find subimage={}, miplevel={}{}{}", subimage,
@@ -1303,6 +1314,7 @@ ImageBufImpl::init_spec(string_view filename, int subimage, int miplevel,
         m_fileformat = ustring(input->format_name());
         OIIO::pvt::set_source_provenance(m_spec, m_fileformat, filename);
         m_nativespec = m_spec;
+        sanitize_channel_designations();
         set_bufspan(nullptr);
         m_blackpixel.resize(
             round_to_multiple(m_spec.pixel_bytes(), OIIO_SIMD_MAX_SIZE_BYTES));
@@ -1456,6 +1468,11 @@ ImageBufImpl::read(int subimage, int miplevel, int chbegin, int chend,
                 m_spec.channelformats[c]
                     = m_nativespec.channelformats[c + chbegin];
         }
+        auto remap = [&](int c) {
+            return (c >= chbegin && c < chend) ? c - chbegin : -1;
+        };
+        m_spec.alpha_channel = remap(m_nativespec.alpha_channel);
+        m_spec.z_channel     = remap(m_nativespec.z_channel);
     }
 
     if (convert != TypeDesc::UNKNOWN)
