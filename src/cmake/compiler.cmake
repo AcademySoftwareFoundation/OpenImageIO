@@ -185,8 +185,9 @@ endif ()
 if (CMAKE_COMPILER_IS_GNUCC AND NOT (CMAKE_COMPILER_IS_CLANG OR CMAKE_COMPILER_IS_APPLECLANG))
     # gcc specific options
     add_compile_options ("-Wno-unused-local-typedefs")
-    add_compile_options ("-Wno-aligned-new")
-    add_compile_options ("-Wno-noexcept-type")
+    # C++-only flags; gcc rejects them for C sources under -Werror
+    add_compile_options ("$<$<COMPILE_LANGUAGE:CXX>:-Wno-aligned-new>")
+    add_compile_options ("$<$<COMPILE_LANGUAGE:CXX>:-Wno-noexcept-type>")
 endif ()
 
 if (INTELCLANG_VERSION_STRING VERSION_GREATER_EQUAL 2022.1.0)
