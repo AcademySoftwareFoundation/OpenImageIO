@@ -2215,6 +2215,25 @@ Set the number of deep samples for pixel (x,y,z).
 A reference to the underlying `DeepData` of the image.
 :::
 
+(sec-pythonpickle)=
+
+## Pickling
+
+`ImageSpec` and `ImageBuf` objects support Python's `pickle` protocol, as
+well as `copy.copy` and `copy.deepcopy`. This allows them to be sent to
+worker processes with `multiprocessing`.
+
+An `ImageBuf` pickle stores the full `ImageSpec` and metadata, the pixel
+values (or deep sample data), and any thumbnail. Unpickling creates an
+independent in-memory buffer that does not reference the original file.
+
+```python
+import pickle
+
+buf = oiio.ImageBuf("image.tif")
+worker_buf = pickle.loads(pickle.dumps(buf))
+```
+
 (sec-pythonimagebufalgo)=
 
 ## ImageBufAlgo
