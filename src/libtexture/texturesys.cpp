@@ -34,8 +34,6 @@
 
 #define TEX_FAST_MATH 1
 
-#define SMART_BICUBIC_SKIP 1
-
 using namespace OIIO::simd;
 
 OIIO_NAMESPACE_3_1_BEGIN
@@ -1800,14 +1798,14 @@ natural_res(float ddx, float ddy)
 }
 
 
-// Whether a mip level of the given size is maxified/magnified (so InterpSmartBucubic
-// should use bicubic instead of bilinear). naturalsres and naturaltres are the
-// texture resolutions at which one texel spans one pixel.
+// Use cubic at mip 0 or when the footprint spans less than about half
+// a texel along either axis.
 inline bool
-is_maxifying(int levelwidth, int levelheight, int naturalsres, int naturaltres)
+should_use_bicubic(int level, int levelwidth, int levelheight, int naturalsres,
+                   int naturaltres)
 {
-    // Bicubic when maxifying, i.e. the level has fewer texels than the footprint has pixels.
-    return levelwidth < naturalsres || levelheight < naturaltres;
+    return level == 0 || levelwidth < naturalsres / 2
+           || levelheight < naturaltres / 2;
 }
 
 
@@ -1845,7 +1843,8 @@ TextureSystemImpl::texture_lookup_nomip(
         const int naturalsres = natural_res(dsdx, dsdy);
         const int naturaltres = natural_res(dtdx, dtdy);
         const auto& dims      = si.leveldims(min_mip_level);
-        if (is_maxifying(dims.width, dims.height, naturalsres, naturaltres)) {
+        if (should_use_bicubic(min_mip_level, dims.width, dims.height,
+                               naturalsres, naturaltres)) {
             sampler = &TextureSystemImpl::sample_bicubic;
             ++stats.cubic_interps;
         } else {
@@ -2138,26 +2137,19 @@ TextureSystemImpl::texture_lookup_trilinear_mipmap(
         drds_sum.clear();
         drdt_sum.clear();
     }
-#if !SMART_BICUBIC_SKIP
-    const int naturalsres = natural_res(dsdx, dsdy);
-    const int naturaltres = natural_res(dtdx, dtdy);
-#endif
     for (int level = 0; level < 2; ++level) {
         if (!levelweight[level])  // No contribution from this level, skip it
             continue;
         vfloat4 r, drds, drdt;
         sampler_prototype levelsampler = sampler;
         if (options.interpmode == TextureOpt::InterpSmartBicubic) {
-            const int lev = miplevel[level];
-#if SMART_BICUBIC_SKIP
-            const bool bicubic = lev == 0;
-#else
+            const int lev         = miplevel[level];
+            const int naturalsres = natural_res(dsdx, dsdy);
+            const int naturaltres = natural_res(dtdx, dtdy);
             const auto& dims
                 = texturefile.subimageinfo(options.subimage).leveldims(lev);
-            const bool bicubic = is_maxifying(dims.width, dims.height,
-                                              naturalsres, naturaltres);
-#endif
-            if (bicubic) {
+            if (should_use_bicubic(lev, dims.width, dims.height, naturalsres,
+                                   naturaltres)) {
                 levelsampler = &TextureSystemImpl::sample_bicubic;
                 ++stats.cubic_interps;
             } else {
@@ -2327,13 +2319,8 @@ TextureSystemImpl::texture_lookup(TextureFile& texturefile,
 {
     OIIO_DASSERT((dresultds == NULL) == (dresultdt == NULL));
 
-    // Compute the natural resolution we want for the bare derivs, this
-    // will be the threshold for knowing we're maxifying (and therefore
-    // wanting cubic interpolation).
-    float sfilt_noblur = std::max(std::max(fabsf(dsdx), fabsf(dsdy)), 1e-8f);
-    float tfilt_noblur = std::max(std::max(fabsf(dtdx), fabsf(dtdy)), 1e-8f);
-    int naturalsres    = (int)(1.0f / sfilt_noblur);
-    int naturaltres    = (int)(1.0f / tfilt_noblur);
+    const int naturalsres = natural_res(dsdx, dsdy);
+    const int naturaltres = natural_res(dtdx, dtdy);
 
     bool stoch       = (options.rnd >= 0.0f);
     bool stoch_mip   = stoch && (m_stochastic & StochasticStrategy_MIP);
@@ -2418,6 +2405,8 @@ TextureSystemImpl::texture_lookup(TextureFile& texturefile,
         ++npointson;
         vfloat4 r, drds, drdt;
         int lev = miplevel[level];
+        const auto& dims
+            = texturefile.subimageinfo(options.subimage).leveldims(lev);
         switch (options.interpmode) {
         case TextureOpt::InterpClosest:
             ok &= sample_closest(nsamples, sval, tval, lev, texturefile,
@@ -2442,11 +2431,8 @@ TextureSystemImpl::texture_lookup(TextureFile& texturefile,
             ++bicubicprobes;
             break;
         case TextureOpt::InterpSmartBicubic:
-            if (lev == 0
-                || (texturefile.subimageinfo(options.subimage).leveldims(lev).width
-                    < naturalsres / 2)
-                || (texturefile.subimageinfo(options.subimage).leveldims(lev).height
-                    < naturaltres / 2)) {
+            if (should_use_bicubic(lev, dims.width, dims.height, naturalsres,
+                                   naturaltres)) {
                 ok &= sample_bicubic(nsamples, sval, tval, lev, texturefile,
                                      thread_info, options, nchannels_result,
                                      actualchannels, lineweight, &r,

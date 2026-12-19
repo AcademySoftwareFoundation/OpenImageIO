@@ -119,7 +119,7 @@ enum class InterpMode : uint8_t {
     Closest,      ///< Force closest texel
     Bilinear,     ///< Force bilinear lookup within a mip level
     Bicubic,      ///< Force cubic lookup within a mip level
-    SmartBicubic  ///< Bicubic when magnifying, else bilinear
+    SmartBicubic  ///< Chooses bicubic or bilinear based on the mip level and footprint
 };
 
 
