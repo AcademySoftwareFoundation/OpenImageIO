@@ -320,7 +320,8 @@ public:
     /// The `value` span specifies the data to be copied. The data type of
     /// `value` must match the `type` (a mismatch is a contract violation,
     /// which aborts by default), and its total size must be at least
-    /// `type.size()` bytes.
+    /// `type.size()` bytes. For string data, the span elements must be
+    /// `char*` or `ustring`, not `std::string` or `string_view`.
     ///
     /// Example:
     ///
@@ -353,9 +354,10 @@ public:
     ///                 of the correct type).
     ///
     /// @version 3.1
-    template<typename T>
+    template<typename T, OIIO_ENABLE_IF(!std::is_same_v<T, std::byte>)>
     bool attribute(string_view name, TypeDesc type, span<T> value)
     {
+        pvt::check_attrib_span_string_type<T>();
         OIIO_CONTRACT_ASSERT(BaseTypeFromC<T>::value == type.basetype);
         return attribute(name, type, OIIO::as_bytes(value));
     }
@@ -404,6 +406,8 @@ public:
     /// queried with `getattribute()`. The data type of `value` must match
     /// the `type` (a mismatch is a contract violation, which aborts by
     /// default), and its total size must be at least `type.size()` bytes.
+    /// For string data, the span elements must be `char*` or `ustring`, not
+    /// `std::string` or `string_view`.
     ///
     /// Examples:
     ///
@@ -439,6 +443,7 @@ public:
     template<typename T>
     bool getattribute(string_view name, TypeDesc type, span<T> value) const
     {
+        pvt::check_attrib_span_string_type<T>();
         OIIO_CONTRACT_ASSERT(BaseTypeFromC<T>::value == type.basetype);
         return getattribute(name, type, OIIO::as_writable_bytes(value));
     }
@@ -810,13 +815,15 @@ public:
 
     /// A convenience version of `get_image_info()` taking a typed span. The
     /// element type `T` must match the basetype of `datatype` (a mismatch is
-    /// a contract violation, which aborts by default).
+    /// a contract violation, which aborts by default). For string data, `T`
+    /// must be `char*` or `ustring`, not `std::string` or `string_view`.
     ///
     /// @version 3.3
     template<typename T>
     bool get_image_info(ustring filename, int subimage, int miplevel,
                         ustring dataname, TypeDesc datatype, span<T> data)
     {
+        pvt::check_attrib_span_string_type<T>();
         OIIO_CONTRACT_ASSERT(BaseTypeFromC<T>::value == datatype.basetype);
         return get_image_info(filename, subimage, miplevel, dataname, datatype,
                               OIIO::as_writable_bytes(data));
@@ -825,7 +832,8 @@ public:
     /// A convenience version of the `ImageHandle*` `get_image_info()` taking
     /// a typed span. The element type `T` must match the basetype of
     /// `datatype` (a mismatch is a contract violation, which aborts by
-    /// default).
+    /// default). For string data, `T` must be `char*` or `ustring`, not
+    /// `std::string` or `string_view`.
     ///
     /// @version 3.3
     template<typename T>
@@ -833,6 +841,7 @@ public:
                         int miplevel, ustring dataname, TypeDesc datatype,
                         span<T> data)
     {
+        pvt::check_attrib_span_string_type<T>();
         OIIO_CONTRACT_ASSERT(BaseTypeFromC<T>::value == datatype.basetype);
         return get_image_info(file, thread_info, subimage, miplevel, dataname,
                               datatype, OIIO::as_writable_bytes(data));

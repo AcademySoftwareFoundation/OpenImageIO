@@ -8,6 +8,7 @@
 #include <OpenImageIO/imagebufalgo.h>
 #include <OpenImageIO/imagecache.h>
 #include <OpenImageIO/imageio.h>
+#include <OpenImageIO/texture.h>
 #include <OpenImageIO/unittest.h>
 
 #include <iostream>
@@ -514,6 +515,11 @@ test_get_image_info_span()
                                              ustring("fileformat"), TypeString,
                                              make_span(&format, 1)));
         OIIO_CHECK_EQUAL(string_view(format), "openexr");
+        ustring uformat;
+        OIIO_CHECK_ASSERT(ic->get_image_info(handle, nullptr, 0, 0,
+                                             ustring("fileformat"), TypeString,
+                                             make_span(&uformat, 1)));
+        OIIO_CHECK_EQUAL(uformat, "openexr");
     }
     {  // "exists": 1 for a real file; 0 and no error for a missing one.
         // Use a private cache: the shared one already marked the missing
@@ -614,6 +620,45 @@ test_attribute_span_size()
         OIIO_CHECK_ASSERT(ic->getattribute(name, TypeInt, make_span(vals)));
         OIIO_CHECK_EQUAL(vals[0], 7);
         OIIO_CHECK_EQUAL(vals[1], -1);
+    }
+    {  // Spans of non-const bytes, for both ImageCache and TextureSystem
+        int val = 6;
+        auto ts = TextureSystem::create(false);
+        OIIO_CHECK_ASSERT(ic->attribute(name, TypeInt,
+                                        as_writable_bytes(make_span(&val, 1))));
+        OIIO_CHECK_ASSERT(ts->attribute(name, TypeInt,
+                                        as_writable_bytes(make_span(&val, 1))));
+        int got = -1;
+        OIIO_CHECK_ASSERT(ic->getattribute(name, got));
+        OIIO_CHECK_EQUAL(got, 6);
+        got = -1;
+        OIIO_CHECK_ASSERT(ts->getattribute(name, got));
+        OIIO_CHECK_EQUAL(got, 6);
+    }
+    {  // String data as spans of char* and ustring
+        const char* in = "/path/a";
+        OIIO_CHECK_ASSERT(
+            ic->attribute("searchpath", TypeString, make_span(&in, 1)));
+        ustring uout;
+        OIIO_CHECK_ASSERT(
+            ic->getattribute("searchpath", TypeString, make_span(&uout, 1)));
+        OIIO_CHECK_EQUAL(uout, "/path/a");
+
+        ustring uin("/path/b");
+        OIIO_CHECK_ASSERT(
+            ic->attribute("searchpath", TypeString, make_span(&uin, 1)));
+        const char* out = nullptr;
+        OIIO_CHECK_ASSERT(
+            ic->getattribute("searchpath", TypeString, make_span(&out, 1)));
+        OIIO_CHECK_EQUAL(string_view(out), "/path/b");
+
+        char cpath[] = "/path/c";
+        char* cin    = cpath;
+        OIIO_CHECK_ASSERT(
+            ic->attribute("searchpath", TypeString, cspan<char*>(&cin, 1)));
+        std::string sout;
+        OIIO_CHECK_ASSERT(ic->getattribute("searchpath", sout));
+        OIIO_CHECK_EQUAL(sout, "/path/c");
     }
     {  // Typed span larger than needed for attribute()
         int in[2] = { 8, -1 };

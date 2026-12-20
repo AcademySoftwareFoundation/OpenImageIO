@@ -24,8 +24,10 @@
 #endif
 
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include <OpenImageIO/oiioversion.h>
@@ -502,8 +504,9 @@ public:
     /// assertion will be thrown for debug builds).
     ///
     /// @version 3.1
-    template<typename T>
+    template<typename T, OIIO_ENABLE_IF(!std::is_same_v<T, std::byte>)>
     void attribute(string_view name, TypeDesc type, span<T> value) {
+        pvt::check_attrib_span_string_type<T>();
         OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
                      && type.size() == value.size_bytes());
         attribute(name, type, OIIO::as_bytes(value));
@@ -674,6 +677,7 @@ public:
     bool getattribute(string_view name, TypeDesc type, span<T> value,
                       bool casesensitive = false) const
     {
+        pvt::check_attrib_span_string_type<T>();
         OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
                      && type.size() == value.size_bytes());
         return getattribute(name, type, OIIO::as_writable_bytes(value),
@@ -4098,9 +4102,10 @@ OIIO_API std::string geterror(bool clear = true);
 /// builds).
 ///
 /// @version 3.1+
-template<typename T>
+template<typename T, OIIO_ENABLE_IF(!std::is_same_v<T, std::byte>)>
 inline bool attribute(string_view name, TypeDesc type, span<T> value)
 {
+    pvt::check_attrib_span_string_type<T>();
     OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
                  && type.size() == value.size_bytes());
     return attribute(name, type, OIIO::as_bytes(value));
@@ -4305,19 +4310,6 @@ inline bool attribute(string_view name, string_view value) {
 ///
 /// The different varieties of `OIIO::getattribute()` call follow:
 
-/// Store the named attribute's current value into a writable span. The total
-/// size of `value` must match the `type` (if not, an assertion will be thrown
-/// for debug OIIO builds, an error will be printed for release builds).
-///
-/// @version 3.1+
-template<typename T>
-inline bool getattribute(string_view name, TypeDesc type, span<T> value)
-{
-    OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
-                 && type.size() == value.size_bytes());
-    return OIIO::v3_1::getattribute(name, type, OIIO::as_writable_bytes(value));
-}
-
 /// Store the value in a span of untyped bytes. The total size of `value` must
 /// match the `type` (if not, an assertion will be thrown for debug OIIO
 /// builds, an error will be printed for release builds).
@@ -4325,6 +4317,21 @@ inline bool getattribute(string_view name, TypeDesc type, span<T> value)
 /// @version 3.1+
 OIIO_API bool getattribute(string_view name, TypeDesc type,
                            span<std::byte> value);
+
+/// Store the named attribute's current value into a writable span. The total
+/// size of `value` must match the `type` (if not, an assertion will be thrown
+/// for debug OIIO builds, an error will be printed for release builds). For
+/// string data, the span elements must be `char*` or `ustring`.
+///
+/// @version 3.1+
+template<typename T>
+inline bool getattribute(string_view name, TypeDesc type, span<T> value)
+{
+    pvt::check_attrib_span_string_type<T>();
+    OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
+                 && type.size() == value.size_bytes());
+    return OIIO::v3_1::getattribute(name, type, OIIO::as_writable_bytes(value));
+}
 
 /// Store the value into memory pointed to by `val`. This is "unsafe" in the
 /// sense that there is no assurance that it points to a sufficient amount of

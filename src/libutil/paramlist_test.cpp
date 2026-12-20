@@ -3,6 +3,7 @@
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
 
+#include <cstring>
 #include <limits>
 
 #include <OpenImageIO/Imath.h>
@@ -533,6 +534,43 @@ test_getattribute_spans()
 
 
 
+// Constructing ParamValues and adding to a ParamValueList from spans of
+// const or non-const bytes, and string spans of non-const char*.
+static void
+test_byte_and_string_spans()
+{
+    std::cout << "test_byte_and_string_spans\n";
+    int val = 42;
+    std::byte bytes[sizeof(int)];
+    memcpy(bytes, &val, sizeof(val));
+    span<std::byte> mb(bytes);
+    cspan<std::byte> cb(bytes);
+
+    ParamValue a(ustring("a"), TypeInt, 1, mb);
+    ParamValue b(string_view("b"), TypeInt, 1, mb);
+    ParamValue c("c", TypeInt, 1, cb);
+    ParamValue d(std::string("d"), TypeInt, 1, cb);
+    OIIO_CHECK_EQUAL(a.get_int(), 42);
+    OIIO_CHECK_EQUAL(b.get_int(), 42);
+    OIIO_CHECK_EQUAL(c.get_int(), 42);
+    OIIO_CHECK_EQUAL(d.get_int(), 42);
+
+    ParamValueList pvl;
+    pvl.attribute("m", TypeInt, 1, mb);
+    pvl.attribute("c", TypeInt, 1, cb);
+    OIIO_CHECK_EQUAL(pvl.get_int("m"), 42);
+    OIIO_CHECK_EQUAL(pvl.get_int("c"), 42);
+
+    char str[] = "hello";
+    char* cstr = str;
+    pvl.attribute("s", TypeString, 1, cspan<char*>(&cstr, 1));
+    OIIO_CHECK_EQUAL(pvl.get_string("s"), "hello");
+    ParamValue e("e", TypeString, 1, cspan<char*>(&cstr, 1));
+    OIIO_CHECK_EQUAL(e.get_string(), "hello");
+}
+
+
+
 static void
 print_pv(const ParamValue& pv)
 {
@@ -611,6 +649,7 @@ main(int /*argc*/, char* /*argv*/[])
     test_implied_construction();
     test_paramlistspan();
     test_getattribute_spans();
+    test_byte_and_string_spans();
 
     return unit_test_failures;
 }

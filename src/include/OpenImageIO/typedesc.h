@@ -21,6 +21,9 @@
 #include <cstddef>
 #include <iostream>
 #include <limits>
+#include <string>
+#include <string_view>
+#include <type_traits>
 
 #include <OpenImageIO/dassert.h>
 #include <OpenImageIO/export.h>
@@ -446,6 +449,7 @@ template<> struct BaseTypeFromC<const double> { static constexpr TypeDesc::BASET
 template<> struct BaseTypeFromC<char*> { static constexpr TypeDesc::BASETYPE value = TypeDesc::STRING; };
 template<> struct BaseTypeFromC<const char*> { static constexpr TypeDesc::BASETYPE value = TypeDesc::STRING; };
 template<> struct BaseTypeFromC<const char* const> { static constexpr TypeDesc::BASETYPE value = TypeDesc::STRING; };
+template<> struct BaseTypeFromC<char* const> { static constexpr TypeDesc::BASETYPE value = TypeDesc::STRING; };
 template<> struct BaseTypeFromC<std::string> { static constexpr TypeDesc::BASETYPE value = TypeDesc::STRING; };
 template<> struct BaseTypeFromC<const std::string> { static constexpr TypeDesc::BASETYPE value = TypeDesc::STRING; };
 template<> struct BaseTypeFromC<string_view> { static constexpr TypeDesc::BASETYPE value = TypeDesc::STRING; };
@@ -457,6 +461,21 @@ template<size_t S> struct BaseTypeFromC<const char[S]> { static constexpr TypeDe
 template<typename P> struct BaseTypeFromC<P*> { static constexpr TypeDesc::BASETYPE value = TypeDesc::PTR; };
 template<typename P> struct BaseTypeFromC<const P*> { static constexpr TypeDesc::BASETYPE value = TypeDesc::PTR; };
 template<typename P> struct BaseTypeFromC<const P* const> { static constexpr TypeDesc::BASETYPE value = TypeDesc::PTR; };
+template<typename P> struct BaseTypeFromC<P* const> { static constexpr TypeDesc::BASETYPE value = TypeDesc::PTR; };
+
+namespace pvt {
+// Typed spans of string data must hold `char*` or `ustring` (which has the
+// same representation), but BaseTypeFromC also maps `std::string` and
+// `string_view` to STRING, so reject those explicitly.
+template<typename T> constexpr void check_attrib_span_string_type()
+{
+    using U = std::remove_cv_t<T>;
+    static_assert(!std::is_same_v<U, std::string>
+                      && !std::is_same_v<U, string_view>
+                      && !std::is_same_v<U, std::string_view>,
+                  "spans of string data must hold char* or ustring");
+}
+}  // namespace pvt
 
 /// `BaseTypeFromC_v<T>` is shorthand for `BaseTypeFromC<T>::value()`.
 template<typename T>
@@ -631,6 +650,8 @@ inline bool
 convert_type(TypeDesc srctype, cspan<S> src,
              TypeDesc dsttype, span<D> dst, int n = 1)
 {
+    pvt::check_attrib_span_string_type<S>();
+    pvt::check_attrib_span_string_type<D>();
     OIIO_DASSERT(BaseTypeFromC_v<S> == srctype.basetype
                  && BaseTypeFromC_v<D> == dsttype.basetype);
     return convert_type(srctype, as_bytes(src), dsttype,
