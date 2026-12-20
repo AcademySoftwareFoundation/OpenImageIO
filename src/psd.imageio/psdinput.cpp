@@ -1467,13 +1467,13 @@ PSDInput::load_resource_thumbnail(uint32_t length, bool isBGR)
 {
     enum ThumbnailFormat { kJpegRGB = 1, kRawRGB = 0 };
 
-    uint32_t format;
-    uint32_t width, height;
-    uint32_t widthbytes;
-    uint32_t total_size;
-    uint32_t compressed_size;
-    uint16_t bpp;
-    uint16_t planes;
+    uint32_t format = 0;
+    uint32_t width = 0, height = 0;
+    uint32_t widthbytes      = 0;
+    uint32_t total_size      = 0;
+    uint32_t compressed_size = 0;
+    uint16_t bpp             = 0;
+    uint16_t planes          = 0;
 
     // The 28-byte thumbnail header must fit within the resource.
     if (length < 28) {
@@ -1679,7 +1679,7 @@ PSDInput::load_layer(Layer& layer)
     ok &= read_bige<uint32_t>(layer.extra_length);
     uint32_t extra_remaining = layer.extra_length;
     // layer mask data length
-    uint32_t lmd_length;
+    uint32_t lmd_length = 0;
     ok &= read_bige<uint32_t>(lmd_length);
     if (!ok)
         return false;
@@ -1953,7 +1953,7 @@ PSDInput::load_global_mask_info()
 
     bool ok            = ioseek(m_layer_mask_info.layer_info.end);
     uint64_t remaining = m_layer_mask_info.end - iotell();
-    uint32_t length;
+    uint32_t length    = 0;
 
     // This section should be at least 17 bytes, but some files lack
     // global mask info and additional layer info, not covered in the spec.
@@ -2100,9 +2100,9 @@ PSDInput::load_layers_16_32(uint64_t length)
 bool
 PSDInput::load_image_data()
 {
-    uint16_t compression;
-    uint32_t row_length = (m_header.width * m_header.depth + 7) / 8;
-    int16_t id          = 0;
+    uint16_t compression = 0;
+    uint32_t row_length  = (m_header.width * m_header.depth + 7) / 8;
+    int16_t id           = 0;
     if (!read_bige<uint16_t>(compression))
         return false;
 
