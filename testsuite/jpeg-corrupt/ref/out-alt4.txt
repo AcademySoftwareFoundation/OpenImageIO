@@ -108,6 +108,30 @@ oiiotool ERROR: read : JPEG error: Corrupt JPEG data: 256 extraneous bytes befor
 Corrupted IPTC data
 Full command line was:
 > oiiotool -oiioattrib imageinput:strict 1 -info -v src/corrupt-iptc-8011.jpg
+Reading src/iptc-repeated.jpg
+src/iptc-repeated.jpg :    1 x    1, 1 channel, uint8 jpeg
+    channel list: Y
+    IPTC:Creator: "Ann; Bob"
+    IPTC:Keywords: "alpha; beta; gamma"
+    IPTC:ObjectName: "Last"
+    oiio:ColorSpace: "srgb_rec709_scene"
+Reading src/iptc-xmp-precedence.jpg
+src/iptc-xmp-precedence.jpg :    1 x    1, 1 channel, uint8 jpeg
+    channel list: Y
+    IPTC:Keywords: "kw"
+    IPTC:ObjectName: "Title"
+    oiio:ColorSpace: "srgb_rec709_scene"
+Reading src/iptc-xmp-thumbnail.jpg
+src/iptc-xmp-thumbnail.jpg :    1 x    1, 1 channel, uint8 jpeg
+    channel list: Y
+    IPTC:ObjectName: "XMP"
+    oiio:ColorSpace: "srgb_rec709_scene"
+Reading src/iptc-truncated-segment.jpg
+src/iptc-truncated-segment.jpg :    1 x    1, 1 channel, uint8 jpeg
+    channel list: Y
+    IPTC:AuthorsPosition: "First"
+    IPTC:Keywords: "kw"
+    oiio:ColorSpace: "srgb_rec709_scene"
 oiiotool ERROR: read : "src/bomb-65500x65500.jpg": jpeg header claims a 12274 MB image from a 735 byte file; probably a corrupt or malicious header
 Full command line was:
 > oiiotool --info -v -a --no-metamatch DateTime|Software|OriginatingProgram|ImageHistory --hash src/bomb-65500x65500.jpg

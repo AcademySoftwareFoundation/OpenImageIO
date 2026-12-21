@@ -90,6 +90,23 @@ command += iconvert("short-icc-app2-len13.jpg out.null",
 # This file had corrupted IPTC data
 command += oiiotool("-oiioattrib imageinput:strict 1 -info -v src/corrupt-iptc-8011.jpg")
 
+# Repeatable IPTC tags split across several APP13 segments are joined in order.
+# An XMP marker between them sets IPTC:ObjectName, which a later APP13 must
+# still override.
+command += info_command("src/iptc-repeated.jpg", safematch=True, hash=False)
+# IPTC is decoded as one block at the last APP13 segment, so it overrides an
+# XMP marker that comes before that segment.
+command += info_command("src/iptc-xmp-precedence.jpg", safematch=True,
+                        hash=False)
+# A later Photoshop APP13 with no IPTC resource must not move that point.
+command += info_command("src/iptc-xmp-thumbnail.jpg", safematch=True,
+                        hash=False)
+
+# An IPTC record whose length runs past its APP13 segment is clipped there,
+# leaving the next segment's records intact.
+command += info_command("src/iptc-truncated-segment.jpg", safematch=True,
+                        hash=False)
+
 # This file's SOF0 header declares a ~12 GB image (65500x65500x3) but holds
 # only a few bytes of entropy-coded data: a classic decompression bomb. The
 # reader's compression-ratio guard must reject it cleanly with a bounded

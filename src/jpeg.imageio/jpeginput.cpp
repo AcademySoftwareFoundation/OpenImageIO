@@ -74,6 +74,84 @@ is_icc_profile_marker(jpeg_saved_marker_ptr marker)
                       sizeof(icc_marker_prefix));
 }
 
+static bool
+is_iptc_marker(jpeg_saved_marker_ptr marker)
+{
+    return marker->marker == (JPEG_APP0 + 13) && marker->data_length >= 13
+           && !memcmp(marker->data, "Photoshop 3.0", 13);
+}
+
+// Locate the IPTC (International Press Telecommunications Council) metadata
+// in a JPEG "APP13" marker. This assumes it's in the form of an IIM
+// (Information Interchange Model), which is actually considered obsolete and
+// is replaced by an XML scheme called XMP. On success, set `block` to the IIM
+// data within the APP13 segment `buf` and return true; return false if it is
+// not well-formed IPTC.
+static bool
+jpeg_iptc_block(string_view buf, string_view& block)
+{
+    // APP13 blob doesn't have to be IPTC info.  Look for the IPTC marker,
+    // which is the string "Photoshop 3.0" followed by a null character.
+    if (!Strutil::starts_with(buf, "Photoshop 3.0"))
+        return false;
+    buf.remove_prefix(13);
+    if (buf.size() < 1 || buf[0] != '\0')
+        return false;
+    buf.remove_prefix(1);
+
+    // Next are the 4 bytes "8BIM"
+    if (!Strutil::starts_with(buf, "8BIM"))
+        return false;
+    buf.remove_prefix(4);
+
+    // Next two bytes are the segment type, in big endian.
+    // We expect 1028 to indicate IPTC data block.
+    if (buf.size() < 2
+        || ((static_cast<unsigned char>(buf[0]) << 8)
+            + static_cast<unsigned char>(buf[1]))
+               != 1028)
+        return false;
+    buf.remove_prefix(2);
+
+    // Next are 4 bytes of 0 padding, just skip it.
+    if (buf.size() < 4)
+        return false;
+    buf.remove_prefix(4);
+
+    // Next is 2 byte (big endian) giving the size of the segment
+    if (buf.size() < 2)
+        return false;
+    size_t segmentsize = (static_cast<unsigned char>(buf[0]) << 8)
+                         + static_cast<unsigned char>(buf[1]);
+    buf.remove_prefix(2);
+
+    // Ensure the declared segment size does not exceed the remaining buffer,
+    // then restrict buf to exactly segmentsize bytes.
+    if (segmentsize > buf.size())
+        return false;
+    block = buf.substr(0, segmentsize);
+    return true;
+}
+
+// Append the IIM records of one APP13 segment to `all`. A record running past
+// the segment's end is clipped there, so that it cannot swallow the records of
+// the next segment. The record framing must match decode_iptc_iim().
+static void
+append_iim_records(string_view block, std::string& all)
+{
+    while (block.size() >= 5 && block[0] == 0x1c
+           && (block[1] == 0x02 || block[1] == 0x01)) {
+        size_t len = (static_cast<unsigned char>(block[3]) << 8)
+                     + static_cast<unsigned char>(block[4]);
+        len = std::min(len, block.size() - 5);
+        all.append(block.data(), 3);
+        all += static_cast<char>(len >> 8);
+        all += static_cast<char>(len & 0xff);
+        all.append(block.data() + 5, len);
+        block.remove_prefix(5 + len);
+    }
+}
+
 
 // For explanations of the error handling, see the "example.c" in the
 // libjpeg distribution.
@@ -314,6 +392,22 @@ JpgInput::open(const std::string& name, ImageSpec& newspec)
     if (!subsampling.empty())
         m_spec.attribute(JPEG_SUBSAMPLING_ATTR, subsampling);
 
+    // A file may split IPTC over several APP13 segments. Decode them as one
+    // block at the last one, so IPTC overrides other metadata (e.g. XMP)
+    // before that point. Decoding each separately would re-store the growing
+    // join of every repeatable tag, quadratic in the segment count.
+    std::string iptc;
+    jpeg_saved_marker_ptr last_iptc = nullptr;
+    for (jpeg_saved_marker_ptr m = m_cinfo.marker_list; m; m = m->next) {
+        string_view block;
+        if (is_iptc_marker(m)
+            && jpeg_iptc_block(string_view((const char*)m->data, m->data_length),
+                               block)) {
+            append_iim_records(block, iptc);
+            last_iptc = m;
+        }
+    }
+
     for (jpeg_saved_marker_ptr m = m_cinfo.marker_list; m; m = m->next) {
         if (is_exif_marker(m)) {
             // The block starts with "Exif\0\0", so skip 6 bytes to get
@@ -330,10 +424,13 @@ JpgInput::open(const std::string& name, ImageSpec& newspec)
                                "http://ns.adobe.com/xap/1.0/", 28)) {  //NOSONAR
             std::string xml((const char*)m->data, m->data_length);
             decode_xmp(xml, m_spec);
-        } else if (m->marker == (JPEG_APP0 + 13) && m->data_length >= 13
-                   && !strncmp((const char*)m->data, "Photoshop 3.0", 13)) {
-            bool ok = jpeg_decode_iptc(
-                string_view((const char*)m->data, m->data_length));
+        } else if (is_iptc_marker(m)) {
+            string_view block;
+            bool ok = jpeg_iptc_block(string_view((const char*)m->data,
+                                                  m->data_length),
+                                      block);
+            if (m == last_iptc)
+                decode_iptc_iim(iptc, m_spec);
             if (!ok && OIIO::get_int_attribute("imageinput:strict")) {
                 errorfmt("Corrupted IPTC data");
                 return false;
@@ -764,53 +861,5 @@ JpgInput::close()
     return true;
 }
 
-
-
-bool
-JpgInput::jpeg_decode_iptc(string_view buf)
-{
-    // APP13 blob doesn't have to be IPTC info.  Look for the IPTC marker,
-    // which is the string "Photoshop 3.0" followed by a null character.
-    if (!Strutil::starts_with(buf, "Photoshop 3.0"))
-        return false;
-    buf.remove_prefix(13);
-    if (buf.size() < 1 || buf[0] != '\0')
-        return false;
-    buf.remove_prefix(1);
-
-    // Next are the 4 bytes "8BIM"
-    if (!Strutil::starts_with(buf, "8BIM"))
-        return false;
-    buf.remove_prefix(4);
-
-    // Next two bytes are the segment type, in big endian.
-    // We expect 1028 to indicate IPTC data block.
-    if (buf.size() < 2
-        || ((static_cast<unsigned char>(buf[0]) << 8)
-            + static_cast<unsigned char>(buf[1]))
-               != 1028)
-        return false;
-    buf.remove_prefix(2);
-
-    // Next are 4 bytes of 0 padding, just skip it.
-    if (buf.size() < 4)
-        return false;
-    buf.remove_prefix(4);
-
-    // Next is 2 byte (big endian) giving the size of the segment
-    if (buf.size() < 2)
-        return false;
-    size_t segmentsize = (static_cast<unsigned char>(buf[0]) << 8)
-                         + static_cast<unsigned char>(buf[1]);
-    buf.remove_prefix(2);
-
-    // Ensure the declared segment size does not exceed the remaining buffer,
-    // then restrict buf to exactly segmentsize bytes.
-    if (segmentsize > buf.size())
-        return false;
-    buf = buf.substr(0, segmentsize);
-
-    return decode_iptc_iim(buf, m_spec);
-}
 
 OIIO_PLUGIN_NAMESPACE_END

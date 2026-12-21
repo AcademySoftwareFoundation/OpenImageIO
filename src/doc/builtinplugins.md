@@ -1056,6 +1056,9 @@ anywhere near the acceptance of the original JPEG/JFIF format.
        reader/writer, and you should assume that nearly everything described
        Appendix :ref:`chap-stdmetadata` is properly translated when using
        JPEG files.
+       IPTC records split over several APP13 segments are applied together
+       at the position of the last such segment, so they take precedence
+       over ``IPTC:*`` attributes set by XMP earlier in the file.
    * - *other*
      -
      - Extra attributes will be read from comment blocks in the JPEG file,
