@@ -101,6 +101,15 @@ XMP packet materialized twice (8.7x RSS), huge RATIONAL arrays, quadratic list
 re-join. Fix with per-call budgets (xmp: 4096 attributes / 1 MB payload, depth
 64). If a cap risks dropping legitimate metadata, it is a policy call: log as
 P2 deferral and ask the maintainer.
+- Re-storing a growing joined string per item is quadratic twice over: the
+  copy, and every intermediate value interned as a never-freed ustring, so the
+  memory outlives the ImageInput. Join locally, store once. Watch for the
+  same accumulation across repeated decoder calls (one per JPEG APP13
+  segment): gather the blocks and decode once. Plugins must do that with
+  public API only, never `pvt::` helpers, since DSO plugins would make
+  those a de facto ABI. Grep:
+  `get_string_attribute(` followed by `spec.attribute(` of the same name.
+  Example: iptc.cpp decode_iptc_iim.
 
 ### A8. Ratio guard run only on a proxy, never on the declared spec
 A reader that sizes its ratio check from something other than the output
