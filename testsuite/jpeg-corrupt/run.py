@@ -99,6 +99,23 @@ iconvert short-icc-app2-len13.jpg out.null && echo short-icc-app2-len13-ok
 # This file had corrupted IPTC data
 command += oiiotool("-oiioattrib imageinput:strict 1 -info -v src/corrupt-iptc-8011.jpg")
 
+# Repeatable IPTC tags split across several APP13 segments are joined in order.
+# An XMP marker between them sets IPTC:ObjectName, which a later APP13 must
+# still override.
+command += info_command("src/iptc-repeated.jpg", safematch=True, hash=False)
+# IPTC is decoded as one block at the last APP13 segment, so it overrides an
+# XMP marker that comes before that segment.
+command += info_command("src/iptc-xmp-precedence.jpg", safematch=True,
+                        hash=False)
+# A later Photoshop APP13 with no IPTC resource must not move that point.
+command += info_command("src/iptc-xmp-thumbnail.jpg", safematch=True,
+                        hash=False)
+
+# An IPTC record whose length runs past its APP13 segment is clipped there,
+# leaving the next segment's records intact.
+command += info_command("src/iptc-truncated-segment.jpg", safematch=True,
+                        hash=False)
+
 # These files' Exif blocks hold a thumbnail stream with a bogus marker segment
 # length: one too small to cover its own length field, one running past the end
 # of the Exif block. Both used to be papered over, the scan resyncing at an
