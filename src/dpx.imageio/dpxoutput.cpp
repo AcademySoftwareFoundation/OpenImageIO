@@ -627,9 +627,13 @@ DPXOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
         return false;
     }
 
-    m_write_pending = true;
-
     const ImageSpec& spec_s(m_subimage_specs[m_subimage]);
+    if (y < spec_s.y || y >= spec_s.y + spec_s.height) {
+        errorfmt("Attempt to write out-of-range scanline {}", y);
+        return false;
+    }
+
+    m_write_pending = true;
     spec_s.auto_stride(xstride, format, spec_s.nchannels);
     const void* origdata = data;
     data = to_native_scanline(format, data, xstride, m_scratch, m_dither, y, z);

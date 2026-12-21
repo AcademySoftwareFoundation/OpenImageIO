@@ -194,6 +194,11 @@ ImageOutput::write_scanlines(int ybegin, int yend, int z, TypeDesc format,
                              const void* data, stride_t xstride,
                              stride_t ystride)
 {
+    if (ybegin < m_spec.y || yend > (m_spec.y + m_spec.height)
+        || ybegin >= yend) {
+        errorfmt("write_scanlines: Invalid scanline range {}-{}", ybegin, yend);
+        return false;
+    }
     // Default implementation: write each scanline individually
     stride_t native_pixel_bytes = (stride_t)m_spec.pixel_bytes(true);
     if (format == TypeDesc::UNKNOWN && xstride == AutoStride)
