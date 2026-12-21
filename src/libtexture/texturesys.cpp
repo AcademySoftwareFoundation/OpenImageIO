@@ -2097,6 +2097,11 @@ TextureSystemImpl::texture_lookup_trilinear_mipmap(
         ((simd::vfloat4*)dresultdt)->clear();
     }
 
+    const bool smart_bicubic = options.interpmode
+                               == TextureOpt::InterpSmartBicubic;
+    const int naturalsres    = smart_bicubic ? natural_res(dsdx, dsdy) : 0;
+    const int naturaltres    = smart_bicubic ? natural_res(dtdx, dtdy) : 0;
+
     bool stoch_mip = (options.rnd >= 0.0f
                       && (m_stochastic & StochasticStrategy_MIP));
 
@@ -2142,10 +2147,8 @@ TextureSystemImpl::texture_lookup_trilinear_mipmap(
             continue;
         vfloat4 r, drds, drdt;
         sampler_prototype levelsampler = sampler;
-        if (options.interpmode == TextureOpt::InterpSmartBicubic) {
-            const int lev         = miplevel[level];
-            const int naturalsres = natural_res(dsdx, dsdy);
-            const int naturaltres = natural_res(dtdx, dtdy);
+        if (smart_bicubic) {
+            const int lev = miplevel[level];
             const auto& dims
                 = texturefile.subimageinfo(options.subimage).leveldims(lev);
             if (should_use_bicubic(lev, dims.width, dims.height, naturalsres,
