@@ -373,9 +373,12 @@ NullInput::seek_subimage(int subimage, int miplevel)
 
 
 bool
-NullInput::read_native_scanline(int /*subimage*/, int /*miplevel*/, int /*y*/,
-                                int /*z*/, void* data)
+NullInput::read_native_scanline(int /*subimage*/, int /*miplevel*/, int y,
+                                int z, void* data)
 {
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height || z < m_spec.z
+        || z >= m_spec.z + m_spec.depth)
+        return false;  // out of range scanline
     size_t s = m_spec.pixel_bytes();
     OIIO_DASSERT(m_value.size() == s);
     for (int x = 0; x < m_spec.width; ++x)

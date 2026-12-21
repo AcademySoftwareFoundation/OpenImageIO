@@ -1121,6 +1121,8 @@ DDSInput::read_native_scanline(int subimage, int miplevel, int y, int z,
     // don't proceed if a cube map - use tiles then instead
     if (m_dds.caps.flags2 & DDS_CAPS2_CUBEMAP)
         return false;
+    if (y < 0 || y >= m_spec.height || z < 0 || z >= m_spec.depth)
+        return false;  // out of range scanline
     if (m_buf.empty() && !readimg_scanlines())
         return false;
 
