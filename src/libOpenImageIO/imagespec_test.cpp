@@ -325,6 +325,60 @@ test_get_attribute()
 }
 
 
+
+// The untyped byte versions of attribute() should accept spans of both const
+// and non-const bytes, as well as containers of bytes.
+static void
+test_attribute_byte_span()
+{
+    print("test_attribute_byte_span\n");
+    int val = 42;
+    std::vector<std::byte> bytes(sizeof(val));
+    memcpy(bytes.data(), &val, sizeof(val));
+    span<std::byte> mutable_span(bytes);
+    cspan<std::byte> const_span(bytes);
+
+    ImageSpec spec(64, 64, 3, TypeDesc::FLOAT);
+    spec.attribute("a", TypeInt, mutable_span);
+    spec.attribute("b", TypeInt, const_span);
+    spec.attribute("c", TypeInt, bytes);
+    OIIO_CHECK_EQUAL(spec.get_int_attribute("a"), 42);
+    OIIO_CHECK_EQUAL(spec.get_int_attribute("b"), 42);
+    OIIO_CHECK_EQUAL(spec.get_int_attribute("c"), 42);
+
+    int orig = OIIO::get_int_attribute("limits:channels");
+    OIIO_CHECK_ASSERT(
+        OIIO::attribute("limits:channels", TypeInt, mutable_span));
+    OIIO_CHECK_EQUAL(OIIO::get_int_attribute("limits:channels"), 42);
+    OIIO::attribute("limits:channels", orig);
+}
+
+
+
+// Typed-span global getattribute, and string spans of non-const char*.
+static void
+test_global_getattribute_span()
+{
+    print("test_global_getattribute_span\n");
+    int orig = OIIO::get_int_attribute("limits:channels");
+    int val  = 0;
+    OIIO_CHECK_ASSERT(
+        OIIO::getattribute("limits:channels", TypeInt, make_span(&val, 1)));
+    OIIO_CHECK_EQUAL(val, orig);
+    ustring version;
+    OIIO_CHECK_ASSERT(
+        OIIO::getattribute("version", TypeString, make_span(&version, 1)));
+    OIIO_CHECK_EQUAL(version, OIIO_VERSION_STRING);
+
+    char str[] = "hello";
+    char* cstr = str;
+    ImageSpec spec;
+    spec.attribute("s", TypeString, cspan<char*>(&cstr, 1));
+    OIIO_CHECK_EQUAL(spec.get_string_attribute("s"), "hello");
+}
+
+
+
 static void
 test_default_channel_names()
 {
@@ -448,6 +502,8 @@ main(int /*argc*/, char* /*argv*/[])
     test_imagespec_metadata_val();
     test_imagespec_attribute_from_string();
     test_get_attribute();
+    test_attribute_byte_span();
+    test_global_getattribute_span();
     test_default_channel_names();
     test_imagespec_from_ROI();
     test_imagespec_from_xml();

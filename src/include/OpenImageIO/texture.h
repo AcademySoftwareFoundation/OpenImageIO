@@ -576,9 +576,10 @@ public:
     ///                 of the correct type).
     ///
     /// @version 3.1
-    template<typename T>
+    template<typename T, OIIO_ENABLE_IF(!std::is_same_v<T, std::byte>)>
     bool attribute(string_view name, TypeDesc type, span<T> value)
     {
+        pvt::check_attrib_span_string_type<T>();
         OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
                      && type.size() == value.size_bytes());
         return attribute(name, type, OIIO::as_bytes(value));
@@ -659,6 +660,7 @@ public:
     template<typename T>
     bool getattribute(string_view name, TypeDesc type, span<T> value) const
     {
+        pvt::check_attrib_span_string_type<T>();
         OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
                      && type.size() == value.size_bytes());
         return getattribute(name, type, OIIO::as_writable_bytes(value));
