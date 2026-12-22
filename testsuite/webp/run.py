@@ -45,3 +45,8 @@ for f in short_exif_files:
 # demux catches the mismatch; the open-time check_open/compression-ratio guard
 # now runs before the decoded-image allocation regardless).
 command += info_command ("src/bomb-16383.webp", failureok=True, safematch=True)
+
+# Animated WebP whose first frame covers only part of the canvas: the
+# uncovered canvas must read as zero, not uninitialized memory.
+for f in [ "anim-partial-first-frame.webp", "anim-partial-first-frame-rgba.webp" ]:
+    command += oiiotool (f"-i:subimage=0 src/{f} --printstats")

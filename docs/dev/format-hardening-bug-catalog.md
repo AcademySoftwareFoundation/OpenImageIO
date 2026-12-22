@@ -171,6 +171,18 @@ Reachable from any file whose type routes to that sampler (volume FITS,
   samplers do.
 - Seen: texture3d closest and bilinear samplers (GHSA-4fr9-9vp6-r84m).
 
+### A12. Canvas not cleared before a partial first frame
+Animated formats define a canvas and frames that may cover only a
+sub-rectangle. Decoding frame 0 straight into an uninitialized (or reused)
+canvas buffer publishes the uncovered pixels: stale heap on first read, a
+later frame's pixels after a backtrack re-read.
+- Find: `new T[]`/`default_init_vector` canvas buffers in readers with
+  frame offsets (`x_offset`, `left`, ANMF/fcTL/GCE rectangles); check what
+  frame 0 does outside its rectangle.
+- Fix: clear the canvas (transparent black) before decoding a frame 0 that
+  does not cover it.
+- Seen: webp (GHSA-777x-c5pw-w3wf). gif already clears at subimage 0.
+
 ## B. Integer arithmetic
 
 ### B1. 32-bit product feeding a 64-bit use
