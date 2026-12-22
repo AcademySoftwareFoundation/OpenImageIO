@@ -1297,7 +1297,7 @@ test_raw_ioproxy()
 static void
 test_open_config_ioproxy()
 {
-    std::cout << "\nTesting ImageInput::open/create with config and IOProxy\n";
+    OIIO::print("\nTesting ImageInput::open/create with config and IOProxy\n");
     constexpr int W = 8, H = 8;
     ImageSpec srcspec(W, H, 4, TypeUInt8);
     srcspec["oiio:UnassociatedAlpha"] = 1;
@@ -1315,8 +1315,7 @@ test_open_config_ioproxy()
     auto verify_pixels = [&](ImageInput* in, string_view label) {
         OIIO_CHECK_ASSERT(in != nullptr);
         if (!in) {
-            std::cout << "  " << label << " failed: " << OIIO::geterror()
-                      << "\n";
+            OIIO::print("  {} failed: {}\n", label, OIIO::geterror());
             return;
         }
         OIIO_CHECK_EQUAL(in->spec().width, W);
@@ -1350,7 +1349,7 @@ test_open_config_ioproxy()
         {
             Filesystem::IOMemReader proxy(encoded);
             auto in = ImageInput::open(memname, &config, &proxy);
-            verify_pixels(in.get(), Strutil::fmt::format("open({})", memname));
+            verify_pixels(in.get(), Strutil::format("open({})", memname));
         }
 
         // 2. ImageInput::open() with mismatched extension (fallback loop).
@@ -1358,7 +1357,7 @@ test_open_config_ioproxy()
             Filesystem::IOMemReader proxy(encoded);
             auto in = ImageInput::open("mem.unknownext", &config, &proxy);
             verify_pixels(in.get(),
-                          Strutil::fmt::format("open(mem.unknownext/{})", ext));
+                          Strutil::format("open(mem.unknownext/{})", ext));
         }
 
         // 3. ImageInput::create(do_open=false) + open() with matching ext,
@@ -1374,10 +1373,10 @@ test_open_config_ioproxy()
                 OIIO_CHECK_ASSERT(ok);
                 if (ok)
                     verify_pixels(in.get(),
-                                  Strutil::fmt::format("create({})", name));
+                                  Strutil::format("create({})", name));
                 else
-                    std::cout << "  create(" << name
-                              << ")->open failed: " << in->geterror() << "\n";
+                    OIIO::print("  create({})->open failed: {}\n", name,
+                                in->geterror());
             }
         }
 
@@ -1388,8 +1387,8 @@ test_open_config_ioproxy()
             ImageSpec proxyconfig     = config;
             proxyconfig.attribute("oiio:ioproxy", TypeDesc::PTR, &pptr);
             auto in = ImageInput::open(memname, &proxyconfig, nullptr);
-            verify_pixels(in.get(), Strutil::fmt::format("open-config-attr({})",
-                                                         memname));
+            verify_pixels(in.get(),
+                          Strutil::format("open-config-attr({})", memname));
         }
     }
 }
