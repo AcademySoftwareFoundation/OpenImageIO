@@ -56,3 +56,23 @@ short-exif-len13.webp-ok
 oiiotool ERROR: read : "src/bomb-16383.webp": Couldn't decode
 Full command line was:
 > oiiotool --info -v -a --no-metamatch DateTime|Software|OriginatingProgram|ImageHistory --hash src/bomb-16383.webp
+   8 x    8, 3 channel, float webp (2 subimages)
+    Stats Min: 0 0 0 (of 255)
+    Stats Max: 204 102 51 (of 255)
+    Stats Avg: 51.00 25.50 12.75 (of 255)
+    Stats StdDev: 88.33 44.17 22.08 (of 255)
+    Stats NanCount: 0 0 0 
+    Stats InfCount: 0 0 0 
+    Stats FiniteCount: 64 64 64 
+    Constant: No
+    Monochrome: No
+   8 x    8, 4 channel, float webp (2 subimages)
+    Stats Min: 0 0 0 0 (of 255)
+    Stats Max: 204 102 50 255 (of 255)
+    Stats Avg: 51.00 25.50 12.50 63.75 (of 255)
+    Stats StdDev: 88.33 44.17 21.65 110.42 (of 255)
+    Stats NanCount: 0 0 0 0 
+    Stats InfCount: 0 0 0 0 
+    Stats FiniteCount: 64 64 64 64 
+    Constant: No
+    Monochrome: No
