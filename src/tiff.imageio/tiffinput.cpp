@@ -68,6 +68,33 @@ struct TIFF_tag_info {
 
 
 
+// Format a libtiff error or warning message. Strutil::vsprintf can't render
+// the wide filename that TIFFOpenW messages start with ("%S" or "%ls").
+std::string
+oiio_tiff_format_message(const char* fmt, va_list ap)
+{
+    std::string msg;
+    OIIO_PRAGMA_WARNING_PUSH
+    OIIO_GCC_PRAGMA(GCC diagnostic ignored "-Wformat-nonliteral")
+#ifdef _WIN32
+    string_view f(fmt);
+    size_t speclen = Strutil::starts_with(f, "%ls")  ? 3
+                     : Strutil::starts_with(f, "%S") ? 2
+                                                     : 0;
+    if (speclen) {
+        const wchar_t* wname = va_arg(ap, const wchar_t*);
+        if (wname)
+            msg = Strutil::utf16_to_utf8(std::wstring(wname));
+        msg += Strutil::vsprintf(fmt + speclen, ap);
+    } else
+#endif
+        msg = Strutil::vsprintf(fmt, ap);
+    OIIO_PRAGMA_WARNING_POP
+    return msg;
+}
+
+
+
 // Note about MIP-maps versus subimages:
 //
 // TIFF files support subimages, but do not explicitly support
@@ -650,10 +677,7 @@ private:
     {
         TIFFInput* self = (TIFFInput*)user_data;
         spin_lock lock(self->m_last_error_mutex);
-        OIIO_PRAGMA_WARNING_PUSH
-        OIIO_GCC_PRAGMA(GCC diagnostic ignored "-Wformat-nonliteral")
-        self->m_last_error = Strutil::vsprintf(fmt, ap);
-        OIIO_PRAGMA_WARNING_POP
+        self->m_last_error = oiio_tiff_format_message(fmt, ap);
         return 1;
     }
 
@@ -663,10 +687,7 @@ private:
     {
         TIFFInput* self = (TIFFInput*)user_data;
         spin_lock lock(self->m_last_error_mutex);
-        OIIO_PRAGMA_WARNING_PUSH
-        OIIO_GCC_PRAGMA(GCC diagnostic ignored "-Wformat-nonliteral")
-        self->m_last_error = Strutil::vsprintf(fmt, ap);
-        OIIO_PRAGMA_WARNING_POP
+        self->m_last_error = oiio_tiff_format_message(fmt, ap);
         return 1;
     }
 #endif
@@ -713,10 +734,7 @@ oiio_tiff_last_error()
 static void
 my_error_handler(const char* /*str*/, const char* format, va_list ap)
 {
-    OIIO_PRAGMA_WARNING_PUSH
-    OIIO_GCC_PRAGMA(GCC diagnostic ignored "-Wformat-nonliteral")
-    oiio_tiff_last_error() = Strutil::vsprintf(format, ap);
-    OIIO_PRAGMA_WARNING_POP
+    oiio_tiff_last_error() = oiio_tiff_format_message(format, ap);
 }
 
 
