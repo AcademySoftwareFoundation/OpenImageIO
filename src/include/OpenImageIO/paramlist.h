@@ -94,10 +94,12 @@ public:
     ParamValue() noexcept { m_data.ptr = nullptr; }
 
     /// Initialize a ParamValue with a typed span of data.
-    template<typename T, typename StringT>
+    template<typename T, typename StringT,
+             OIIO_ENABLE_IF(!std::is_same_v<std::remove_cv_t<T>, std::byte>)>
     ParamValue(const StringT& name, TypeDesc type, int nvalues, span<T> value,
                Copy copy = Copy(true), Interp interp = INTERP_CONSTANT) noexcept
     {
+        pvt::check_attrib_span_string_type<T>();
         OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
                      && type.size() * size_t(nvalues) == value.size_bytes());
         init_noclear(ustring(name), type, nvalues, interp,
@@ -204,6 +206,7 @@ public:
     void init(const StringT& name, TypeDesc type, int nvalues, Interp interp,
               span<T> value, Copy copy = Copy(true)) noexcept
     {
+        pvt::check_attrib_span_string_type<T>();
         clear_value();
         init_noclear(ustring(name), type, nvalues, interp,
                      OIIO::as_bytes(value), copy);
@@ -275,6 +278,7 @@ public:
     /// not the actual underlying base type, return an empty span.
     template<typename T> cspan<T> as_cspan() const noexcept
     {
+        pvt::check_attrib_span_string_type<T>();
         return BaseTypeFromC<T>::value == m_type.basetype
                    ? make_cspan(reinterpret_cast<const T*>(data()),
                                 size_t(m_nvalues * m_type.basevalues()))
@@ -285,6 +289,7 @@ public:
     /// not the actual underlying base type, return an empty span.
     template<typename T> span<T> as_span() noexcept
     {
+        pvt::check_attrib_span_string_type<T>();
         return BaseTypeFromC<T>::value == m_type.basetype
                    ? make_span(reinterpret_cast<T*>(const_cast<void*>(data())),
                                size_t(m_nvalues * m_type.basevalues()))
@@ -485,6 +490,7 @@ public:
     template<typename T>
     void attribute(string_view name, TypeDesc type, int nvalues, span<T> value)
     {
+        pvt::check_attrib_span_string_type<T>();
         if (!name.empty())
             add_or_replace(ParamValue(name, type, nvalues, value));
     }
@@ -552,6 +558,7 @@ public:
     bool getattribute(string_view name, TypeDesc type, span<T> value,
                       bool casesensitive = false) const
     {
+        pvt::check_attrib_span_string_type<T>();
         OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
                      && type.size() == value.size_bytes());
         // Just call the untyped bytes version underneath.
@@ -581,6 +588,7 @@ public:
     bool getattribute_indexed(string_view name, int index, TypeDesc type,
                               span<T> value, bool casesensitive = false) const
     {
+        pvt::check_attrib_span_string_type<T>();
         // Just call the untyped bytes version underneath.
         return getattribute_indexed(name, index, type, as_writable_bytes(value),
                                     casesensitive);
@@ -779,6 +787,7 @@ public:
     bool getattribute(string_view name, TypeDesc type, span<T> value,
                       bool casesensitive = false) const
     {
+        pvt::check_attrib_span_string_type<T>();
         OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
                      && type.size() == value.size_bytes());
         // Just call the untyped bytes version underneath.
@@ -805,6 +814,7 @@ public:
     bool getattribute_indexed(string_view name, int index, TypeDesc type,
                               span<T> value, bool casesensitive = false) const
     {
+        pvt::check_attrib_span_string_type<T>();
         OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
                      && type.size() == value.size_bytes());
         // Just call the untyped bytes version underneath.
