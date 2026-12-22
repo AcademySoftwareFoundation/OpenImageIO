@@ -356,20 +356,27 @@ jobs:
           # misformatted. Upon failure, the build artifact will be the full
           # source code with the formatting fixed (diffs will also appear in
           # the console output).
-          - desc: "clang-format"
-            nametag: clang-format
-            runner: ubuntu-24.04
-            cxx_std: 17
-            extra_artifacts: "src/*.*"
-            python_ver: "3.10"
-            pybind11_ver: "0"
-            clang_format: 1
-            skip_build: 1
-            skip_tests: 1
-            setenvs: export SKIP_SYSTEM_DEPS_INSTALL=1 SKIP_APT_GET_UPDATE=1
-                            INSTALL_OPENCV=0 QT_VERSION=0 USE_LIBHEIF=0
-                            EXTRA_DEP_PACKAGES="clang-format-17"
-                            CLANG_FORMAT_EXE=clang-format-17
+          #
+          # DISABLE FOR OBSOLETE 3.1 branch
+          # New code no longer goes into this branch, only backports. There's
+          # no point sweating backports from main not conforming to this
+          # branch's older clang-format standard. Who cares? So just don't
+          # test for it anymore in 3.1 CI.
+          #
+          # - desc: "clang-format"
+          #   nametag: clang-format
+          #   runner: ubuntu-24.04
+          #   cxx_std: 17
+          #   extra_artifacts: "src/*.*"
+          #   python_ver: "3.10"
+          #   pybind11_ver: "0"
+          #   clang_format: 1
+          #   skip_build: 1
+          #   skip_tests: 1
+          #   setenvs: export SKIP_SYSTEM_DEPS_INSTALL=1 SKIP_APT_GET_UPDATE=1
+          #                   INSTALL_OPENCV=0 QT_VERSION=0 USE_LIBHEIF=0
+          #                   EXTRA_DEP_PACKAGES="clang-format-17"
+          #                   CLANG_FORMAT_EXE=clang-format-17
 
           - desc: latest releases gcc15 C++23 py3.12 avx2 exr3.4 ocio2.4
             nametag: linux-latest-releases
