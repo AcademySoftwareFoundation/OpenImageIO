@@ -2141,18 +2141,22 @@ over_impl(ImageBuf& R, const ImageBuf& A, const ImageBuf& B, bool zcomp,
 
 
 
-// Special case -- 4 channel RGBA float, in-memory buffer, no wrapping.
+// Special case -- 4 channel RGBA float for R, A, and B, in-memory buffers
+// with contiguous scanlines, no wrapping.
 // Use loops and SIMD.
 static bool
 over_impl_rgbafloat(ImageBuf& R, const ImageBuf& A, const ImageBuf& B, ROI roi,
                     int nthreads)
 {
     using namespace simd;
-    OIIO_DASSERT(A.localpixels() && B.localpixels()
-                 && A.spec().format == TypeFloat && A.nchannels() == 4
-                 && B.spec().format == TypeFloat && B.nchannels() == 4
-                 && A.spec().alpha_channel == 3 && A.spec().z_channel < 0
-                 && B.spec().alpha_channel == 3 && B.spec().z_channel < 0);
+    OIIO_DASSERT(R.localpixels() && A.localpixels() && B.localpixels()
+                 && R.spec().format == TypeFloat && R.nchannels() == 4
+                 && R.contiguous_scanline() && A.contiguous_scanline()
+                 && B.contiguous_scanline() && A.spec().format == TypeFloat
+                 && A.nchannels() == 4 && B.spec().format == TypeFloat
+                 && B.nchannels() == 4 && A.spec().alpha_channel == 3
+                 && A.spec().z_channel < 0 && B.spec().alpha_channel == 3
+                 && B.spec().z_channel < 0);
     // const int nchannels = 4, alpha_channel = 3;
     ImageBufAlgo::parallel_image(roi, nthreads, [=, &R, &A, &B](ROI roi) {
         vfloat4 zero = vfloat4::Zero();
@@ -2188,16 +2192,20 @@ ImageBufAlgo::over(ImageBuf& dst, const ImageBuf& A, const ImageBuf& B, ROI roi,
                  IBAprep_REQUIRE_ALPHA | IBAprep_REQUIRE_SAME_NCHANNELS))
         return false;
 
-    if (A.localpixels() && B.localpixels() && A.spec().format == TypeFloat
-        && A.nchannels() == 4 && B.spec().format == TypeFloat
-        && B.nchannels() == 4 && A.spec().alpha_channel == 3
+    if (dst.localpixels() && A.localpixels() && B.localpixels()
+        && dst.spec().format == TypeFloat && dst.nchannels() == 4
+        && A.spec().format == TypeFloat && A.nchannels() == 4
+        && B.spec().format == TypeFloat && B.nchannels() == 4
+        && dst.contiguous_scanline() && A.contiguous_scanline()
+        && B.contiguous_scanline() && A.spec().alpha_channel == 3
         && A.spec().z_channel < 0 && B.spec().alpha_channel == 3
         && B.spec().z_channel < 0 && A.roi().contains(roi)
         && B.roi().contains(roi) && roi.chbegin == 0 && roi.chend == 4) {
-        // Easy case -- both buffers are float, 4 channels, alpha is
-        // channel[3], no special z channel, and pixel data windows
-        // completely cover the roi. This reduces to a simpler case we can
-        // handle without iterators and taking advantage of SIMD.
+        // Easy case -- all buffers are float, 4 channels, contiguous
+        // pixels within each scanline, alpha is channel[3], no special z
+        // channel, and A and B data windows completely cover the roi. This
+        // reduces to a simpler case we can handle without iterators and
+        // taking advantage of SIMD.
         return over_impl_rgbafloat(dst, A, B, roi, nthreads);
     }
 
