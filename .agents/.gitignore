@@ -16,3 +16,4 @@ skills/*
 !skills/release-notes-update/
 !skills/check-dependency-minmax/
 !skills/commit-message/
+!skills/backport-recent-patches/
