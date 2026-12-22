@@ -1710,6 +1710,42 @@ test_resample()
 
 
 
+// Non-separable resize filters with different x and y tap radii. Each source
+// pixel holds its row number, and a sentinel follows the buffer so that any
+// read past its end shows up in the result.
+static void
+test_resize_nonseparable_radii()
+{
+    print("test resize non-separable filter, unequal x/y radii\n");
+    auto run = [](const char* filter, int w, int h, int w2, int h2) {
+        std::vector<float> mem(size_t(w) * h + 16, 1000.0f);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                mem[size_t(y) * w + x] = float(y);
+        ImageBuf src(ImageSpec(w, h, 1, TypeFloat), mem.data());
+        ImageBuf dst(ImageSpec(w2, h2, 1, TypeFloat));
+        OIIO_CHECK_ASSERT(
+            ImageBufAlgo::resize(dst, src, { { "filtername", filter } }));
+        return dst;
+    };
+
+    // Shrink only in x: every output row keeps its value.
+    ImageBuf disk = run("disk", 64, 16, 16, 16);
+    ImageBuf rl3  = run("radial-lanczos3", 64, 16, 16, 16);
+    for (int y = 0; y < 16; ++y)
+        OIIO_CHECK_EQUAL_THRESH(disk.getchannel(8, y, 0, 0), float(y), 1e-5f);
+    for (int y = 2; y < 14; ++y)
+        OIIO_CHECK_EQUAL_THRESH(rl3.getchannel(8, y, 0, 0), float(y), 1e-4f);
+
+    // Shrink only in y: output row y averages source rows 4y..4y+3.
+    disk = run("disk", 16, 64, 16, 16);
+    for (int y = 0; y < 16; ++y)
+        OIIO_CHECK_EQUAL_THRESH(disk.getchannel(8, y, 0, 0), 4.0f * y + 1.5f,
+                                1e-4f);
+}
+
+
+
 // Tests ImageBufAlgo::compare
 void
 test_compare()
@@ -2966,6 +3002,7 @@ main(int argc, char** argv)
     test_resample_channel_bounds();
     test_dst_more_channels_than_src();
     test_resample();
+    test_resize_nonseparable_radii();
     test_compare();
     test_isConstantColor();
     test_isConstantChannel();
