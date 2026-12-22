@@ -1182,12 +1182,11 @@ void
 aligned_copy_image(const image_span<std::byte>& dst,
                    const image_span<const std::byte>& src)
 {
-    size_t systride  = src.ystride();
-    size_t dystride  = dst.ystride();
-    size_t chunksize = src.chansize() * src.nchannels();
-    size_t nT        = chunksize / sizeof(T);
-    size_t sstrideT  = src.xstride() / sizeof(T);
-    size_t dstrideT  = dst.xstride() / sizeof(T);
+    stride_t systride = src.ystride();
+    stride_t dystride = dst.ystride();
+    size_t nT         = src.chansize() * src.nchannels() / sizeof(T);
+    stride_t sstrideT = src.xstride() / stride_t(sizeof(T));
+    stride_t dstrideT = dst.xstride() / stride_t(sizeof(T));
     for (uint32_t z = 0; z < src.depth(); ++z) {
         std::byte* dscanline       = dst.getptr(0, 0, 0, z);
         const std::byte* sscanline = src.getptr(0, 0, 0, z);
@@ -1196,7 +1195,8 @@ aligned_copy_image(const image_span<std::byte>& dst,
             auto sscanlineT = reinterpret_cast<const T*>(sscanline);
             for (uint32_t x = 0; x < src.width(); ++x) {
                 for (size_t c = 0; c < nT; ++c) {
-                    dscanlineT[x * dstrideT + c] = sscanlineT[x * sstrideT + c];
+                    dscanlineT[x * dstrideT + stride_t(c)]
+                        = sscanlineT[x * sstrideT + stride_t(c)];
                 }
             }
             sscanline += systride;
@@ -1233,9 +1233,9 @@ copy_image(const image_span<std::byte>& dst,
         }
         return true;
     }
-    if (dst.is_contiguous_pixel()) {
-        size_t systride = src.ystride();
-        size_t dystride = dst.ystride();
+    if (src.is_contiguous_pixel() && dst.is_contiguous_pixel()) {
+        stride_t systride = src.ystride();
+        stride_t dystride = dst.ystride();
         // Pixels are contiguous -- do one memcpy per pixel
         size_t chunksize = src.chansize() * src.nchannels();
 #if 1
@@ -1243,7 +1243,8 @@ copy_image(const image_span<std::byte>& dst,
         // result is a multiple of 4, we can copy 4 bytes at a time.
         size_t mashed = (chunksize | uintptr_t(src.data())
                          | uintptr_t(dst.data()) | src.xstride() | src.ystride()
-                         | src.zstride());
+                         | src.zstride() | dst.xstride() | dst.ystride()
+                         | dst.zstride());
         if ((mashed & 3) == 0) {
             aligned_copy_image<uint32_t>(dst, src);
             return true;
@@ -1278,7 +1279,7 @@ copy_image(const image_span<std::byte>& dst,
             for (uint32_t x = 0; x < src.width(); ++x) {
                 std::byte* dpel       = dscanline + x * dst.xstride();
                 const std::byte* spel = sscanline + x * src.xstride();
-                for (uint32_t c = 0; x < src.nchannels(); ++c) {
+                for (uint32_t c = 0; c < src.nchannels(); ++c) {
                     memcpy(dpel + c * dst.chanstride(),
                            spel + c * src.chanstride(), chunksize);
                 }
