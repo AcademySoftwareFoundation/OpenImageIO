@@ -1180,6 +1180,109 @@ test_read_other_miplevel()
 
 
 
+// Test ImageInput::open() and ImageInput::create() when given both a non-null
+// ImageSpec config and an IOProxy argument (issue #5762).
+static void
+test_open_config_ioproxy()
+{
+    OIIO::print("\nTesting ImageInput::open/create with config and IOProxy\n");
+    constexpr int W = 8, H = 8;
+    ImageSpec srcspec(W, H, 4, TypeUInt8);
+    srcspec["oiio:UnassociatedAlpha"] = 1;
+    std::vector<uint8_t> srcpixels(W * H * 4);
+    for (size_t i = 0; i < W * H; ++i) {
+        srcpixels[4 * i + 0] = 200;
+        srcpixels[4 * i + 1] = 100;
+        srcpixels[4 * i + 2] = 50;
+        srcpixels[4 * i + 3] = 128;
+    }
+
+    ImageSpec config;
+    config["oiio:UnassociatedAlpha"] = 1;
+
+    auto verify_pixels = [&](ImageInput* in, string_view label) {
+        OIIO_CHECK_ASSERT(in != nullptr);
+        if (!in) {
+            OIIO::print("  {} failed: {}\n", label, OIIO::geterror());
+            return;
+        }
+        OIIO_CHECK_EQUAL(in->spec().width, W);
+        OIIO_CHECK_EQUAL(in->spec().height, H);
+        OIIO_CHECK_EQUAL(in->spec().nchannels, 4);
+        OIIO_CHECK_EQUAL(in->spec().get_int_attribute("oiio:UnassociatedAlpha"),
+                         1);
+        std::vector<uint8_t> got(W * H * 4);
+        OIIO_CHECK_ASSERT(in->read_image(0, 0, 0, 4, TypeUInt8, got.data()));
+        OIIO_CHECK_ASSERT(got == srcpixels);
+    };
+
+    for (auto [fmt, ext] :
+         { std::pair<string_view, string_view> { "png", "png" },
+           std::pair<string_view, string_view> { "tiff", "tif" } }) {
+        if (!is_imageio_format_name(fmt))
+            continue;
+        std::string memname = Strutil::concat("mem.", ext);
+
+        std::vector<unsigned char> encoded;
+        {
+            Filesystem::IOVecOutput outproxy(encoded);
+            auto out = ImageOutput::create(memname, &outproxy);
+            OIIO_CHECK_ASSERT(out && out->open(memname, srcspec)
+                              && out->write_image(TypeUInt8, srcpixels.data())
+                              && out->close());
+        }
+        OIIO_CHECK_ASSERT(!encoded.empty());
+
+        // 1. ImageInput::open() with matching extension, config, and ioproxy.
+        {
+            Filesystem::IOMemReader proxy(encoded);
+            auto in = ImageInput::open(memname, &config, &proxy);
+            verify_pixels(in.get(), Strutil::format("open({})", memname));
+        }
+
+        // 2. ImageInput::open() with mismatched extension (fallback loop).
+        {
+            Filesystem::IOMemReader proxy(encoded);
+            auto in = ImageInput::open("mem.unknownext", &config, &proxy);
+            verify_pixels(in.get(),
+                          Strutil::format("open(mem.unknownext/{})", ext));
+        }
+
+        // 3. ImageInput::create(do_open=false) + open() with matching ext,
+        //    mismatched ext, and bare format name.
+        for (const std::string& name :
+             { memname, std::string("mem.unknownext"), std::string(ext) }) {
+            Filesystem::IOMemReader proxy(encoded);
+            auto in = ImageInput::create(name, false, &config, &proxy);
+            OIIO_CHECK_ASSERT(in != nullptr);
+            if (in) {
+                ImageSpec spec;
+                bool ok = in->open(name, spec, config);
+                OIIO_CHECK_ASSERT(ok);
+                if (ok)
+                    verify_pixels(in.get(),
+                                  Strutil::format("create({})", name));
+                else
+                    OIIO::print("  create({})->open failed: {}\n", name,
+                                in->geterror());
+            }
+        }
+
+        // 4. Backward compatibility: ioproxy supplied via config attribute.
+        {
+            Filesystem::IOMemReader proxy(encoded);
+            Filesystem::IOProxy* pptr = &proxy;
+            ImageSpec proxyconfig     = config;
+            proxyconfig.attribute("oiio:ioproxy", TypeDesc::PTR, &pptr);
+            auto in = ImageInput::open(memname, &proxyconfig, nullptr);
+            verify_pixels(in.get(),
+                          Strutil::format("open-config-attr({})", memname));
+        }
+    }
+}
+
+
+
 int
 main(int argc, char* argv[])
 {
@@ -1217,6 +1320,7 @@ main(int argc, char* argv[])
     test_span_nonzero_origin();
     test_tiff_unassoc_reads();
     test_read_other_miplevel();
+    test_open_config_ioproxy();
     test_read_near_int_limit();
     benchmark_tile_sizes("exr", TypeHalf, 4);
     benchmark_tile_sizes("tif", TypeUInt16, 16);
