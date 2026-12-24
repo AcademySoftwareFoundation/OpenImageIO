@@ -584,6 +584,27 @@ private:
     ImageViewer& m_viewer;
 };
 
+#else  // IV_USE_QT
+
+class IvInfoWindow final : public IvPanel {
+public:
+    IvInfoWindow(ImageViewer& viewer, bool visible = true);
+    void update(IvImage* img);
+    void draw_contents() override;
+
+private:
+    std::string m_info;  // HTML table rows, from IvImage::longinfo()
+};
+
+class IvPreferenceWindow final : public IvPanel {
+public:
+    IvPreferenceWindow(ImageViewer& viewer);
+    void draw_contents() override;
+
+private:
+    ImageViewer& m_viewer;
+};
+
 #endif  // IV_USE_QT
 
 

@@ -827,6 +827,8 @@ IvGL::shadowed_text(float x, float y, float /*z*/, const std::string& s,
     }
     QPainter painter(this);
     painter.drawImage(rect(), t);
+#else
+    draw_overlay_text(x, y, s, color);
 #endif
 }
 
@@ -841,6 +843,9 @@ IvGL::draw_lines(cspan<OverlayLine> lines)
         painter.setPen(QPen(l.color, 1.0));
         painter.drawLine(l.x1, l.y1, l.x2, l.y2);
     }
+#else
+    for (auto& l : lines)
+        draw_overlay_line(l.x1, l.y1, l.x2, l.y2, l.color);
 #endif
 }
 
@@ -2364,6 +2369,14 @@ IvGL::check_gl_extensions(void)
                   || context->hasExtension("GL_ARB_texture_float")
                   || context->hasExtension("GL_ATI_texture_float")
                   || context->hasExtension("GL_OES_texture_float");
+#else
+    // OpenGL 2.1 is the minimum, and has shaders and sRGB textures.
+    int major       = atoi((const char*)glGetString(GL_VERSION));
+    m_use_shaders   = true;
+    m_use_srgb      = true;
+    m_use_halffloat = major >= 3 || GLAD_GL_ARB_half_float_pixel
+                      || GLAD_GL_NV_half_float;
+    m_use_float     = major >= 3 || GLAD_GL_ARB_texture_float;
 #endif
 
     m_max_texture_size = 0;
