@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import pickle
+
 import numpy
 import OpenImageIO as oiio
 
@@ -247,7 +249,69 @@ try:
     print ("getattribute TypeFloat plugin_searchpath : ", oiio.getattribute ("plugin_searchpath", oiio.TypeFloat))
     print ("getattribute TypeString blahblah : ", oiio.getattribute ("blahblah", oiio.TypeString))
 
-    print ("Done.")
+    print("\nTesting ImageSpec pickling:")
+    sp = oiio.ImageSpec(64, 32, 3, oiio.FLOAT)
+    sp.x = 2
+    sp.y = 3
+    sp.z = 1
+    sp.full_x = 4
+    sp.full_y = 5
+    sp.full_z = 6
+    sp.full_width = 128
+    sp.full_height = 64
+    sp.full_depth = 2
+    sp.tile_width = 8
+    sp.tile_height = 8
+    sp.tile_depth = 1
+    sp.channelnames = ("R", "G", "B")
+    sp.channelformats = (oiio.UINT8, oiio.UINT8, oiio.FLOAT)
+    sp.alpha_channel = 2
+    sp.z_channel = 1
+    sp.deep = True
+    sp.attribute("str_attr", "hello")
+    sp.attribute("int_attr", 42)
+    sp.attribute("float_attr", 3.5)
+    sp.attribute("vector_attr", oiio.TypeVector, (1, 2, 3))
+    sp.attribute("matrix_attr", oiio.TypeMatrix,
+                 (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16))
+    sp.attribute("bytes_attr", "uint8[4]",
+                 numpy.array([1, 2, 3, 4], dtype="B"))
+
+    props = tuple(a.name for a in sp.extra_attribs)
+    spec_pickle_ok = True
+    for proto in range(2, pickle.HIGHEST_PROTOCOL + 1):
+        pp = pickle.loads(pickle.dumps(sp, proto))
+        fields_ok = ((pp.x, pp.y, pp.z, pp.width, pp.height, pp.depth,
+                      pp.full_x, pp.full_y, pp.full_z, pp.full_width,
+                      pp.full_height, pp.full_depth, pp.tile_width,
+                      pp.tile_height, pp.tile_depth, pp.nchannels,
+                      pp.alpha_channel, pp.z_channel, pp.deep)
+                     == (sp.x, sp.y, sp.z, sp.width, sp.height, sp.depth,
+                         sp.full_x, sp.full_y, sp.full_z, sp.full_width,
+                         sp.full_height, sp.full_depth, sp.tile_width,
+                         sp.tile_height, sp.tile_depth, sp.nchannels,
+                         sp.alpha_channel, sp.z_channel, sp.deep))
+        types_ok = (pp.format == sp.format
+                    and pp.channelformats == sp.channelformats
+                    and pp.channelnames == sp.channelnames)
+        attrs_ok = (tuple(a.name for a in pp.extra_attribs) == props
+                    and pp.get_string_attribute("str_attr") == "hello"
+                    and pp.get_int_attribute("int_attr") == 42
+                    and pp.get_float_attribute("float_attr") == 3.5
+                    and tuple(pp.getattribute("vector_attr")) == (1.0, 2.0, 3.0)
+                    and tuple(int(v) for v in pp.getattribute("bytes_attr")) == (1, 2, 3, 4))
+        spec_pickle_ok = spec_pickle_ok and fields_ok and types_ok and attrs_ok
+    print("  ImageSpec pickle round trip (all protocols):",
+           "ok" if spec_pickle_ok else "FAILED")
+
+    empty = oiio.ImageSpec()
+    pempty = pickle.loads(pickle.dumps(empty))
+    print("  empty ImageSpec pickle round trip:",
+           "ok" if (pempty.format == empty.format and pempty.nchannels == empty.nchannels
+                    and pempty.width == empty.width and pempty.channelnames == empty.channelnames)
+           else "FAILED")
+
+    print("Done.")
 except Exception as detail:
     print ("Unknown exception:", detail)
 

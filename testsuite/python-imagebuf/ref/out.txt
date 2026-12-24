@@ -266,6 +266,13 @@ Testing the number of miplevels
 Testing get_pixels with UNKNOWN format
   get_pixels(UNKNOWN) rejected with ValueError
 
+Testing ImageBuf pickling
+  ImageBuf pickle round trip (all protocols): ok
+  uninitialized ImageBuf pickle round trip: ok
+  file ImageBuf pickle round trip: ok
+  deep ImageBuf pickle round trip: ok
+  thumbnail ImageBuf pickle round trip: ok
+
 Done.
 Comparing "out.tif" and "ref/out.tif"
 PASS

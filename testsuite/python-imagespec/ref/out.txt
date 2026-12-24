@@ -230,4 +230,8 @@ get_int_attribute plugin_searchpath :  0
 getattribute TypeString plugin_searchpath :  perfect
 getattribute TypeFloat plugin_searchpath :  None
 getattribute TypeString blahblah :  None
+
+Testing ImageSpec pickling:
+  ImageSpec pickle round trip (all protocols): ok
+  empty ImageSpec pickle round trip: ok
 Done.
