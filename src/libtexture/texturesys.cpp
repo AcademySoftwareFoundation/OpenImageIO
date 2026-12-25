@@ -1786,12 +1786,36 @@ TextureSystemImpl::texture(TextureHandle* texture_handle,
 
 
 
+// Compute the natural resolution we want for the bare derivs, this
+// will be the threshold for knowing we're maxifying (and therefore
+// wanting cubic interpolation).
+inline int
+natural_res(float ddx, float ddy)
+{
+    float filt_noblur = std::max(std::max(fabsf(ddx), fabsf(ddy)), 1e-8f);
+    int result        = (int)(1.0f / filt_noblur);
+    return result;
+}
+
+
+// Use cubic at mip 0 or when the footprint spans less than about half
+// a texel along either axis.
+inline bool
+should_use_bicubic(int level, int levelwidth, int levelheight, int naturalsres,
+                   int naturaltres)
+{
+    return level == 0 || levelwidth < naturalsres / 2
+           || levelheight < naturaltres / 2;
+}
+
+
+
 bool
 TextureSystemImpl::texture_lookup_nomip(
     TextureFile& texturefile, PerThreadInfo* thread_info, TextureOpt& options,
-    int nchannels_result, int actualchannels, float s, float t, float /*dsdx*/,
-    float /*dtdx*/, float /*dsdy*/, float /*dtdy*/, float* result,
-    float* dresultds, float* dresultdt)
+    int nchannels_result, int actualchannels, float s, float t, float dsdx,
+    float dtdx, float dsdy, float dtdy, float* result, float* dresultds,
+    float* dresultdt)
 {
     // Initialize results to 0.  We'll add from here on as we sample.
     OIIO_DASSERT((dresultds == NULL) == (dresultdt == NULL));
@@ -1814,20 +1838,32 @@ TextureSystemImpl::texture_lookup_nomip(
     static OIIO_SIMD4_ALIGN float weight[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
     SubimageInfo& si(texturefile.subimageinfo(options.subimage));
     int min_mip_level = si.min_mip_level;
+    ImageCacheStatistics& stats(thread_info->m_stats);
+    if (options.interpmode == TextureOpt::InterpSmartBicubic) {
+        const int naturalsres = natural_res(dsdx, dsdy);
+        const int naturaltres = natural_res(dtdx, dtdy);
+        const auto& dims      = si.leveldims(min_mip_level);
+        if (should_use_bicubic(min_mip_level, dims.width, dims.height,
+                               naturalsres, naturaltres)) {
+            sampler = &TextureSystemImpl::sample_bicubic;
+            ++stats.cubic_interps;
+        } else {
+            ++stats.bilinear_interps;
+        }
+    }
     bool ok = (this->*sampler)(1, sval, tval, min_mip_level, texturefile,
                                thread_info, options, nchannels_result,
                                actualchannels, weight, (vfloat4*)result,
                                (vfloat4*)dresultds, (vfloat4*)dresultdt);
 
     // Update stats
-    ImageCacheStatistics& stats(thread_info->m_stats);
     ++stats.aniso_queries;
     ++stats.aniso_probes;
     switch (options.interpmode) {
     case TextureOpt::InterpClosest: ++stats.closest_interps; break;
     case TextureOpt::InterpBilinear: ++stats.bilinear_interps; break;
     case TextureOpt::InterpBicubic: ++stats.cubic_interps; break;
-    case TextureOpt::InterpSmartBicubic: ++stats.bilinear_interps; break;
+    case TextureOpt::InterpSmartBicubic: break;  // already counted above
     }
     return ok;
 }
@@ -2061,6 +2097,11 @@ TextureSystemImpl::texture_lookup_trilinear_mipmap(
         ((simd::vfloat4*)dresultdt)->clear();
     }
 
+    const bool smart_bicubic = options.interpmode
+                               == TextureOpt::InterpSmartBicubic;
+    const int naturalsres    = smart_bicubic ? natural_res(dsdx, dsdy) : 0;
+    const int naturaltres    = smart_bicubic ? natural_res(dtdx, dtdy) : 0;
+
     bool stoch_mip = (options.rnd >= 0.0f
                       && (m_stochastic & StochasticStrategy_MIP));
 
@@ -2089,8 +2130,7 @@ TextureSystemImpl::texture_lookup_trilinear_mipmap(
     };
     sampler_prototype sampler = sample_functions[(int)options.interpmode];
 
-    // FIXME -- support for smart cubic?
-
+    ImageCacheStatistics& stats(thread_info->m_stats);
     OIIO_SIMD4_ALIGN float sval[4]   = { s, 0.0f, 0.0f, 0.0f };
     OIIO_SIMD4_ALIGN float tval[4]   = { t, 0.0f, 0.0f, 0.0f };
     OIIO_SIMD4_ALIGN float weight[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
@@ -2106,11 +2146,24 @@ TextureSystemImpl::texture_lookup_trilinear_mipmap(
         if (!levelweight[level])  // No contribution from this level, skip it
             continue;
         vfloat4 r, drds, drdt;
-        ok &= (this->*sampler)(1, sval, tval, miplevel[level], texturefile,
-                               thread_info, options, nchannels_result,
-                               actualchannels, weight, &r,
-                               dresultds ? &drds : NULL,
-                               dresultds ? &drdt : NULL);
+        sampler_prototype levelsampler = sampler;
+        if (smart_bicubic) {
+            const int lev = miplevel[level];
+            const auto& dims
+                = texturefile.subimageinfo(options.subimage).leveldims(lev);
+            if (should_use_bicubic(lev, dims.width, dims.height, naturalsres,
+                                   naturaltres)) {
+                levelsampler = &TextureSystemImpl::sample_bicubic;
+                ++stats.cubic_interps;
+            } else {
+                ++stats.bilinear_interps;
+            }
+        }
+        ok &= (this->*levelsampler)(1, sval, tval, miplevel[level], texturefile,
+                                    thread_info, options, nchannels_result,
+                                    actualchannels, weight, &r,
+                                    dresultds ? &drds : NULL,
+                                    dresultds ? &drdt : NULL);
         ++npointson;
         vfloat4 lw = levelweight[level];
         r_sum += lw * r;
@@ -2127,16 +2180,13 @@ TextureSystemImpl::texture_lookup_trilinear_mipmap(
     }
 
     // Update stats
-    ImageCacheStatistics& stats(thread_info->m_stats);
     stats.aniso_queries += npointson;
     stats.aniso_probes += npointson;
     switch (options.interpmode) {
     case TextureOpt::InterpClosest: stats.closest_interps += npointson; break;
     case TextureOpt::InterpBilinear: stats.bilinear_interps += npointson; break;
     case TextureOpt::InterpBicubic: stats.cubic_interps += npointson; break;
-    case TextureOpt::InterpSmartBicubic:
-        stats.bilinear_interps += npointson;
-        break;
+    case TextureOpt::InterpSmartBicubic: break;  // already counted above
     }
     return ok;
 }
@@ -2272,13 +2322,8 @@ TextureSystemImpl::texture_lookup(TextureFile& texturefile,
 {
     OIIO_DASSERT((dresultds == NULL) == (dresultdt == NULL));
 
-    // Compute the natural resolution we want for the bare derivs, this
-    // will be the threshold for knowing we're maxifying (and therefore
-    // wanting cubic interpolation).
-    float sfilt_noblur = std::max(std::max(fabsf(dsdx), fabsf(dsdy)), 1e-8f);
-    float tfilt_noblur = std::max(std::max(fabsf(dtdx), fabsf(dtdy)), 1e-8f);
-    int naturalsres    = (int)(1.0f / sfilt_noblur);
-    int naturaltres    = (int)(1.0f / tfilt_noblur);
+    const int naturalsres = natural_res(dsdx, dsdy);
+    const int naturaltres = natural_res(dtdx, dtdy);
 
     bool stoch       = (options.rnd >= 0.0f);
     bool stoch_mip   = stoch && (m_stochastic & StochasticStrategy_MIP);
@@ -2363,6 +2408,8 @@ TextureSystemImpl::texture_lookup(TextureFile& texturefile,
         ++npointson;
         vfloat4 r, drds, drdt;
         int lev = miplevel[level];
+        const auto& dims
+            = texturefile.subimageinfo(options.subimage).leveldims(lev);
         switch (options.interpmode) {
         case TextureOpt::InterpClosest:
             ok &= sample_closest(nsamples, sval, tval, lev, texturefile,
@@ -2387,11 +2434,8 @@ TextureSystemImpl::texture_lookup(TextureFile& texturefile,
             ++bicubicprobes;
             break;
         case TextureOpt::InterpSmartBicubic:
-            if (lev == 0
-                || (texturefile.subimageinfo(options.subimage).leveldims(lev).width
-                    < naturalsres / 2)
-                || (texturefile.subimageinfo(options.subimage).leveldims(lev).height
-                    < naturaltres / 2)) {
+            if (should_use_bicubic(lev, dims.width, dims.height, naturalsres,
+                                   naturaltres)) {
                 ok &= sample_bicubic(nsamples, sval, tval, lev, texturefile,
                                      thread_info, options, nchannels_result,
                                      actualchannels, lineweight, &r,
