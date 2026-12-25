@@ -946,7 +946,8 @@ size_t
 IffOutput::compress_rle_channel(const uint8_t* in, uint8_t* out, int size,
                                 cspan<uint8_t> in_span, span<uint8_t> out_span)
 {
-    if (size <= 0 || in < in_span.cbegin() || out < out_span.begin()
+    if (size <= 0 || in < in_span.cbegin() || in > in_span.cend()
+        || out < out_span.begin() || out > out_span.end()
         || size_t(size) > size_t(in_span.cend() - in)
         || rle_max_size(size) > size_t(out_span.end() - out))
         return 0;
