@@ -65,6 +65,10 @@ static double DEFAULT_CHECKPOINT_INTERVAL_SECONDS = 5.0;
 static int MIN_SCANLINES_OR_TILES_PER_CHECKPOINT  = 64;
 }  // namespace
 
+extern std::string oiio_tiff_format_message(const char* fmt, va_list ap);
+
+
+
 class TIFFOutput final : public ImageOutput {
 public:
     TIFFOutput();
@@ -234,10 +238,7 @@ private:
     {
         TIFFOutput* self = (TIFFOutput*)user_data;
         spin_lock lock(self->m_last_error_mutex);
-        OIIO_PRAGMA_WARNING_PUSH
-        OIIO_GCC_PRAGMA(GCC diagnostic ignored "-Wformat-nonliteral")
-        self->m_last_error = Strutil::vsprintf(fmt, ap);
-        OIIO_PRAGMA_WARNING_POP
+        self->m_last_error = oiio_tiff_format_message(fmt, ap);
         return 1;
     }
 
@@ -247,10 +248,7 @@ private:
     {
         TIFFOutput* self = (TIFFOutput*)user_data;
         spin_lock lock(self->m_last_error_mutex);
-        OIIO_PRAGMA_WARNING_PUSH
-        OIIO_GCC_PRAGMA(GCC diagnostic ignored "-Wformat-nonliteral")
-        self->m_last_error = Strutil::vsprintf(fmt, ap);
-        OIIO_PRAGMA_WARNING_POP
+        self->m_last_error = oiio_tiff_format_message(fmt, ap);
         return 1;
     }
 #endif
