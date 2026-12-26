@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
-// clang-format off
 
 // This header defines class ImageOutput. It is included by imageio.h, which is
 // what applications should include. Including this directly does the same.
@@ -55,40 +54,43 @@ public:
     ///         A `unique_ptr` that will close and free the ImageOutput when
     ///         it exits scope or is reset. The pointer will be empty if the
     ///         required writer was not able to be created.
-    static unique_ptr create (string_view filename,
-                              Filesystem::IOProxy* ioproxy = nullptr,
-                              string_view plugin_searchpath = "");
+    static unique_ptr create(string_view filename,
+                             Filesystem::IOProxy* ioproxy  = nullptr,
+                             string_view plugin_searchpath = "");
 
     /// Create an ImageOutput using a UTF-16 encoded wstring filename and
     /// plugin searchpath.
-    static unique_ptr create (const std::wstring& filename,
-                              Filesystem::IOProxy* ioproxy = nullptr,
-                              const std::wstring& plugin_searchpath = {}) {
+    static unique_ptr create(const std::wstring& filename,
+                             Filesystem::IOProxy* ioproxy          = nullptr,
+                             const std::wstring& plugin_searchpath = {})
+    {
         return create(Strutil::utf16_to_utf8(filename), ioproxy,
                       Strutil::utf16_to_utf8(plugin_searchpath));
     }
 
     /// @}
 
-#if OIIO_DISABLE_DEPRECATED < OIIO_MAKE_VERSION(2,2,0) \
-    && !defined(OIIO_DOXYGEN) && !defined(OIIO_INTERNAL)
+#    if OIIO_DISABLE_DEPRECATED < OIIO_MAKE_VERSION(2, 2, 0) \
+        && !defined(OIIO_DOXYGEN) && !defined(OIIO_INTERNAL)
     OIIO_DEPRECATED("Obsolete version (2.2)")
-    static unique_ptr create (const std::string &filename,
-                              const std::string &plugin_searchpath) {
+    static unique_ptr create(const std::string& filename,
+                             const std::string& plugin_searchpath)
+    {
         return create(filename, nullptr, plugin_searchpath);
     }
 
     OIIO_DEPRECATED("destroy is no longer needed")
-    static void destroy (ImageOutput *x) { delete x; }
-#endif
+    static void destroy(ImageOutput* x) { delete x; }
+#    endif
 
 protected:
-    ImageOutput ();
+    ImageOutput();
+
 public:
-    virtual ~ImageOutput ();
+    virtual ~ImageOutput();
 
     /// Return the name of the format implemented by this class.
-    virtual const char *format_name (void) const = 0;
+    virtual const char* format_name(void) const = 0;
 
     // Override these functions in your derived output class
     // to inform the client which formats are supported
@@ -230,7 +232,8 @@ public:
     /// require any new API entry points, addition of support for new
     /// queries does not break ``link compatibility'' with
     /// previously-compiled plugins.
-    virtual int supports (string_view feature OIIO_MAYBE_UNUSED) const {
+    virtual int supports(string_view feature OIIO_MAYBE_UNUSED) const
+    {
         return false;
     }
 
@@ -253,12 +256,15 @@ public:
     ///                     append another subimage (`AppendSubimage`), or
     ///                     append another MIP level (`AppendMIPLevel`).
     /// @returns            `true` upon success, or `false` upon failure.
-    OIIO_NODISCARD_ERROR virtual bool open (const std::string &filename, const ImageSpec &newspec,
-                       OpenMode mode=Create) = 0;
+    OIIO_NODISCARD_ERROR virtual bool open(const std::string& filename,
+                                           const ImageSpec& newspec,
+                                           OpenMode mode = Create) = 0;
 
     /// Open an ImageOutput using a UTF-16 encoded wstring filename.
-    OIIO_NODISCARD_ERROR bool open (const std::wstring &filename, const ImageSpec &newspec,
-               OpenMode mode=Create) {
+    OIIO_NODISCARD_ERROR bool open(const std::wstring& filename,
+                                   const ImageSpec& newspec,
+                                   OpenMode mode = Create)
+    {
         return open(Strutil::utf16_to_utf8(filename), newspec, mode);
     }
 
@@ -284,29 +290,32 @@ public:
     ///                      Pointer to an array of `ImageSpec` objects
     ///                      describing each of the expected subimages.
     /// @returns            `true` upon success, or `false` upon failure.
-    OIIO_NODISCARD_ERROR virtual bool open (const std::string &filename,
-                       int subimages OIIO_MAYBE_UNUSED,
-                       const ImageSpec *specs) {
+    OIIO_NODISCARD_ERROR virtual bool open(const std::string& filename,
+                                           int subimages OIIO_MAYBE_UNUSED,
+                                           const ImageSpec* specs)
+    {
         // Default implementation: just a regular open, assume that
         // appending will work.
-        return open (filename, specs[0]);
+        return open(filename, specs[0]);
     }
 
-    OIIO_NODISCARD_ERROR bool open (const std::wstring &filename, int subimages OIIO_MAYBE_UNUSED,
-               const ImageSpec *specs) {
+    OIIO_NODISCARD_ERROR bool open(const std::wstring& filename,
+                                   int subimages OIIO_MAYBE_UNUSED,
+                                   const ImageSpec* specs)
+    {
         // Default implementation: just a regular open, assume that
         // appending will work.
-        return open (Strutil::utf16_to_utf8(filename), specs[0]);
+        return open(Strutil::utf16_to_utf8(filename), specs[0]);
     }
 
     /// Return a reference to the image format specification of the current
     /// subimage.  Note that the contents of the spec are invalid before
     /// `open()` or after `close()`.
-    const ImageSpec &spec (void) const { return m_spec; }
+    const ImageSpec& spec(void) const { return m_spec; }
 
     /// Closes the currently open file associated with this ImageOutput and
     /// frees any memory or resources associated with it.
-    OIIO_NODISCARD_ERROR virtual bool close () = 0;
+    OIIO_NODISCARD_ERROR virtual bool close() = 0;
     /// @}
 
     // clang-format on

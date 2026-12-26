@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
-// clang-format off
 
 // This header defines class ImageInput. It is included by imageio.h, which is
 // what applications should include. Including this directly does the same.
@@ -60,14 +59,15 @@ public:
     ///         A `unique_ptr` that will close and free the ImageInput when
     ///         it exits scope or is reset. The pointer will be empty if the
     ///         required writer was not able to be created.
-    static unique_ptr open (const std::string& filename,
-                            const ImageSpec *config = nullptr,
-                            Filesystem::IOProxy* ioproxy = nullptr);
+    static unique_ptr open(const std::string& filename,
+                           const ImageSpec* config      = nullptr,
+                           Filesystem::IOProxy* ioproxy = nullptr);
 
     /// Create and open an ImageInput using a UTF-16 encoded wstring filename.
-    static unique_ptr open (const std::wstring& filename,
-                            const ImageSpec *config = nullptr,
-                            Filesystem::IOProxy* ioproxy = nullptr) {
+    static unique_ptr open(const std::wstring& filename,
+                           const ImageSpec* config      = nullptr,
+                           Filesystem::IOProxy* ioproxy = nullptr)
+    {
         return open(Strutil::utf16_to_utf8(filename), config, ioproxy);
     }
 
@@ -126,16 +126,17 @@ public:
     ///         A `unique_ptr` that will close and free the ImageInput when
     ///         it exits scope or is reset. The pointer will be empty if the
     ///         required writer was not able to be created.
-    static unique_ptr create (string_view filename, bool do_open=false,
-                              const ImageSpec *config=nullptr,
-                              Filesystem::IOProxy* ioproxy = nullptr,
-                              string_view plugin_searchpath = "");
+    static unique_ptr create(string_view filename, bool do_open = false,
+                             const ImageSpec* config       = nullptr,
+                             Filesystem::IOProxy* ioproxy  = nullptr,
+                             string_view plugin_searchpath = "");
 
     /// Create an ImageInput using a UTF-16 encoded wstring filename.
-    static unique_ptr create (const std::wstring& filename, bool do_open=false,
-                              const ImageSpec *config=nullptr,
-                              Filesystem::IOProxy* ioproxy = nullptr,
-                              string_view plugin_searchpath = "") {
+    static unique_ptr create(const std::wstring& filename, bool do_open = false,
+                             const ImageSpec* config       = nullptr,
+                             Filesystem::IOProxy* ioproxy  = nullptr,
+                             string_view plugin_searchpath = "")
+    {
         return create(Strutil::utf16_to_utf8(filename), do_open, config,
                       ioproxy, plugin_searchpath);
     }
@@ -143,12 +144,13 @@ public:
     /// @}
 
 protected:
-    ImageInput ();
+    ImageInput();
+
 public:
-    virtual ~ImageInput ();
+    virtual ~ImageInput();
 
     /// Return the name of the format implemented by this class.
-    virtual const char *format_name (void) const = 0;
+    virtual const char* format_name(void) const = 0;
 
     /// Given the name of a "feature", return whether this ImageInput
     /// supports output of images with the given properties. Most queries
@@ -207,7 +209,8 @@ public:
     /// require any new API entry points, addition of support for new
     /// queries does not break ``link compatibility'' with
     /// previously-compiled plugins.
-    virtual int supports (string_view feature OIIO_MAYBE_UNUSED) const {
+    virtual int supports(string_view feature OIIO_MAYBE_UNUSED) const
+    {
         return false;
     }
 
@@ -222,10 +225,11 @@ public:
     ///
     /// @returns
     ///         `true` upon success, or `false` upon failure.
-    virtual bool valid_file (const std::string& filename) const;
+    virtual bool valid_file(const std::string& filename) const;
 
     /// Check valid file using a UTF-16 encoded wstring filename.
-    bool valid_file (const std::wstring& filename) const {
+    bool valid_file(const std::wstring& filename) const
+    {
         return valid_file(Strutil::utf16_to_utf8(filename));
     }
 
@@ -240,7 +244,7 @@ public:
     ///
     /// @returns
     ///         `true` upon success, or `false` upon failure.
-    virtual bool valid_file (Filesystem::IOProxy* ioproxy) const;
+    virtual bool valid_file(Filesystem::IOProxy* ioproxy) const;
 
     /// Opens the file with given name and seek to the first subimage in the
     /// file.  Various file attributes are put in `newspec` and a copy
@@ -264,11 +268,12 @@ public:
     /// state as a newly constructed, unopened ImageInput (as if `close()` had
     /// been called). Callers may assume this and are not responsible for
     /// calling `close()` after a failed `open()`.
-    OIIO_NODISCARD_ERROR virtual bool open (const std::string& name,
-                                            ImageSpec &newspec) = 0;
+    OIIO_NODISCARD_ERROR virtual bool open(const std::string& name,
+                                           ImageSpec& newspec) = 0;
 
     /// Open the ImageInput using a UTF-16 encoded wstring filename.
-    OIIO_NODISCARD_ERROR bool open (const std::wstring& name, ImageSpec &newspec) {
+    OIIO_NODISCARD_ERROR bool open(const std::wstring& name, ImageSpec& newspec)
+    {
         return open(Strutil::utf16_to_utf8(name), newspec);
     }
 
@@ -295,15 +300,17 @@ public:
     ///
     /// Same close-on-failure contract as `open(name,newspec)`: a `false`
     /// return must leave the ImageInput as if `close()` had been called.
-    OIIO_NODISCARD_ERROR virtual bool open (const std::string& name,
-                                            ImageSpec &newspec,
-                                            const ImageSpec& config OIIO_MAYBE_UNUSED) {
-        return open(name,newspec);
+    OIIO_NODISCARD_ERROR virtual bool
+    open(const std::string& name, ImageSpec& newspec,
+         const ImageSpec& config OIIO_MAYBE_UNUSED)
+    {
+        return open(name, newspec);
     }
     /// Open the ImageInput using a UTF-16 encoded wstring filename.
-    OIIO_NODISCARD_ERROR bool open (const std::wstring& name, ImageSpec &newspec,
-                                    const ImageSpec& config OIIO_MAYBE_UNUSED) {
-        return open(name,newspec);
+    OIIO_NODISCARD_ERROR bool open(const std::wstring& name, ImageSpec& newspec,
+                                   const ImageSpec& config OIIO_MAYBE_UNUSED)
+    {
+        return open(name, newspec);
     }
 
     /// Return a reference to the image specification of the current
@@ -316,7 +323,7 @@ public:
     /// This method should be considered deprecated, and we advise
     /// always using the thread-safe `spec(subimage, miplevel)` method
     /// instead.
-    virtual const ImageSpec &spec (void) const { return m_spec; }
+    virtual const ImageSpec& spec(void) const { return m_spec; }
 
     /// Return a full copy of the ImageSpec of the designated subimage and
     /// MIPlevel. This method is thread-safe, but it is potentially
@@ -327,7 +334,7 @@ public:
     /// an ImageSpec with `format==TypeUnknown`, but does not call
     /// errorfmt() to set an error message merely for being an out-of-range
     /// subimage or miplevel.
-    virtual ImageSpec spec (int subimage, int miplevel=0);
+    virtual ImageSpec spec(int subimage, int miplevel = 0);
 
     /// Return a copy of the ImageSpec of the designated subimage and
     /// miplevel, but only the dimension and type fields. Just as with a
@@ -339,7 +346,7 @@ public:
     /// an ImageSpec with `format==TypeUnknown`, but does not call
     /// errorfmt() to set an error message merely for being an out-of-range
     /// subimage or miplevel.
-    virtual ImageSpec spec_dimensions (int subimage, int miplevel=0);
+    virtual ImageSpec spec_dimensions(int subimage, int miplevel = 0);
 
     /// Retrieve a reduced-resolution ("thumbnail") version of the given
     /// subimage. It is guaranteed to be thread-safe.
@@ -356,9 +363,7 @@ public:
     ///         thumbnails.
     ///
     /// @note This method was added to OpenImageIO 2.3.
-    virtual bool get_thumbnail(ImageBuf& thumb, int subimage) {
-        return false;
-    }
+    virtual bool get_thumbnail(ImageBuf& thumb, int subimage) { return false; }
 
     /// Close an open ImageInput. The call to close() is not strictly
     /// necessary if the ImageInput is destroyed immediately afterwards,
@@ -367,17 +372,17 @@ public:
     ///
     /// @returns
     ///         `true` upon success, or `false` upon failure.
-    virtual bool close () = 0;
+    virtual bool close() = 0;
 
     /// Returns the index of the subimage that is currently being read.
     /// The first subimage (or the only subimage, if there is just one)
     /// is number 0.
-    virtual int current_subimage (void) const { return 0; }
+    virtual int current_subimage(void) const { return 0; }
 
     /// Returns the index of the MIPmap image that is currently being read.
     /// The highest-res MIP level (or the only level, if there is just
     /// one) is number 0.
-    virtual int current_miplevel (void) const { return 0; }
+    virtual int current_miplevel(void) const { return 0; }
 
     /// Seek to the given subimage and MIP-map level within the open image
     /// file.  The first subimage of the file has index 0, the highest-
@@ -396,35 +401,41 @@ public:
     ///         `true` upon success, or `false` upon failure. A failure may
     ///         indicate that no such subimage or MIP level exists in the
     ///         file.
-    virtual bool seek_subimage (int subimage, int miplevel) {
+    virtual bool seek_subimage(int subimage, int miplevel)
+    {
         // Default implementation assumes no support for subimages or
         // mipmaps, so there is no work to do.
         return subimage == current_subimage() && miplevel == current_miplevel();
     }
 
-#if OIIO_DISABLE_DEPRECATED < OIIO_MAKE_VERSION(2,0,0) && !defined(OIIO_DOXYGEN)
+#    if OIIO_DISABLE_DEPRECATED < OIIO_MAKE_VERSION(2, 0, 0) \
+        && !defined(OIIO_DOXYGEN)
     // Old version for backwards-compatibility: pass reference to newspec.
     // Some day this will be deprecated.
-    OIIO_DEPRECATED("Prefer the version that doesn't take an ImageSpec argument (2.0)")
-    bool seek_subimage (int subimage, int miplevel, ImageSpec &newspec) {
-        bool ok = seek_subimage (subimage, miplevel);
+    OIIO_DEPRECATED(
+        "Prefer the version that doesn't take an ImageSpec argument (2.0)")
+    bool seek_subimage(int subimage, int miplevel, ImageSpec& newspec)
+    {
+        bool ok = seek_subimage(subimage, miplevel);
         if (ok)
             newspec = spec();
         return ok;
     }
-#endif
+#    endif
 
-#if OIIO_DISABLE_DEPRECATED < OIIO_MAKE_VERSION(2,1,0) && !defined(OIIO_DOXYGEN)
+#    if OIIO_DISABLE_DEPRECATED < OIIO_MAKE_VERSION(2, 1, 0) \
+        && !defined(OIIO_DOXYGEN)
     // Seek to the given subimage -- backwards-compatible call that
     // doesn't worry about MIP-map levels at all.
     OIIO_DEPRECATED("Prefer the version that takes a mipmap argument (2.1)")
-    bool seek_subimage (int subimage, ImageSpec &newspec) {
-        bool ok = seek_subimage (subimage, 0 /* miplevel */);
+    bool seek_subimage(int subimage, ImageSpec& newspec)
+    {
+        bool ok = seek_subimage(subimage, 0 /* miplevel */);
         if (ok)
             newspec = spec(subimage);
         return ok;
     }
-#endif
+#    endif
 
     // clang-format on
 
