@@ -242,4 +242,9 @@ if (OIIO_BUILD_TESTS AND BUILD_TESTING)
                           LINK_LIBRARIES OpenImageIO_Util OpenEXR::OpenEXR)
     add_test (unit_type_traits ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/type_traits_test)
 
+    fancy_add_executable (NAME unittest_test SRC unittest_test.cpp
+                          NO_INSTALL  FOLDER "Unit Tests"
+                          LINK_LIBRARIES OpenImageIO_Util)
+    add_test (unit_unittest ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/unittest_test)
+
 endif ()

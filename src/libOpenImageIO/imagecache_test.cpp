@@ -577,6 +577,14 @@ test_get_image_info_span()
         OIIO_CHECK_FALSE(OIIO::has_error());
         ic->geterror();
     }
+#elif OIIO_ASSERTION_RESPONSE_DEFAULT >= OIIO_ASSERTION_RESPONSE_ENFORCE
+    {
+        std::vector<std::byte> buf(int2.size() - 1, unwritten);
+        OIIO_CHECK_DEATH(
+            ic->get_image_info(checkertex, 0, 0, u_res, int2, make_span(buf)));
+        OIIO_CHECK_DEATH(ic->get_image_info(handle, nullptr, 0, 0, u_res, int2,
+                                            make_span(buf)));
+    }
 #endif
 }
 
@@ -692,6 +700,12 @@ test_attribute_span_size()
         OIIO_CHECK_ASSERT(ic->has_error());
         OIIO_CHECK_FALSE(OIIO::has_error());
         ic->geterror();
+    }
+#elif OIIO_ASSERTION_RESPONSE_DEFAULT >= OIIO_ASSERTION_RESPONSE_ENFORCE
+    {
+        std::vector<std::byte> buf(TypeInt.size() - 1, unwritten);
+        OIIO_CHECK_DEATH(ic->attribute(name, TypeInt, cspan<std::byte>(buf)));
+        OIIO_CHECK_DEATH(ic->getattribute(name, TypeInt, make_span(buf)));
     }
 #endif
 }

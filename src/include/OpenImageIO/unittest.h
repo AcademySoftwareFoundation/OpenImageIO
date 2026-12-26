@@ -15,6 +15,23 @@
 #include <OpenImageIO/strutil.h>
 #include <OpenImageIO/sysutil.h>
 
+#ifndef OIIO_HAS_CHECK_DEATH
+#    if !defined(_WIN32) && (defined(__unix__) || defined(__APPLE__))
+#        define OIIO_HAS_CHECK_DEATH 1
+#    else
+#        define OIIO_HAS_CHECK_DEATH 0
+#    endif
+#endif
+#if OIIO_HAS_CHECK_DEATH
+#    include <cerrno>
+#    include <csignal>
+#    include <cstdio>
+#    include <fcntl.h>
+#    include <sys/resource.h>
+#    include <sys/wait.h>
+#    include <unistd.h>
+#endif
+
 
 // Helper: print entire vectors. This makes the OIIO_CHECK_EQUAL macro
 // work for std::vector.
@@ -226,6 +243,66 @@ check_simd_equal_thresh(const X& x, const Y& y, const E& eps, const char* xstr,
 }
 
 
+#if OIIO_HAS_CHECK_DEATH
+OIIO_NOINLINE inline bool
+wait_death(pid_t pid, const char* expr, const char* file, int line, bool report)
+{
+    int status  = 0;
+    bool waited = pid > 0;
+    while (waited && waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR)
+            waited = false;
+    if (waited && WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT)
+        return true;
+    if (report) {
+        std::string why
+            = pid < 0   ? "fork() failed"
+              : !waited ? "waitpid() failed"
+              : WIFSIGNALED(status)
+                  ? Strutil::format("signal {} != SIGABRT", WTERMSIG(status))
+              : WIFEXITED(status) && WEXITSTATUS(status) == 125
+                  ? "threw exception"
+              : WIFEXITED(status)
+                  ? Strutil::format("exited {}", WEXITSTATUS(status))
+                  : "did not abort";
+        Strutil::print("{}{}:{}:\nFAILED: {}{} ({})\n",
+                       Sysutil::Term(std::cout).ansi("red,bold"), file, line,
+                       Sysutil::Term(std::cout).ansi("normal"), expr, why);
+    }
+    return false;
+}
+
+template<typename Fn>
+inline bool
+check_death(Fn&& fn, const char* expr, const char* file, int line,
+            bool report = true)
+{
+    std::cout.flush();
+    std::cerr.flush();
+    std::fflush(nullptr);
+    pid_t pid = fork();
+    if (pid == 0) {
+        struct rlimit rl = { 0, 0 };
+        setrlimit(RLIMIT_CORE, &rl);
+        int fd = open("/dev/null", O_WRONLY);
+        if (fd >= 0) {
+            dup2(fd, STDOUT_FILENO);
+            dup2(fd, STDERR_FILENO);
+            if (fd != STDOUT_FILENO && fd != STDERR_FILENO)
+                close(fd);
+        }
+        std::signal(SIGABRT, SIG_DFL);
+        try {
+            fn();
+        } catch (...) {
+            _exit(125);
+        }
+        _exit(0);
+    }
+    return wait_death(pid, expr, file, line, report);
+}
+#endif
+
 }  // end namespace pvt
 
 OIIO_NAMESPACE_END
@@ -337,3 +414,17 @@ static OIIO::pvt::UnitTestFailureCounter unit_test_failures;
                        << OIIO::Sysutil::Term(std::cout).ansi("normal") << #x \
                        << ": " << buf.geterror() << "\n"),                    \
             (void)++unit_test_failures))
+
+
+/// Check that the statement(s) abort with SIGABRT in a forked child on POSIX
+/// (call from single-threaded contexts). Compile-checked only when
+/// OIIO_HAS_CHECK_DEATH == 0 (e.g. Windows).
+#if OIIO_HAS_CHECK_DEATH
+#    define OIIO_CHECK_DEATH(...)                                     \
+        (OIIO::pvt::check_death([&]() { __VA_ARGS__; }, #__VA_ARGS__, \
+                                __FILE__, __LINE__)                   \
+             ? ((void)0)                                              \
+             : (void)++unit_test_failures)
+#else
+#    define OIIO_CHECK_DEATH(...) ((void)[&]() { __VA_ARGS__; })
+#endif
