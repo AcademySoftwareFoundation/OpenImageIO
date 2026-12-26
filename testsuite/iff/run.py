@@ -51,3 +51,9 @@ command += oiiotool ("--pattern noise:type=white 64x64 3 --chnames R,G,Z -d floa
 # RGB + Z is still fine
 command += oiiotool ("--pattern noise:type=white 64x64 4 --chnames R,G,B,Z -d float -o rgbz.iff")
 command += info_command("rgbz.iff", hash=True)
+
+# Regression test: 16-bit RGBA RLE round trip (writer's little-endian
+# plane map used to swap the alpha bytes)
+command += oiiotool ("--pattern fill:topleft=0.1,0.2,0.3,0.05:topright=0.9,0.8,0.7,0.95:bottomleft=0.3,0.4,0.5,0.25:bottomright=0.6,0.5,0.4,0.75 64x64 4 -d uint16 -o rgba16.tif")
+command += oiiotool ("rgba16.tif -o rgba16.iff")
+command += diff_command ("rgba16.tif", "rgba16.iff")
