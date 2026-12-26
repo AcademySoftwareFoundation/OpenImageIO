@@ -292,6 +292,16 @@ if (OIIO_BUILD_TESTS AND BUILD_TESTING)
                           FOLDER "Unit Tests" NO_INSTALL)
     add_test (unit_imagespec ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/imagespec_test)
 
+    fancy_add_executable (NAME imageio_test SRC imageio_test.cpp
+                          LINK_LIBRARIES OpenImageIO
+                          FOLDER "Unit Tests" NO_INSTALL)
+    add_test (unit_imageio ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/imageio_test)
+    # The thread attributes are resolved when the library's globals are
+    # constructed, so the only way to test what the environment yields is to
+    # give the whole binary that environment.
+    set_tests_properties (unit_imageio PROPERTIES
+                          ENVIRONMENT "OPENIMAGEIO_THREADS=-1")
+
     fancy_add_executable (NAME imageinout_test SRC imageinout_test.cpp
                           LINK_LIBRARIES OpenImageIO
                           FOLDER "Unit Tests" NO_INSTALL)
