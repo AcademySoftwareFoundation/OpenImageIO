@@ -40,6 +40,7 @@ git checkout ${LIBJPEGTURBO_VERSION} --force
 if [[ -z $DEP_DOWNLOAD_ONLY ]]; then
     time cmake -S . -B ${LIBJPEGTURBO_BUILD_DIR} -DCMAKE_BUILD_TYPE=Release \
                -DCMAKE_INSTALL_PREFIX=${LIBJPEGTURBO_INSTALL_DIR} \
+               -DWITH_JPEG8=1 \
                ${LIBJPEGTURBO_CONFIG_OPTS}
     time cmake --build ${LIBJPEGTURBO_BUILD_DIR} --config Release --target install
 fi

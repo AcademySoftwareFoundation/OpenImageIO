@@ -5,5 +5,7 @@ src/YCbCrK.jpg       :   52 x   52, 3 channel, uint8 jpeg
     jpeg:ColorSpace: "YCbCrK"
     jpeg:subsampling: "4:4:4"
     oiio:ColorSpace: "srgb_rec709_scene"
+Comparing "rgb.jpg" and "copy.jpg"
+PASS
 Comparing "rgb-from-YCbCrK.tif" and "ref/rgb-from-YCbCrK.tif"
 PASS
