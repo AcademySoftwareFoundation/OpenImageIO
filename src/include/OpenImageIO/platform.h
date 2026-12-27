@@ -387,6 +387,35 @@
 #endif
 
 
+// OIIO_ASSUME(x) promises the compiler that x is always true at this point,
+// which it may use to optimize the surrounding code. It is a statement, not an
+// expression, and is equivalent to C++23 [[assume(x)]].
+//
+// If x is ever false, the behavior is undefined! Nothing is checked, even in
+// debug builds. Never use it to validate input, nor as a substitute for a
+// contract assertion (which, when enforced, already lets the compiler assume
+// that the condition holds afterward).
+//
+// Whether x is evaluated varies by compiler, so it must have no side effects.
+// Prefer simple expressions of local variables: function calls may be ignored,
+// cause a warning, or really be called.
+#if __has_cpp_attribute(assume) >= 202207L
+#    define OIIO_ASSUME(x) [[assume(x)]]
+#elif defined(__clang__) || defined(__CUDA_ARCH__)
+#    define OIIO_ASSUME(x) __builtin_assume(x)
+#elif defined(_MSC_VER)
+#    define OIIO_ASSUME(x) __assume(x)
+#elif defined(__GNUC__)
+#    define OIIO_ASSUME(x)               \
+        do {                             \
+            if (!(x))                    \
+                __builtin_unreachable(); \
+        } while (0)
+#else
+#    define OIIO_ASSUME(x) ((void)sizeof(!(x)))
+#endif
+
+
 // OIIO_FORCEINLINE is a function attribute that attempts to make the function
 // always inline. On many compilers regular 'inline' is only advisory. Put
 // this attribute before the function return type, just like you would use

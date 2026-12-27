@@ -227,6 +227,11 @@ if (OIIO_BUILD_TESTS AND BUILD_TESTING)
                           LINK_LIBRARIES OpenImageIO_Util Imath::Imath)
     add_test (unit_paramlist ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/paramlist_test)
 
+    fancy_add_executable (NAME platform_test SRC platform_test.cpp
+                          NO_INSTALL  FOLDER "Unit Tests"
+                          LINK_LIBRARIES OpenImageIO_Util)
+    add_test (unit_platform ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/platform_test)
+
     fancy_add_executable (NAME strongparam_test SRC strongparam_test.cpp
                           NO_INSTALL  FOLDER "Unit Tests"
                           LINK_LIBRARIES OpenImageIO_Util)
