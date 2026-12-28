@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import array
+import pickle
+
 import numpy
 import OpenImageIO as oiio
 
@@ -222,6 +224,108 @@ def test_outofrange_subimage_miplevel() :
         print(" ", f, "subimage 0 mip 1:", ok, buf.geterror())
 
 
+# Test for the number of MIP levels.
+def test_nmiplevels():
+    print("\nTesting the number of miplevels")
+    for f in ["../common/bayer.png", "../common/grid-small.exr",
+              "../common/textures/grid.tx", "../common/tahoe-tiny.tif"]:
+        buf = oiio.ImageBuf(f, 0, 0)
+        print(" ", f, "nmiplevels:", buf.nmiplevels)
+
+
+# Test that get_pixels rejects an UNKNOWN format with a ValueError.
+def test_get_pixels_unknown():
+    print("\nTesting get_pixels with UNKNOWN format")
+    buf = oiio.ImageBuf(oiio.ImageSpec(4, 4, 3, oiio.FLOAT))
+    try:
+        buf.get_pixels(oiio.UNKNOWN)
+        print("  get_pixels(UNKNOWN) was NOT rejected")
+    except ValueError:
+        print("  get_pixels(UNKNOWN) rejected with ValueError")
+
+
+# Test pickling support for ImageBuf (including pixels, metadata, deep data
+# and thumbnails).
+def test_pickle():
+    print("\nTesting ImageBuf pickling")
+    spec = oiio.ImageSpec(2, 2, 3, oiio.FLOAT)
+    spec.channelnames = ("R", "G", "B")
+    spec.attribute("camera:name", "test camera")
+    spec.attribute("fstop", 2.8)
+    b = oiio.ImageBuf(spec)
+    b.setpixel(0, 0, (0.25, 0.5, 0.75))
+    b.setpixel(1, 0, (1.0, 2.0, 3.0))
+    b.setpixel(0, 1, (-1.0, 0.0, 0.5))
+    b.setpixel(1, 1, (0.125, 0.25, 0.5))
+
+    ref_pixels = b.get_pixels(oiio.FLOAT)
+    buf_pickle_ok = True
+    for proto in range(2, pickle.HIGHEST_PROTOCOL + 1):
+        pb = pickle.loads(pickle.dumps(b, proto))
+        ok = (pb.initialized and pb.spec().width == b.spec().width
+              and pb.spec().height == b.spec().height
+              and pb.spec().depth == b.spec().depth
+              and pb.nchannels == b.nchannels
+              and pb.spec().format == b.spec().format
+              and pb.spec().channelnames == b.spec().channelnames
+              and numpy.array_equal(pb.get_pixels(oiio.FLOAT), ref_pixels)
+              and pb.spec().get_string_attribute("camera:name") == "test camera"
+              and abs(pb.spec().get_float_attribute("fstop") - 2.8) < 1e-6)
+        buf_pickle_ok = buf_pickle_ok and ok
+    print("  ImageBuf pickle round trip (all protocols):",
+          "ok" if buf_pickle_ok else "FAILED")
+
+    empty = oiio.ImageBuf()
+    pempty = pickle.loads(pickle.dumps(empty))
+    print("  uninitialized ImageBuf pickle round trip:",
+          "ok" if (pempty.initialized == empty.initialized
+                   and pempty.nchannels == empty.nchannels) else "FAILED")
+
+    fb = oiio.ImageBuf("../common/tahoe-tiny.tif")
+    pfb = pickle.loads(pickle.dumps(fb))
+    file_ok = (pfb.initialized and pfb.spec().width == fb.spec().width
+               and pfb.spec().height == fb.spec().height
+               and pfb.name == fb.name
+               and pfb.spec().format == fb.spec().format
+               and numpy.array_equal(pfb.get_pixels(oiio.UINT8),
+                                     fb.get_pixels(oiio.UINT8)))
+    print("  file ImageBuf pickle round trip:",
+          "ok" if file_ok else "FAILED")
+
+    deep_spec = oiio.ImageSpec(2, 2, 5, oiio.FLOAT)
+    deep_spec.channelnames = ("R", "G", "B", "A", "Z")
+    deep_spec.deep = True
+    db = oiio.ImageBuf(deep_spec)
+    db.set_deep_samples(x=1, y=0, z=0, nsamples=2)
+    db.set_deep_value(x=1, y=0, z=0, channel=0, sample=0, value=0.42)
+    db.set_deep_value(x=1, y=0, z=0, channel=4, sample=0, value=42.0)
+    db.set_deep_value(x=1, y=0, z=0, channel=0, sample=1, value=0.47)
+    db.set_deep_value(x=1, y=0, z=0, channel=4, sample=1, value=43.0)
+    pdb = pickle.loads(pickle.dumps(db))
+    d1 = db.deepdata()
+    d2 = pdb.deepdata()
+    deep_ok = (pdb.deep and pdb.spec().channelnames == db.spec().channelnames
+               and d2.pixels == d1.pixels and d2.channels == d1.channels)
+    for p in range(d1.pixels):
+        deep_ok = deep_ok and d2.samples(p) == d1.samples(p)
+        for s in range(d1.samples(p)):
+            for c in range(d1.channels):
+                deep_ok = deep_ok and abs(d2.deep_value(p, c, s)
+                                          - d1.deep_value(p, c, s)) < 1e-6
+    print("  deep ImageBuf pickle round trip:",
+          "ok" if deep_ok else "FAILED")
+
+    thumb = oiio.ImageBuf(oiio.ImageSpec(2, 2, 3, oiio.UINT8))
+    oiio.ImageBufAlgo.fill(thumb, (0.1, 0.2, 0.3))
+    tb = oiio.ImageBuf(spec)
+    tb.set_thumbnail(thumb)
+    ptb = pickle.loads(pickle.dumps(tb))
+    thumb_ok = (ptb.has_thumbnail and ptb.get_thumbnail().initialized
+                and numpy.array_equal(ptb.get_thumbnail().get_pixels(oiio.UINT8),
+                                      tb.get_thumbnail().get_pixels(oiio.UINT8)))
+    print("  thumbnail ImageBuf pickle round trip:",
+          "ok" if thumb_ok else "FAILED")
+
 
 ######################################################################
 # main test starts here
@@ -234,6 +338,15 @@ try:
     print ("Resetting to be a writable 640x480,3 Float:")
     b.reset (oiio.ImageSpec(640,480,3,oiio.FLOAT))
     print_imagespec (b.spec())
+
+    # Cover ImageBuf(spec, zero) placement-new constructor (both backends).
+    print ("Constructing with ImageBuf(spec, zero):")
+    b = oiio.ImageBuf(oiio.ImageSpec(2, 2, 3, oiio.FLOAT), True)
+    print ("  zero=True pixel (0,0):", ftupstr(b.getpixel(0, 0)))
+    b = oiio.ImageBuf(oiio.ImageSpec(2, 2, 3, oiio.FLOAT), False)
+    b.setpixel(0, 0, (0.25, 0.5, 0.75))
+    print ("  zero=False then setpixel (0,0):", ftupstr(b.getpixel(0, 0)))
+    print ("")
 
     print ("Constructing from a bare numpy array:")
     b = oiio.ImageBuf(numpy.array([[[0.1,0.0,0.9,1.0], [0.2,0.0,0.7,1.0]],
@@ -256,6 +369,12 @@ try:
                                    [[0.5,0.0,0.7,1.0], [0.6,0.0,0.5,1.0]]]], dtype="f"))
     print (" from 4D, shape is", b.spec().format, b.roi)
     print ("")
+
+    # Regression test: 0-d numpy arrays must not crash ImageBuf construction.
+    # Without the ndim > 0 guard, strides[ndim - 1] was out-of-bounds UB.
+    b = oiio.ImageBuf(numpy.array(1.0, dtype="f"))
+    print (" from 0-d array has_error:", b.has_error)
+    b.geterror()  # clear pending error so destruction is quiet
 
     # Test reading from disk
     print ("Testing read of ../common/textures/grid.tx:")
@@ -334,8 +453,11 @@ try:
     test_copy_metadata ()
     test_repr_png ()
     test_outofrange_subimage_miplevel ()
+    test_nmiplevels()
+    test_get_pixels_unknown()
+    test_pickle()
 
-    print ("\nDone.")
+    print("\nDone.")
 except Exception as detail:
     print ("Unknown exception:", detail)
 

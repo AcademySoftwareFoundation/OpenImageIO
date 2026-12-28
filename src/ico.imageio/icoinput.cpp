@@ -57,6 +57,7 @@ private:
     int m_color_type;      ///< PNG color model type
     int m_interlace_type;  ///< PNG interlace type
     Imath::Color3f m_bg;   ///< PNG background color
+    bool m_err = false;
 
     /// Reset everything to initial state
     ///
@@ -65,6 +66,7 @@ private:
         m_subimage = -1;
         m_png      = NULL;
         m_info     = NULL;
+        m_err      = false;
         memset(&m_ico, 0, sizeof(m_ico));
         m_buf.clear();
         ioproxy_clear();
@@ -81,7 +83,14 @@ private:
         ICOInput* icoinput = (ICOInput*)png_get_io_ptr(png_ptr);
         OIIO_DASSERT(icoinput);
         if (!icoinput->ioread(data, length)) {
-            png_chunk_error(png_ptr, icoinput->geterror(false).c_str());
+            icoinput->m_err = true;
+            // png_chunk_error() does not return -- it longjmps back to
+            // libpng's setjmp point, which skips C++ destructors. Copy the
+            // message into a plain stack buffer so no heap-allocated
+            // std::string is left alive (and leaked) across the longjmp.
+            char msg[256];
+            Strutil::safe_strcpy(msg, icoinput->geterror(false), sizeof(msg));
+            png_chunk_error(png_ptr, msg);
         }
     }
 };
@@ -128,8 +137,10 @@ ICOInput::open(const std::string& name, ImageSpec& newspec,
 
     ioseek(0);
 
-    if (!ioread(&m_ico, 1, sizeof(m_ico)))
+    if (!ioread(&m_ico, 1, sizeof(m_ico))) {
+        close();
         return false;
+    }
 
     if (bigendian()) {
         // ICOs are little endian
@@ -139,11 +150,13 @@ ICOInput::open(const std::string& name, ImageSpec& newspec,
     }
     if (m_ico.reserved != 0 || m_ico.type != 1) {
         errorfmt("File failed ICO header check");
+        close();
         return false;
     }
 
     // default to subimage #0, according to convention
-    bool ok = seek_subimage(0, 0);
+    m_subimage = -1;
+    bool ok    = seek_subimage(0, 0);
     if (ok)
         newspec = spec();
     else
@@ -172,10 +185,14 @@ ICOInput::seek_subimage(int subimage, int miplevel)
     if (m_png && m_info)
         PNG_pvt::destroy_read_struct(m_png, m_info);
 
-    m_subimage = subimage;
+    // We're about to overwrite m_spec and the decode state, so give up the
+    // current subimage first. Every failure below then leaves us on none,
+    // rather than on one whose spec and offsets don't match.
+    m_subimage = -1;
+    m_spec     = ImageSpec();
 
     // read subimage header
-    ioseek(sizeof(ico_header) + m_subimage * sizeof(ico_subimage), SEEK_SET);
+    ioseek(sizeof(ico_header) + subimage * sizeof(ico_subimage), SEEK_SET);
     ico_subimage subimg;
     if (!ioread(&subimg, 1, sizeof(subimg)))
         return false;
@@ -183,8 +200,8 @@ ICOInput::seek_subimage(int subimage, int miplevel)
     if (bigendian()) {
         // ICOs are little endian
         swap_endian(&subimg.bpp);
-        swap_endian(&subimg.width);
-        swap_endian(&subimg.height);
+        swap_endian(&subimg.w);
+        swap_endian(&subimg.h);
         swap_endian(&subimg.len);
         swap_endian(&subimg.ofs);
         swap_endian(&subimg.numColours);
@@ -230,11 +247,20 @@ ICOInput::seek_subimage(int subimage, int miplevel)
 
         png_set_sig_bytes(m_png, 8);  // already read 8 bytes
 
-        PNG_pvt::read_info(m_png, m_info, m_bpp, m_color_type, m_interlace_type,
-                           m_bg, m_spec, true);
+        bool ok = PNG_pvt::read_info(m_png, m_info, m_bpp, m_color_type,
+                                     m_interlace_type, m_bg, m_spec, true);
+        if (!ok || m_err
+            || !check_open(m_spec, { 0, 1 << 30, 0, 1 << 30, 0, 1, 0, 4 })
+            || !check_compression_ratio(m_spec, ioproxy()->size())) {
+            // Nor keep the spec we refused: spec() would report it, and
+            // read_scanline() would size its buffer from it. Same below.
+            m_spec = ImageSpec();
+            return false;
+        }
 
         m_spec.attribute("oiio:BitsPerSample", m_bpp / m_spec.nchannels);
 
+        m_subimage = subimage;
         return true;
     }
 
@@ -261,6 +287,17 @@ ICOInput::seek_subimage(int subimage, int miplevel)
               << (int)subimg.numColours << ", p#" << (int)subimg.planes << ":"
               << (int)bmi.planes << "\n";*/
 
+    // Note: true ico images (not the ones that are PNG, handled above)
+    // have max resolution of 256, stored in the subimage record as uint8_t,
+    // but where 0 really means 256.
+    m_spec = ImageSpec(subimg.width(), subimg.height(), 4 /* always RGBA */,
+                       TypeDesc::UINT8);  // 4- and 16-bit are expanded to 8bpp
+    m_spec.default_channel_names();
+    if (!check_open(m_spec, { 0, 256, 0, 256, 0, 1, 0, 4 })) {
+        m_spec = ImageSpec();
+        return false;
+    }
+
     // copy off values for later use
     m_bpp = bmi.bpp;
     // some sanity checking
@@ -269,6 +306,7 @@ ICOInput::seek_subimage(int subimage, int miplevel)
         /*&& m_bpp != 16*/
         && m_bpp != 24 && m_bpp != 32) {
         errorfmt("Unsupported image color depth, probably corrupt file");
+        m_spec = ImageSpec();
         return false;
     }
     m_offset        = subimg.ofs;
@@ -278,10 +316,6 @@ ICOInput::seek_subimage(int subimage, int miplevel)
                          ? 256
                          : (int)subimg.numColours;
 
-    m_spec = ImageSpec((int)subimg.width, (int)subimg.height,
-                       4,                 // always RGBA
-                       TypeDesc::UINT8);  // 4- and 16-bit are expanded to 8bpp
-    m_spec.default_channel_names();
     // add 1 bit for < 32bpp images due to the 1-bit alpha mask
     m_spec.attribute("oiio:BitsPerSample",
                      m_bpp / m_spec.nchannels + (m_bpp == 32 ? 0 : 1));
@@ -289,6 +323,7 @@ ICOInput::seek_subimage(int subimage, int miplevel)
     /*std::cerr << "[ico] expected bytes: scanline " << m_spec.scanline_bytes()
               << ", image " << m_spec.image_bytes() << "\n";*/
 
+    m_subimage = subimage;
     return true;
 }
 
@@ -303,7 +338,7 @@ ICOInput::readimg()
 
         //std::cerr << "[ico] PNG buffer size = " << m_buf.size () << "\n";
 
-        if (s.length()) {
+        if (s.length() || m_err || has_error()) {
             errorfmt("{}", s);
             return false;
         }
@@ -331,39 +366,42 @@ ICOInput::readimg()
     int slb = (m_spec.width * m_bpp + 7) / 8  // real data bytes
               + (4 - ((m_spec.width * m_bpp + 7) / 8) % 4) % 4;  // padding
     std::vector<unsigned char> scanline(slb);
-    ico_palette_entry* pe;
-    int k;
-    int index;
-    for (int y = m_spec.height - 1; y >= 0; y--) {
+    for (int64_t y = m_spec.height - 1; y >= 0; y--) {
         if (!ioread(&scanline[0], 1, slb))
             return false;
-        for (int x = 0; x < m_spec.width; x++) {
-            k = y * m_spec.width * 4 + x * 4;
+        for (int64_t x = 0; x < m_spec.width; x++) {
+            int64_t k = y * m_spec.width * 4 + x * 4;
             // fill the buffer
             switch (m_bpp) {
-            case 1:
-                index = ((scanline[x / 8] & (1 << (7 - x % 8))) != 0);
+            case 1: {
+                int index = ((scanline[x / 8] & (1 << (7 - x % 8))) != 0);
                 if (index >= m_palette_size) {
                     errorfmt("Possible corruption: index exceeds palette size");
                     return false;
                 }
-                pe           = &palette[index];
+                ico_palette_entry* pe(&palette[index]);
                 m_buf[k + 0] = pe->r;
                 m_buf[k + 1] = pe->g;
                 m_buf[k + 2] = pe->b;
                 break;
-            case 4:
-                index = ((scanline[x / 2] & 0xF0) >> 4);
+            }
+            case 4: {
+                int index = ((scanline[x / 2] & 0xF0) >> 4);
                 if (index >= m_palette_size) {
                     errorfmt("Possible corruption: index exceeds palette size");
                     return false;
                 }
-                pe           = &palette[index];
+                ico_palette_entry* pe(&palette[index]);
                 m_buf[k + 0] = pe->r;
                 m_buf[k + 1] = pe->g;
                 m_buf[k + 2] = pe->b;
                 // 2 pixels per byte
-                pe = &palette[scanline[x / 2] & 0x0F];
+                index = scanline[x / 2] & 0x0F;
+                if (index >= m_palette_size) {
+                    errorfmt("Possible corruption: index exceeds palette size");
+                    return false;
+                }
+                pe = &palette[index];
                 if (x == m_spec.width - 1)
                     break;  // avoid buffer overflows
                 x++;
@@ -376,18 +414,20 @@ ICOInput::readimg()
                           << " & " << ((int)(scanline[x / 2]) & 0x0F)
                           << "\n";*/
                 break;
-            case 8:
-                index = scanline[x];
+            }
+            case 8: {
+                int index = scanline[x];
                 if (index >= m_palette_size) {
                     errorfmt("Possible corruption: index exceeds palette size");
                     return false;
                 }
-                pe           = &palette[index];
+                ico_palette_entry* pe(&palette[index]);
                 m_buf[k + 0] = pe->r;
                 m_buf[k + 1] = pe->g;
                 m_buf[k + 2] = pe->b;
                 break;
-                // bpp values > 8 mean non-indexed BGR(A) images
+            }
+            // bpp values > 8 mean non-indexed BGR(A) images
 #if 0
             // doesn't seem like ICOs can really be 16-bit, where did I even get
             // this notion from?
@@ -422,12 +462,17 @@ ICOInput::readimg()
         slb = (m_spec.width + 7) / 8                     // real data bytes
               + (4 - ((m_spec.width + 7) / 8) % 4) % 4;  // padding
         scanline.resize(slb);
-        for (int y = m_spec.height - 1; y >= 0; y--) {
+        for (int64_t y = m_spec.height - 1; y >= 0; y--) {
             if (!ioread(&scanline[0], 1, slb))
                 return false;
-            for (int x = 0; x < m_spec.width; x += 8) {
+            for (int64_t x = 0; x < m_spec.width; x += 8) {
                 for (int b = 0; b < 8; b++) {  // bit
-                    k = y * m_spec.width * 4 + (x + 7 - b) * 4;
+                    // If width is not a multiple of 8, we must be careful not
+                    // to write out of bounds by looking at bits that don't
+                    // correspond to image pixels.
+                    if (x + 7 - b >= m_spec.width)
+                        continue;
+                    int64_t k = y * m_spec.width * 4 + (x + 7 - b) * 4;
                     if (scanline[x / 8] & (1 << b))
                         m_buf[k + 3] = 0;
                     else
@@ -460,6 +505,8 @@ ICOInput::read_native_scanline(int subimage, int miplevel, int y, int /*z*/,
 {
     lock_guard lock(*this);
     if (!seek_subimage(subimage, miplevel))
+        return false;
+    if (y < 0 || y >= m_spec.height)  // out of range scanline
         return false;
 
     if (m_buf.empty()) {

@@ -18,11 +18,12 @@
 #include <OpenImageIO/imagebufalgo.h>
 #include <OpenImageIO/imagebufalgo_util.h>
 #include <OpenImageIO/simd.h>
+#include <OpenImageIO/thread.h>
 
 #include "imageio_pvt.h"
 
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
 
 
 template<class Rtype, class Atype, class Btype>
@@ -63,7 +64,7 @@ bool
 ImageBufAlgo::min(ImageBuf& dst, Image_or_Const A_, Image_or_Const B_, ROI roi,
                   int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::min");
+    OIIO::pvt::LoggedTimer logtime("IBA::min");
     if (A_.is_img() && B_.is_img()) {
         const ImageBuf &A(A_.img()), &B(B_.img());
         if (!IBAprep(roi, &dst, &A, &B))
@@ -160,13 +161,13 @@ bool
 ImageBufAlgo::max(ImageBuf& dst, Image_or_Const A_, Image_or_Const B_, ROI roi,
                   int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::max");
+    OIIO::pvt::LoggedTimer logtime("IBA::max");
     if (A_.is_img() && B_.is_img()) {
         const ImageBuf &A(A_.img()), &B(B_.img());
         if (!IBAprep(roi, &dst, &A, &B))
             return false;
         ROI origroi = roi;
-        roi.chend = std::max(roi.chend, std::max(A.nchannels(), B.nchannels()));
+        roi.chend = std::min(roi.chend, std::min(A.nchannels(), B.nchannels()));
         bool ok;
         OIIO_DISPATCH_COMMON_TYPES3(ok, "max", max_impl, dst.spec().format,
                                     A.spec().format, B.spec().format, dst, A, B,
@@ -245,8 +246,8 @@ bool
 ImageBufAlgo::clamp(ImageBuf& dst, const ImageBuf& src, cspan<float> min,
                     cspan<float> max, bool clampalpha01, ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::clamp");
-    if (!IBAprep(roi, &dst, &src))
+    OIIO::pvt::LoggedTimer logtime("IBA::clamp");
+    if (!IBAprep(roi, &dst, &src, IBAprep_CLAMP_MUTUAL_NCHANNELS))
         return false;
     const float big = std::numeric_limits<float>::max();
     IBA_FIX_PERCHAN_LEN(min, dst.nchannels(), min.size() ? min.back() : -big,
@@ -313,7 +314,7 @@ bool
 ImageBufAlgo::absdiff(ImageBuf& dst, Image_or_Const A_, Image_or_Const B_,
                       ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::absdiff");
+    OIIO::pvt::LoggedTimer logtime("IBA::absdiff");
     if (!IBAprep(roi, &dst, A_.imgptr(), B_.imgptr(), nullptr,
                  IBAprep_CLAMP_MUTUAL_NCHANNELS))
         return false;
@@ -412,7 +413,7 @@ bool
 ImageBufAlgo::pow(ImageBuf& dst, const ImageBuf& A, cspan<float> b, ROI roi,
                   int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::pow");
+    OIIO::pvt::LoggedTimer logtime("IBA::pow");
     if (!IBAprep(roi, &dst, &A, IBAprep_CLAMP_MUTUAL_NCHANNELS))
         return false;
     IBA_FIX_PERCHAN_LEN_DEF(b, dst.nchannels());
@@ -524,7 +525,7 @@ bool
 ImageBufAlgo::channel_sum(ImageBuf& dst, const ImageBuf& src,
                           cspan<float> weights, ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::channel_sum");
+    OIIO::pvt::LoggedTimer logtime("IBA::channel_sum");
     if (!roi.defined())
         roi = get_roi(src.spec());
     roi.chend      = std::min(roi.chend, src.nchannels());
@@ -623,9 +624,9 @@ rangecompress_(ImageBuf& R, const ImageBuf& A, bool useluma, ROI roi,
             // Special case: operate in-place
             for (ImageBuf::Iterator<Rtype> r(R, roi); !r.done(); ++r) {
                 if (useluma) {
-                    float luma = 0.21264f * r[roi.chbegin]
-                                 + 0.71517f * r[roi.chbegin + 1]
-                                 + 0.07219f * r[roi.chbegin + 2];
+                    float luma  = 0.21264f * r[roi.chbegin]
+                                  + 0.71517f * r[roi.chbegin + 1]
+                                  + 0.07219f * r[roi.chbegin + 2];
                     float scale = luma > 0.0f ? rangecompress(luma) / luma
                                               : 0.0f;
                     for (int c = roi.chbegin; c < roi.chend; ++c) {
@@ -645,9 +646,9 @@ rangecompress_(ImageBuf& R, const ImageBuf& A, bool useluma, ROI roi,
             ImageBuf::ConstIterator<Atype> a(A, roi);
             for (ImageBuf::Iterator<Rtype> r(R, roi); !r.done(); ++r, ++a) {
                 if (useluma) {
-                    float luma = 0.21264f * a[roi.chbegin]
-                                 + 0.71517f * a[roi.chbegin + 1]
-                                 + 0.07219f * a[roi.chbegin + 2];
+                    float luma  = 0.21264f * a[roi.chbegin]
+                                  + 0.71517f * a[roi.chbegin + 1]
+                                  + 0.07219f * a[roi.chbegin + 2];
                     float scale = luma > 0.0f ? rangecompress(luma) / luma
                                               : 0.0f;
                     for (int c = roi.chbegin; c < roi.chend; ++c) {
@@ -691,9 +692,9 @@ rangeexpand_(ImageBuf& R, const ImageBuf& A, bool useluma, ROI roi,
             // Special case: operate in-place
             for (ImageBuf::Iterator<Rtype> r(R, roi); !r.done(); ++r) {
                 if (useluma) {
-                    float luma = 0.21264f * r[roi.chbegin]
-                                 + 0.71517f * r[roi.chbegin + 1]
-                                 + 0.07219f * r[roi.chbegin + 2];
+                    float luma  = 0.21264f * r[roi.chbegin]
+                                  + 0.71517f * r[roi.chbegin + 1]
+                                  + 0.07219f * r[roi.chbegin + 2];
                     float scale = luma > 0.0f ? rangeexpand(luma) / luma : 0.0f;
                     for (int c = roi.chbegin; c < roi.chend; ++c) {
                         if (c == alpha_channel || c == z_channel)
@@ -712,9 +713,9 @@ rangeexpand_(ImageBuf& R, const ImageBuf& A, bool useluma, ROI roi,
             ImageBuf::ConstIterator<Atype> a(A, roi);
             for (ImageBuf::Iterator<Rtype> r(R, roi); !r.done(); ++r, ++a) {
                 if (useluma) {
-                    float luma = 0.21264f * a[roi.chbegin]
-                                 + 0.71517f * a[roi.chbegin + 1]
-                                 + 0.07219f * a[roi.chbegin + 2];
+                    float luma  = 0.21264f * a[roi.chbegin]
+                                  + 0.71517f * a[roi.chbegin + 1]
+                                  + 0.07219f * a[roi.chbegin + 2];
                     float scale = luma > 0.0f ? rangeexpand(luma) / luma : 0.0f;
                     for (int c = roi.chbegin; c < roi.chend; ++c) {
                         if (c == alpha_channel || c == z_channel)
@@ -742,7 +743,7 @@ bool
 ImageBufAlgo::rangecompress(ImageBuf& dst, const ImageBuf& src, bool useluma,
                             ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::rangecompress");
+    OIIO::pvt::LoggedTimer logtime("IBA::rangecompress");
     if (!IBAprep(roi, &dst, &src, IBAprep_CLAMP_MUTUAL_NCHANNELS))
         return false;
     bool ok;
@@ -758,7 +759,7 @@ bool
 ImageBufAlgo::rangeexpand(ImageBuf& dst, const ImageBuf& src, bool useluma,
                           ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::rangeexpand");
+    OIIO::pvt::LoggedTimer logtime("IBA::rangeexpand");
     if (!IBAprep(roi, &dst, &src, IBAprep_CLAMP_MUTUAL_NCHANNELS))
         return false;
     bool ok;
@@ -838,7 +839,7 @@ bool
 ImageBufAlgo::unpremult(ImageBuf& dst, const ImageBuf& src, ROI roi,
                         int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::unpremult");
+    OIIO::pvt::LoggedTimer logtime("IBA::unpremult");
     if (!IBAprep(roi, &dst, &src, IBAprep_CLAMP_MUTUAL_NCHANNELS))
         return false;
     if (src.spec().alpha_channel < 0
@@ -917,7 +918,7 @@ premult_(ImageBuf& R, const ImageBuf& A, bool preserve_alpha0, ROI roi,
 bool
 ImageBufAlgo::premult(ImageBuf& dst, const ImageBuf& src, ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::premult");
+    OIIO::pvt::LoggedTimer logtime("IBA::premult");
     if (!IBAprep(roi, &dst, &src, IBAprep_CLAMP_MUTUAL_NCHANNELS))
         return false;
     if (src.spec().alpha_channel < 0) {
@@ -953,7 +954,7 @@ bool
 ImageBufAlgo::repremult(ImageBuf& dst, const ImageBuf& src, ROI roi,
                         int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::repremult");
+    OIIO::pvt::LoggedTimer logtime("IBA::repremult");
     if (!IBAprep(roi, &dst, &src, IBAprep_CLAMP_MUTUAL_NCHANNELS))
         return false;
     if (src.spec().alpha_channel < 0) {
@@ -1039,7 +1040,7 @@ contrast_remap_(ImageBuf& dst, const ImageBuf& src, cspan<float> black,
                 // Sorry about the lack of clarity, we're working hard to
                 // minimize computation.
                 for (int c = roi.chbegin; c < roi.chend; ++c) {
-                    y[c]     = 1.0f / (1.0f + expf(scontrast[c] * sthresh[c]));
+                    y[c] = 1.0f / (1.0f + expf(scontrast[c] * sthresh[c]));
                     denom[c] = 1.0f
                                    / (1.0f
                                       + expf(scontrast[c] * (sthresh[c] - 1.0f)))
@@ -1049,7 +1050,7 @@ contrast_remap_(ImageBuf& dst, const ImageBuf& src, cspan<float> black,
                     float x = 1.0f
                               / (1.0f
                                  + expf(scontrast[c] * (sthresh[c] - r[c])));
-                    r[c] = (x - y[c]) / denom[c];
+                    r[c]    = (x - y[c]) / denom[c];
                 }
             }
 
@@ -1074,8 +1075,8 @@ ImageBufAlgo::contrast_remap(ImageBuf& dst, const ImageBuf& src,
                              cspan<float> scontrast, cspan<float> sthresh,
                              ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::contrast_remap");
-    if (!IBAprep(roi, &dst, &src))
+    OIIO::pvt::LoggedTimer logtime("IBA::contrast_remap");
+    if (!IBAprep(roi, &dst, &src, IBAprep_CLAMP_MUTUAL_NCHANNELS))
         return false;
     // Force all the input spans to have values for all channels.
     int n = dst.nchannels();
@@ -1148,7 +1149,7 @@ bool
 ImageBufAlgo::saturate(ImageBuf& dst, const ImageBuf& src, float scale,
                        int firstchannel, ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::saturate");
+    OIIO::pvt::LoggedTimer logtime("IBA::saturate");
     if (!IBAprep(roi, &dst, &src, IBAprep_CLAMP_MUTUAL_NCHANNELS))
         return false;
 
@@ -1199,6 +1200,436 @@ ImageBufAlgo::saturate(const ImageBuf& src, float scale, int firstchannel,
 
 
 
+// Compute the sum of the values, and the sum of the products of each pair of
+// values, of the `nchannels` channels starting at `firstchannel`, over all
+// the pixels of the ROI. Pixels in which any of those channels is not finite
+// are skipped entirely, so that the accumulated moments always describe a
+// consistent set of pixels. `count` returns how many pixels were tallied.
+template<class S>
+static bool
+decorr_stretch_stats_(const ImageBuf& src, int firstchannel, int nchannels,
+                      span<double> sum, span<double> sum2, int64_t& count,
+                      ROI roi, int nthreads)
+{
+    spin_mutex mutex;  // protect the shared sums when merging
+    parallel_for_chunked(
+        roi.ybegin, roi.yend, 64,
+        [&](int64_t ybegin, int64_t yend) {
+            ROI subroi(roi.xbegin, roi.xend, int(ybegin), int(yend), roi.zbegin,
+                       roi.zend, firstchannel, firstchannel + nchannels);
+            int64_t n = 0;
+            std::vector<double> s(nchannels, 0.0);
+            std::vector<double> s2(size_t(nchannels) * nchannels, 0.0);
+            std::vector<float> v(nchannels);
+            for (ImageBuf::ConstIterator<S> p(src, subroi); !p.done(); ++p) {
+                bool finite = true;
+                for (int c = 0; c < nchannels; ++c) {
+                    v[c] = p[firstchannel + c];
+                    finite &= std::isfinite(v[c]);
+                }
+                if (!finite)
+                    continue;
+                ++n;
+                for (int i = 0; i < nchannels; ++i) {
+                    s[i] += v[i];
+                    for (int j = 0; j <= i; ++j)
+                        s2[i * nchannels + j] += double(v[i]) * double(v[j]);
+                }
+            }
+            spin_lock lock(mutex);
+            count += n;
+            for (int i = 0; i < nchannels; ++i) {
+                sum[i] += s[i];
+                for (int j = 0; j <= i; ++j)
+                    sum2[i * nchannels + j] += s2[i * nchannels + j];
+            }
+        },
+        paropt(nthreads));
+    return true;
+}
+
+
+
+// Eigen decomposition of the symmetric n x n matrix A (row major), by cyclic
+// Jacobi rotation. A is destroyed in the process. The eigenvalues are
+// returned in `eval`, and the corresponding eigenvectors are the columns of
+// `evec`. Only meant for the very small n of a channel covariance matrix. The
+// rotation formulas are the classical ones for cyclic Jacobi: Golub & Van
+// Loan, "Matrix Computations", "The Symmetric Eigenvalue Problem", section
+// "Jacobi Methods" (8.5 in the 4th edition).
+// (Fun fact: Charlie Van Loan was LG's undergraduate advisor!)
+static void
+jacobi_eigen_symmetric(span<double> A, int n, span<double> eval,
+                       span<double> evec)
+{
+    for (int i = 0; i < n; ++i)
+        for (int j = 0; j < n; ++j)
+            evec[i * n + j] = (i == j) ? 1.0 : 0.0;
+    for (int sweep = 0; sweep < 50; ++sweep) {
+        // Are we converged? Compare the off-diagonal energy to the diagonal.
+        double off = 0.0, diag = 0.0;
+        for (int i = 0; i < n; ++i) {
+            diag += A[i * n + i] * A[i * n + i];
+            for (int j = i + 1; j < n; ++j)
+                off += A[i * n + j] * A[i * n + j];
+        }
+        if (off <= 1.0e-24 * diag || off == 0.0)
+            break;
+        for (int p = 0; p < n; ++p) {
+            for (int q = p + 1; q < n; ++q) {
+                double apq = A[p * n + q];
+                if (apq == 0.0)
+                    continue;
+                // Rotate by the angle that zeroes out element (p,q).
+                double theta = (A[q * n + q] - A[p * n + p]) / (2.0 * apq);
+                double t = (theta >= 0.0 ? 1.0 : -1.0)
+                           / (std::abs(theta) + std::sqrt(theta * theta + 1.0));
+                double c = 1.0 / std::sqrt(t * t + 1.0);
+                double s = t * c;
+                for (int k = 0; k < n; ++k) {  // A = A * J
+                    double akp = A[k * n + p], akq = A[k * n + q];
+                    A[k * n + p] = c * akp - s * akq;
+                    A[k * n + q] = s * akp + c * akq;
+                }
+                for (int k = 0; k < n; ++k) {  // A = J^T * A
+                    double apk = A[p * n + k], aqk = A[q * n + k];
+                    A[p * n + k] = c * apk - s * aqk;
+                    A[q * n + k] = s * apk + c * aqk;
+                }
+                for (int k = 0; k < n; ++k) {  // V = V * J
+                    double vkp = evec[k * n + p], vkq = evec[k * n + q];
+                    evec[k * n + p] = c * vkp - s * vkq;
+                    evec[k * n + q] = s * vkp + c * vkq;
+                }
+            }
+        }
+    }
+    for (int i = 0; i < n; ++i)
+        eval[i] = A[i * n + i];
+}
+
+
+
+template<class Rtype, class Atype>
+static bool
+decorr_stretch_apply_(ImageBuf& R, const ImageBuf& A, int firstchannel,
+                      int nchannels, cspan<float> M, cspan<float> inmean,
+                      cspan<float> outmean, ROI roi, int nthreads)
+{
+    ImageBufAlgo::parallel_image(roi, nthreads, [&](ROI roi) {
+        int lastchannel = firstchannel + nchannels;
+        std::vector<float> v(nchannels);
+        ImageBuf::ConstIterator<Atype> a(A, roi);
+        for (ImageBuf::Iterator<Rtype> r(R, roi); !r.done(); ++r, ++a) {
+            for (int c = roi.chbegin; c < firstchannel; ++c)
+                r[c] = a[c];
+            for (int i = 0; i < nchannels; ++i)
+                v[i] = a[firstchannel + i] - inmean[i];
+            for (int i = 0; i < nchannels; ++i) {
+                const float* m = &M[i * nchannels];
+                float sum      = outmean[i];
+                for (int j = 0; j < nchannels; ++j)
+                    sum += m[j] * v[j];
+                r[firstchannel + i] = sum;
+            }
+            for (int c = lastchannel; c < roi.chend; ++c)
+                r[c] = a[c];
+        }
+    });
+    return true;
+}
+
+
+
+// Per-channel affine remap of the stretched channels, saturating whatever
+// falls outside [0,1]. This is how the optional percentile contrast stretch
+// is applied, once the thresholds are known.
+template<class Rtype>
+static bool
+decorr_stretch_remap_(ImageBuf& R, int firstchannel, int nchannels,
+                      cspan<float> scale, cspan<float> offset, ROI roi,
+                      int nthreads)
+{
+    ImageBufAlgo::parallel_image(roi, nthreads, [&](ROI roi) {
+        for (ImageBuf::Iterator<Rtype> r(R, roi); !r.done(); ++r)
+            for (int i = 0; i < nchannels; ++i) {
+                float v = r[firstchannel + i] * scale[i] + offset[i];
+                r[firstchannel + i] = clamp(v, 0.0f, 1.0f);
+            }
+    });
+    return true;
+}
+
+
+
+// Find the values at the `percentile` and (100-`percentile`) points of the
+// distribution of each stretched channel of `dst`, and return the scale and
+// offset that map that span onto [0,1].
+static bool
+decorr_stretch_percentile(ImageBuf& dst, int firstchannel, int nchannels,
+                          float percentile, span<float> scale,
+                          span<float> offset, ROI roi, int nthreads)
+{
+    const int bins = 65536;
+    auto stats     = ImageBufAlgo::computePixelStats(dst, roi, nthreads);
+    if (stats.min.size() == 0) {
+        dst.errorfmt(
+            "ImageBufAlgo::decorr_stretch() could not analyze the results");
+        return false;
+    }
+    for (int i = 0; i < nchannels; ++i) {
+        int c     = firstchannel + i;
+        scale[i]  = 1.0f;
+        offset[i] = 0.0f;
+        float lo = stats.min[c], hi = stats.max[c];
+        if (hi <= lo)
+            continue;  // A channel with no variation has nothing to stretch.
+        auto hist = ImageBufAlgo::histogram(dst, c, bins, lo, hi, false, roi,
+                                            nthreads);
+        if (hist.empty()) {
+            dst.errorfmt("ImageBufAlgo::decorr_stretch() {}", dst.geterror());
+            return false;
+        }
+        imagesize_t total = 0;
+        for (auto h : hist)
+            total += h;
+        imagesize_t tail = imagesize_t(0.01 * percentile * double(total));
+        imagesize_t cum  = 0;
+        int lobin = 0, hibin = bins - 1;
+        for (int b = 0; b < bins; ++b) {
+            cum += hist[b];
+            if (cum > tail) {
+                lobin = b;
+                break;
+            }
+        }
+        cum = 0;
+        for (int b = 0; b < bins; ++b) {
+            cum += hist[b];
+            if (cum >= total - tail) {
+                hibin = b;
+                break;
+            }
+        }
+        float width = (hi - lo) / bins;
+        float loval = lo + lobin * width;
+        float hival = lo + (hibin + 1) * width;
+        if (hival > loval) {
+            scale[i]  = 1.0f / (hival - loval);
+            offset[i] = -loval * scale[i];
+        }
+    }
+    return true;
+}
+
+
+
+bool
+ImageBufAlgo::decorr_stretch(ImageBuf& dst, const ImageBuf& src, KWArgs options,
+                             ROI roi, int nthreads)
+{
+    OIIO::pvt::LoggedTimer logtime("IBA::decorr_stretch");
+    static const ustring firstchannel_us("firstchannel"),
+        nchannels_us("nchannels"), scale_us("scale"), sigma_us("sigma"),
+        mean_us("mean"), percentile_us("percentile"), mode_us("mode");
+    int firstchannel = 0;
+    int nchannels    = 0;  // 0 means "choose a sensible default below"
+    float scale      = 1.0f;
+    float sigma      = 0.0f;
+    float outmeanval = 0.0f;
+    float percentile = 0.0f;
+    bool have_mean   = false;
+    string_view mode;
+    for (auto&& pv : options) {
+        if (pv.name() == firstchannel_us)
+            firstchannel = pv.get_int();
+        else if (pv.name() == nchannels_us)
+            nchannels = pv.get_int();
+        else if (pv.name() == scale_us)
+            scale = pv.get_float(1.0f);
+        else if (pv.name() == sigma_us)
+            sigma = pv.get_float();
+        else if (pv.name() == mean_us) {
+            outmeanval = pv.get_float();
+            have_mean  = true;
+        } else if (pv.name() == percentile_us)
+            percentile = pv.get_float();
+        else if (pv.name() == mode_us)
+            mode = pv.get_ustring();
+        else {
+            dst.errorfmt(
+                "ImageBufAlgo::decorr_stretch() unknown parameter \"{}\"",
+                pv.name());
+            return false;
+        }
+    }
+    if (percentile < 0.0f || percentile >= 50.0f) {
+        dst.errorfmt(
+            "ImageBufAlgo::decorr_stretch() percentile must be at least 0 and less than 50, not {}",
+            percentile);
+        return false;
+    }
+    bool correlation = (mode == "correlation");
+    if (!correlation && mode.size() && mode != "covariance") {
+        dst.errorfmt(
+            "ImageBufAlgo::decorr_stretch() mode must be \"covariance\" or \"correlation\", not \"{}\"",
+            mode);
+        return false;
+    }
+
+    if (!IBAprep(roi, &dst, &src, IBAprep_CLAMP_MUTUAL_NCHANNELS))
+        return false;
+
+    int alpha_channel = src.spec().alpha_channel;
+    int z_channel     = src.spec().z_channel;
+    if (nchannels == 0) {
+        // No channel count requested: use the first three channels, or
+        // however many of them exist, but never reach into alpha or z.
+        nchannels = std::min(3, roi.chend - firstchannel);
+        for (int c : { alpha_channel, z_channel })
+            if (c >= firstchannel && c < firstchannel + nchannels)
+                nchannels = c - firstchannel;
+    } else {
+        for (int c : { alpha_channel, z_channel })
+            if (c >= firstchannel && c < firstchannel + nchannels) {
+                dst.errorfmt(
+                    "ImageBufAlgo::decorr_stretch() cannot stretch the alpha or z channel, but you asked it to operate on channels {}-{}, and channel {} is one of those.",
+                    firstchannel, firstchannel + nchannels - 1, c);
+                return false;
+            }
+    }
+    if (nchannels < 1 || firstchannel < roi.chbegin
+        || firstchannel + nchannels > roi.chend) {
+        dst.errorfmt(
+            "ImageBufAlgo::decorr_stretch() was asked to operate on {} channels starting at channel {}, but the ROI only holds channels {}-{}.",
+            nchannels, firstchannel, roi.chbegin, roi.chend - 1);
+        return false;
+    }
+
+    // Step 1: accumulate the first and second moments of the channels of
+    // interest, from which the mean and the covariance follow.
+    std::vector<double> sum(nchannels, 0.0);
+    std::vector<double> sum2(size_t(nchannels) * nchannels, 0.0);
+    int64_t count = 0;
+    bool ok       = true;
+    OIIO_DISPATCH_TYPES(ok, "decorr_stretch", decorr_stretch_stats_,
+                        src.spec().format, src, firstchannel, nchannels, sum,
+                        sum2, count, roi, nthreads);
+    if (!ok)
+        return false;
+
+    std::vector<double> mean(nchannels, 0.0);
+    std::vector<double> cov(size_t(nchannels) * nchannels, 0.0);
+    if (count) {
+        double invcount = 1.0 / double(count);
+        for (int i = 0; i < nchannels; ++i)
+            mean[i] = sum[i] * invcount;
+        for (int i = 0; i < nchannels; ++i)
+            for (int j = 0; j <= i; ++j) {
+                double c = sum2[i * nchannels + j] * invcount
+                           - mean[i] * mean[j];
+                // A variance can only come out negative through round-off.
+                if (i == j)
+                    c = std::max(0.0, c);
+                cov[i * nchannels + j] = cov[j * nchannels + i] = c;
+            }
+    }
+
+    // Step 2: the eigenvectors of the covariance matrix are the principal
+    // axes of the distribution of colors, the eigenvalues their variances.
+    // In "correlation" mode we instead use the correlation matrix, which is
+    // the covariance of the channels after each has been divided by its own
+    // standard deviation, so that all of them carry equal weight no matter
+    // how much any one of them varies.
+    std::vector<double> invsigma(nchannels, 0.0);
+    for (int i = 0; i < nchannels; ++i) {
+        double sd   = std::sqrt(cov[i * nchannels + i]);
+        invsigma[i] = sd > 0.0 ? 1.0 / sd : 0.0;
+    }
+    std::vector<double> eval(nchannels, 0.0);
+    std::vector<double> evec(size_t(nchannels) * nchannels, 0.0);
+    std::vector<double> tmp(cov);
+    if (correlation)
+        for (int i = 0; i < nchannels; ++i)
+            for (int j = 0; j < nchannels; ++j)
+                tmp[i * nchannels + j] *= invsigma[i] * invsigma[j];
+    jacobi_eigen_symmetric(tmp, nchannels, eval, evec);
+
+    // Step 3: build the matrix that scales each principal axis to unit
+    // variance and rotates back, then gives each channel the standard
+    // deviation we want it to end up with.
+    double maxeval = 0.0;
+    for (int i = 0; i < nchannels; ++i) {
+        eval[i] = std::max(0.0, eval[i]);  // no negatives but for round-off
+        maxeval = std::max(maxeval, eval[i]);
+    }
+    std::vector<double> stretch(nchannels, 0.0);
+    for (int i = 0; i < nchannels; ++i) {
+        // An axis with no measurable variation carries no information, so
+        // flatten it rather than amplify its round-off.
+        if (eval[i] > 1.0e-12 * maxeval)
+            stretch[i] = 1.0 / std::sqrt(eval[i]);
+    }
+    std::vector<float> M(size_t(nchannels) * nchannels);
+    std::vector<float> inmean(nchannels), outmean(nchannels);
+    for (int i = 0; i < nchannels; ++i) {
+        double sig = scale
+                     * (sigma > 0.0f ? sigma
+                                     : std::sqrt(cov[i * nchannels + i]));
+        for (int j = 0; j < nchannels; ++j) {
+            double m = 0.0;
+            for (int k = 0; k < nchannels; ++k)
+                m += evec[i * nchannels + k] * stretch[k]
+                     * evec[j * nchannels + k];
+            if (correlation) {
+                // The rotation was derived for standardized channels, so
+                // standardize the input on the way in.
+                m *= invsigma[j];
+            }
+            M[i * nchannels + j] = float(sig * m);
+        }
+        inmean[i]  = float(mean[i]);
+        outmean[i] = have_mean ? outmeanval : float(mean[i]);
+    }
+
+    // Step 4: apply it to every pixel.
+    OIIO_DISPATCH_COMMON_TYPES2(ok, "decorr_stretch", decorr_stretch_apply_,
+                                dst.spec().format, src.spec().format, dst, src,
+                                firstchannel, nchannels, M, inmean, outmean,
+                                roi, nthreads);
+
+    // Step 5, if it was asked for: a final per-channel contrast stretch that
+    // pushes the requested percentile of each tail out to the ends of the
+    // [0,1] range. It depends on the distribution of the results, so it takes
+    // another look at the image we just made.
+    if (ok && percentile > 0.0f) {
+        std::vector<float> pscale(nchannels), poffset(nchannels);
+        ok = decorr_stretch_percentile(dst, firstchannel, nchannels, percentile,
+                                       pscale, poffset, roi, nthreads);
+        if (ok)
+            OIIO_DISPATCH_COMMON_TYPES(ok, "decorr_stretch",
+                                       decorr_stretch_remap_, dst.spec().format,
+                                       dst, firstchannel, nchannels, pscale,
+                                       poffset, roi, nthreads);
+    }
+    return ok;
+}
+
+
+
+ImageBuf
+ImageBufAlgo::decorr_stretch(const ImageBuf& src, KWArgs options, ROI roi,
+                             int nthreads)
+{
+    ImageBuf result;
+    bool ok = decorr_stretch(result, src, options, roi, nthreads);
+    if (!ok && !result.has_error())
+        result.errorfmt("ImageBufAlgo::decorr_stretch() error");
+    return result;
+}
+
+
+
 template<class D, class S>
 static bool
 color_map_(ImageBuf& dst, const ImageBuf& src, int srcchannel, int nknots,
@@ -1230,7 +1661,7 @@ ImageBufAlgo::color_map(ImageBuf& dst, const ImageBuf& src, int srcchannel,
                         int nknots, int channels, cspan<float> knots, ROI roi,
                         int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::color_map");
+    OIIO::pvt::LoggedTimer logtime("IBA::color_map");
     if (srcchannel >= src.nchannels()) {
         dst.errorfmt("invalid source channel selected");
         return false;
@@ -1358,7 +1789,7 @@ bool
 ImageBufAlgo::color_map(ImageBuf& dst, const ImageBuf& src, int srcchannel,
                         string_view mapname, ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::color_map");
+    OIIO::pvt::LoggedTimer logtime("IBA::color_map");
     if (srcchannel >= src.nchannels()) {
         dst.errorfmt("invalid source channel selected");
         return false;
@@ -1565,7 +1996,7 @@ ImageBufAlgo::fixNonFinite(ImageBuf& dst, const ImageBuf& src,
                            NonFiniteFixMode mode, int* pixelsFixed, ROI roi,
                            int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::fixNonFinite");
+    OIIO::pvt::LoggedTimer logtime("IBA::fixNonFinite");
     if (mode != ImageBufAlgo::NONFINITE_NONE
         && mode != ImageBufAlgo::NONFINITE_BLACK
         && mode != ImageBufAlgo::NONFINITE_BOX3
@@ -1575,7 +2006,8 @@ ImageBufAlgo::fixNonFinite(ImageBuf& dst, const ImageBuf& src,
         return false;
     }
 
-    if (!IBAprep(roi, &dst, &src, IBAprep_SUPPORT_DEEP))
+    if (!IBAprep(roi, &dst, &src,
+                 IBAprep_SUPPORT_DEEP | IBAprep_CLAMP_MUTUAL_NCHANNELS))
         return false;
 
     // Initialize
@@ -1586,8 +2018,9 @@ ImageBufAlgo::fixNonFinite(ImageBuf& dst, const ImageBuf& src,
     *pixelsFixed = 0;
 
     // Start by copying dst to src, if they aren't the same image
-    if (&dst != &src)
-        ok &= ImageBufAlgo::copy(dst, src, TypeDesc::UNKNOWN, roi, nthreads);
+    if (&dst != &src
+        && !ImageBufAlgo::copy(dst, src, TypeDesc::UNKNOWN, roi, nthreads))
+        return false;
 
     if (dst.deep())
         ok &= fixNonFinite_deep_(dst, mode, pixelsFixed, roi, nthreads);
@@ -1708,18 +2141,22 @@ over_impl(ImageBuf& R, const ImageBuf& A, const ImageBuf& B, bool zcomp,
 
 
 
-// Special case -- 4 channel RGBA float, in-memory buffer, no wrapping.
+// Special case -- 4 channel RGBA float for R, A, and B, in-memory buffers
+// with contiguous scanlines, no wrapping.
 // Use loops and SIMD.
 static bool
 over_impl_rgbafloat(ImageBuf& R, const ImageBuf& A, const ImageBuf& B, ROI roi,
                     int nthreads)
 {
     using namespace simd;
-    OIIO_DASSERT(A.localpixels() && B.localpixels()
-                 && A.spec().format == TypeFloat && A.nchannels() == 4
-                 && B.spec().format == TypeFloat && B.nchannels() == 4
-                 && A.spec().alpha_channel == 3 && A.spec().z_channel < 0
-                 && B.spec().alpha_channel == 3 && B.spec().z_channel < 0);
+    OIIO_DASSERT(R.localpixels() && A.localpixels() && B.localpixels()
+                 && R.spec().format == TypeFloat && R.nchannels() == 4
+                 && R.contiguous_scanline() && A.contiguous_scanline()
+                 && B.contiguous_scanline() && A.spec().format == TypeFloat
+                 && A.nchannels() == 4 && B.spec().format == TypeFloat
+                 && B.nchannels() == 4 && A.spec().alpha_channel == 3
+                 && A.spec().z_channel < 0 && B.spec().alpha_channel == 3
+                 && B.spec().z_channel < 0);
     // const int nchannels = 4, alpha_channel = 3;
     ImageBufAlgo::parallel_image(roi, nthreads, [=, &R, &A, &B](ROI roi) {
         vfloat4 zero = vfloat4::Zero();
@@ -1750,21 +2187,25 @@ bool
 ImageBufAlgo::over(ImageBuf& dst, const ImageBuf& A, const ImageBuf& B, ROI roi,
                    int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::over");
+    OIIO::pvt::LoggedTimer logtime("IBA::over");
     if (!IBAprep(roi, &dst, &A, &B, NULL,
                  IBAprep_REQUIRE_ALPHA | IBAprep_REQUIRE_SAME_NCHANNELS))
         return false;
 
-    if (A.localpixels() && B.localpixels() && A.spec().format == TypeFloat
-        && A.nchannels() == 4 && B.spec().format == TypeFloat
-        && B.nchannels() == 4 && A.spec().alpha_channel == 3
+    if (dst.localpixels() && A.localpixels() && B.localpixels()
+        && dst.spec().format == TypeFloat && dst.nchannels() == 4
+        && A.spec().format == TypeFloat && A.nchannels() == 4
+        && B.spec().format == TypeFloat && B.nchannels() == 4
+        && dst.contiguous_scanline() && A.contiguous_scanline()
+        && B.contiguous_scanline() && A.spec().alpha_channel == 3
         && A.spec().z_channel < 0 && B.spec().alpha_channel == 3
         && B.spec().z_channel < 0 && A.roi().contains(roi)
         && B.roi().contains(roi) && roi.chbegin == 0 && roi.chend == 4) {
-        // Easy case -- both buffers are float, 4 channels, alpha is
-        // channel[3], no special z channel, and pixel data windows
-        // completely cover the roi. This reduces to a simpler case we can
-        // handle without iterators and taking advantage of SIMD.
+        // Easy case -- all buffers are float, 4 channels, contiguous
+        // pixels within each scanline, alpha is channel[3], no special z
+        // channel, and A and B data windows completely cover the roi. This
+        // reduces to a simpler case we can handle without iterators and
+        // taking advantage of SIMD.
         return over_impl_rgbafloat(dst, A, B, roi, nthreads);
     }
 
@@ -1793,7 +2234,7 @@ bool
 ImageBufAlgo::zover(ImageBuf& dst, const ImageBuf& A, const ImageBuf& B,
                     bool z_zeroisinf, ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::zover");
+    OIIO::pvt::LoggedTimer logtime("IBA::zover");
     if (!IBAprep(roi, &dst, &A, &B, NULL,
                  IBAprep_REQUIRE_ALPHA | IBAprep_REQUIRE_Z
                      | IBAprep_REQUIRE_SAME_NCHANNELS))
@@ -1819,4 +2260,4 @@ ImageBufAlgo::zover(const ImageBuf& A, const ImageBuf& B, bool z_zeroisinf,
 }
 
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

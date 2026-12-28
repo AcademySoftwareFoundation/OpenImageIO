@@ -2,19 +2,77 @@ Reading ../oiio-images/webp/1.webp
 ../oiio-images/webp/1.webp :  550 x  368, 3 channel, uint8 webp
     SHA-1: C8D715F7E492E94E29FFF0E605E0F00F1892FC7A
     channel list: R, G, B
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
 Reading ../oiio-images/webp/2.webp
 ../oiio-images/webp/2.webp :  550 x  404, 3 channel, uint8 webp
     SHA-1: 6679CBF3655C40A6ECE9188DDC136BE18599C138
     channel list: R, G, B
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
 Reading ../oiio-images/webp/3.webp
 ../oiio-images/webp/3.webp : 1280 x  720, 3 channel, uint8 webp
     SHA-1: AC77455077A5C8E9271B16FCB3A3E520CBA42018
     channel list: R, G, B
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
 Reading ../oiio-images/webp/4.webp
 ../oiio-images/webp/4.webp : 1024 x  772, 3 channel, uint8 webp
     SHA-1: 8F42E3DCCE6FE15146BA06C440C15B7831F60572
     channel list: R, G, B
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
+Reading rgba.webp
+rgba.webp            :   64 x   64, 4 channel, uint8 webp
+    SHA-1: 897256B6709E1A4DA9DABA92B6BDE39CCFCCD8C1
+    channel list: R, G, B, A
+    oiio:ColorSpace: "srgb_rec709_scene"
+    oiio:UnassociatedAlpha: 1
+Reading resolution.webp
+resolution.webp      :    4 x    4, 3 channel, uint8 webp
+    SHA-1: C17FD92682CA5B304AC71074B558DDA9E8EB4D66
+    channel list: R, G, B
+    ResolutionUnit: "in"
+    XResolution: 150
+    YResolution: 150
+    oiio:ColorSpace: "srgb_rec709_scene"
+Reading resolution-int.webp
+resolution-int.webp  :    4 x    4, 3 channel, uint8 webp
+    SHA-1: C17FD92682CA5B304AC71074B558DDA9E8EB4D66
+    channel list: R, G, B
+    ResolutionUnit: "cm"
+    XResolution: 72
+    YResolution: 72
+    oiio:ColorSpace: "srgb_rec709_scene"
+Reading resolution-numunit.webp
+resolution-numunit.webp :    4 x    4, 3 channel, uint8 webp
+    SHA-1: C17FD92682CA5B304AC71074B558DDA9E8EB4D66
+    channel list: R, G, B
+    ResolutionUnit: "in"
+    XResolution: 300
+    YResolution: 300
+    oiio:ColorSpace: "srgb_rec709_scene"
+short-exif-len0.webp-ok
+short-exif-len4.webp-ok
+short-exif-len5.webp-ok
+short-exif-len6.webp-ok
+short-exif-len13.webp-ok
+oiiotool ERROR: read : "src/bomb-16383.webp": Couldn't decode
+Full command line was:
+> oiiotool --info -v -a --no-metamatch DateTime|Software|OriginatingProgram|ImageHistory --hash src/bomb-16383.webp
+   8 x    8, 3 channel, float webp (2 subimages)
+    Stats Min: 0 0 0 (of 255)
+    Stats Max: 204 102 51 (of 255)
+    Stats Avg: 51.00 25.50 12.75 (of 255)
+    Stats StdDev: 88.33 44.17 22.08 (of 255)
+    Stats NanCount: 0 0 0 
+    Stats InfCount: 0 0 0 
+    Stats FiniteCount: 64 64 64 
+    Constant: No
+    Monochrome: No
+   8 x    8, 4 channel, float webp (2 subimages)
+    Stats Min: 0 0 0 0 (of 255)
+    Stats Max: 204 102 50 255 (of 255)
+    Stats Avg: 51.00 25.50 12.50 63.75 (of 255)
+    Stats StdDev: 88.33 44.17 21.65 110.42 (of 255)
+    Stats NanCount: 0 0 0 0 
+    Stats InfCount: 0 0 0 0 
+    Stats FiniteCount: 64 64 64 64 
+    Constant: No
+    Monochrome: No

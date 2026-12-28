@@ -1,0 +1,42 @@
+iconvert ERROR: Tile part length size inconsistent with stream length
+Failed to decode the codestream in the JP2 file
+Comparing "../oiio-images/jpeg2000/broken/issue_3427.jp2" and "issue_3427.jp2"
+idiff ERROR: Could not read ../oiio-images/jpeg2000/broken/issue_3427.jp2:
+	Invalid image file "../oiio-images/jpeg2000/broken/issue_3427.jp2": Tile part length size inconsistent with stream length
+Failed to decode the codestream in the JP2 file
+Invalid image file "../oiio-images/jpeg2000/broken/issue_3427.jp2": Tile part length size inconsistent with stream length
+Failed to decode the codestream in the JP2 file
+Comparing "../common/tahoe-tiny.tif" and "tiled.jp2"
+PASS
+  32 x   32, 1 channel, float jpeg2000
+    Stats Min: 128 (of 255)
+    Stats Max: 128 (of 255)
+    Stats Avg: 128.00 (of 255)
+    Stats StdDev: 0.00 (of 255)
+    Stats NanCount: 0 
+    Stats InfCount: 0 
+    Stats FiniteCount: 1024 
+    Constant: Yes
+    Constant Color: 128.00 (of 255)
+    Monochrome: Yes
+oiiotool ERROR: read : "src/bomb-tiles.j2c": jpeg2000 header's tile layout needs at least 349440 bytes, but the file is only 171 bytes; probably a corrupt or malicious header
+Full command line was:
+> oiiotool --info -v src/bomb-tiles.j2c
+ICCProfile of tahoe-icc.jp2
+    ICCProfile: 0, 0, 2, 48, 65, 68, 66, 69, 2, 16, 0, 0, 109, 110, 116, 114, ... [560 x uint8]
+    ICCProfile:attributes: "Reflective, Glossy, Positive, Color"
+    ICCProfile:cmm_type: 1094992453
+    ICCProfile:color_space: "RGB"
+    ICCProfile:copyright: "Copyright 1999 Adobe Systems Incorporated"
+    ICCProfile:creation_date: "1999:06:03 00:00:00"
+    ICCProfile:creator_signature: "41444245"
+    ICCProfile:device_class: "Display device profile"
+    ICCProfile:flags: "Not Embedded, Independent"
+    ICCProfile:manufacturer: "6e6f6e65"
+    ICCProfile:model: "0"
+    ICCProfile:platform_signature: "Apple Computer, Inc."
+    ICCProfile:profile_connection_space: "XYZ"
+    ICCProfile:profile_description: "Adobe RGB (1998)"
+    ICCProfile:profile_size: 560
+    ICCProfile:profile_version: "2.1.0"
+    ICCProfile:rendering_intent: "Perceptual"

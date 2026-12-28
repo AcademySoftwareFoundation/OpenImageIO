@@ -22,9 +22,6 @@
 #include <OpenImageIO/timer.h>
 #include <OpenImageIO/unordered_map_concurrent.h>
 
-OIIO_NAMESPACE_BEGIN
-
-
 #ifndef NDEBUG
 #    define IMAGECACHE_TIME_STATS 1
 #else
@@ -39,19 +36,20 @@ OIIO_NAMESPACE_BEGIN
 #define TILE_CACHE_SHARDS 128
 
 
+OIIO_NAMESPACE_BEGIN
+struct ImageCacheFootprint;
+OIIO_NAMESPACE_END
+
+
+OIIO_NAMESPACE_3_1_BEGIN
+namespace pvt {
+const char* texture_format_name(TexFormat f);
+const char* texture_type_name(TexFormat f);
+}  // namespace pvt
+
+
 
 struct TileID;
-class ImageCacheImpl;
-struct ImageCacheFootprint;
-
-namespace pvt {
-
-const char*
-texture_format_name(TexFormat f);
-const char*
-texture_type_name(TexFormat f);
-
-}  // namespace pvt
 
 
 
@@ -120,10 +118,7 @@ struct UdimInfo {
 
     UdimInfo() {}
     UdimInfo(ustring filename, ImageCacheFile* icfile, int u, int v)
-        : filename(filename)
-        , icfile(icfile)
-        , u(u)
-        , v(v)
+        : filename(filename), icfile(icfile), u(u), v(v)
     {
     }
     UdimInfo(const UdimInfo& other)
@@ -158,8 +153,8 @@ struct UdimInfo {
 /// thread-specific IC data including microcache and statistics.
 ///
 class OIIO_API ImageCacheFile final : public RefCnt {
-    using TexFormat = pvt::TexFormat;
-    using EnvLayout = pvt::EnvLayout;
+    using TexFormat = v3_1::pvt::TexFormat;
+    using EnvLayout = v3_1::pvt::EnvLayout;
     using UdimInfo  = pvt::UdimInfo;
 
 public:
@@ -209,7 +204,11 @@ public:
 
     /// Mark the file as recently used.
     ///
-    void use(void) { m_used = true; }
+    void use(void)
+    {
+        if (!m_used.load(std::memory_order_relaxed))
+            m_used.store(true, std::memory_order_relaxed);
+    }
 
     /// Try to release resources for this file -- if recently used, mark
     /// as not recently used; if already not recently used, close the
@@ -337,6 +336,8 @@ public:
         bool full_pixel_range : 1;   ///< pixel data window matches image window
         bool onetile : 1;            ///< Whole level fits on one tile
         bool polecolorcomputed : 1;  ///< Pole color was computed
+        bool untiled : 1;            ///< This level is not tiled in the file
+        bool autotiled : 1;          ///< This level is autotiled
 
         LevelInfo(ImageSpec* spec, ImageDims* dims = nullptr);
         LevelInfo(const LevelInfo& src);  // needed for vector<LevelInfo>
@@ -350,10 +351,9 @@ public:
         TypeDesc datatype;              ///< Type of pixels we store internally
         unsigned int channelsize = 0;   ///< Channel size, in bytes
         unsigned int pixelsize   = 0;   ///< Pixel size, in bytes
-        bool untiled             = false;  ///< Not tiled
+        bool untiled             = false;  ///< Some level is not tiled
         bool unmipped            = false;  ///< Not really MIP-mapped
         bool volume              = false;  ///< It's a volume image
-        bool autotiled           = false;  ///< We are autotiling this image
         bool full_pixel_range    = false;  ///< data window matches image window
         bool is_constant_image   = false;  ///< Is the image a constant color?
         bool has_average_color   = false;  ///< We have an average color
@@ -484,7 +484,7 @@ public:
 private:
     ustring m_filename_original;   ///< original filename before search path
     ustring m_filename;            ///< Filename
-    bool m_used;                   ///< Recently used (in the LRU sense)
+    std::atomic<bool> m_used;      ///< Recently used (in the LRU sense)
     bool m_broken;                 ///< has errors; can't be used properly
     bool m_allow_release = true;   ///< Allow the file to release()?
     std::string m_broken_message;  ///< Error message for why it's broken
@@ -804,7 +804,11 @@ public:
 
     /// Mark the tile as recently used.
     ///
-    void use() { m_used = 1; }
+    void use()
+    {
+        if (!m_used.load(std::memory_order_relaxed))
+            m_used.store(1, std::memory_order_relaxed);
+    }
 
     /// Mark the tile as not recently used, return its previous value.
     ///
@@ -931,7 +935,7 @@ public:
 
 
 
-/// Working implementation of the abstract ImageCache class.
+/// Working implementation of the ImageCache class.
 ///
 /// Some of the methods require a pointer to the thread-specific IC data
 /// including microcache and statistics.
@@ -1018,7 +1022,7 @@ public:
     void get_commontoworld(Imath::M44f& result) const { result = m_Mc2w; }
     int max_errors_per_file() const { return m_max_errors_per_file; }
 
-    std::string resolve_filename(const std::string& filename) const;
+    std::string resolve_filename(string_view filename) const;
 
     // Set m_max_open_files, with logic to try to clamp reasonably.
     void set_max_open_files(int m);
@@ -1151,7 +1155,8 @@ public:
                                           ImageCachePerThreadInfo* thread_info);
 
     /// Find the tile specified by id.  If found, return true and place
-    /// the tile ref in thread_info->tile; if not found, return false.
+    /// the tile ref in thread_info->tile; if not found, or if its pixels
+    /// could not be read, return false.
     /// Try to avoid looking to the big cache (and locking) most of the
     /// time for fairly coherent tile access patterns, by using the
     /// per-thread microcache to boost our hit rate over the big cache.
@@ -1167,7 +1172,7 @@ public:
             if (tile->id() == id) {
                 if (mark_same_tile_used)
                     tile->use();
-                return true;  // already have the tile we want
+                return tile->valid();  // already have the tile we want
             }
             // Tile didn't match, maybe lasttile will?  Swap tile
             // and last tile.  Then the new one will either match,
@@ -1175,7 +1180,7 @@ public:
             tile.swap(thread_info->lasttile);
             if (tile && tile->id() == id) {
                 tile->use();
-                return true;
+                return tile->valid();
             }
         }
         return find_tile_main_cache(id, tile, thread_info);
@@ -1348,7 +1353,7 @@ private:
 
     mutable FilenameMap m_files;    ///< Map file names to ImageCacheFile's
     ustring m_file_sweep_name;      ///< Sweeper for "clock" paging algorithm
-    spin_mutex m_file_sweep_mutex;  ///< Ensure only one in check_max_files
+    std::mutex m_file_sweep_mutex;  ///< Ensure only one in check_max_files
 
     spin_mutex m_fingerprints_mutex;  ///< Protect m_fingerprints
     FingerprintMap m_fingerprints;    ///< Map fingerprints to files
@@ -1397,7 +1402,7 @@ private:
 };
 
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END
 
 
 #endif  // OPENIMAGEIO_IMAGECACHE_PVT_H

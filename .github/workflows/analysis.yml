@@ -2,6 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # https://github.com/AcademySoftwareFoundation/OpenImageIO
 
+# NOTE: Actions used here are locked in .github/workflows/actions.lock.
+# If you add, remove, or change the version of any `uses:` action (or add
+# a new workflow file), regenerate the lockfile and commit it:
+#     gh extension install github/gh-actions-lock   # once
+#     gh actions-lock
+# CI (lockfile.yml) runs `gh actions-lock --verify` and fails if stale.
+
 name: Analysis
 
 on:
@@ -14,19 +21,19 @@ on:
     # Run on pushes only to main or if the branch name contains "analysis"
     branches:
       - main
-      - dev-3.0
+      - dev-3.2
       - '*analysis*'
       - '*sonar*'
     paths:
       - '**'
       - '!**.md'
-      - '!**.rst'
-      - '!**/ci.yml'
-      - '!**/docs.yml'
-      - '!**/scorecard.yml'
-      - '!**/wheel.yml'
+      - '!**/*.yml'
+      - '**/analysis.yml'
+      - '**/build-steps.yml'
       - '!**.properties'
+      - '!pyproject.toml'
       - '!docs/**'
+      - '!src/doc/**'
   # Run analysis on PRs only if the branch name indicates that the purpose of
   # the PR is related to the Sonar analysis. We don't run on every PR because
   # the analysis run is very expensive and just isn't usually necessary.
@@ -51,7 +58,7 @@ jobs:
     name: "SonarCloud Analysis"
     # Exclude runs on forks, since only the main org has the SonarCloud
     # account credentials.
-    if: github.repository == 'AcademySoftwareFoundation/OpenImageIO'
+    if: github.event.repository.fork == false
     uses: ./.github/workflows/build-steps.yml
     # Must let the called steps workflow inherit necessary secrets
     secrets:
@@ -68,6 +75,7 @@ jobs:
       depcmds: ${{ matrix.depcmds }}
       extra_artifacts: ${{ matrix.extra_artifacts }}
       fmt_ver: ${{ matrix.fmt_ver }}
+      fmt_commit: ${{ matrix.fmt_commit }}
       opencolorio_ver: ${{ matrix.opencolorio_ver }}
       openexr_ver: ${{ matrix.openexr_ver }}
       pybind11_ver: ${{ matrix.pybind11_ver }}
@@ -87,17 +95,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - desc: sonar gcc11/C++17 py310 exr3.2 ocio2.3
+          - desc: sonar gcc14/C++20 py3.13 exr3.4 ocio2.5
             nametag: static-analysis-sonar
-            os: ubuntu-latest
-            container: aswf/ci-osl:2024-clang17
-            cxx_std: 17
-            python_ver: "3.11"
+            runner: ubuntu-latest
+            container: aswf/ci-oiio:2027.1
+            cxx_std: 20
+            python_ver: "3.13"
             simd: "avx2,f16c"
-            fmt_ver: 10.1.1
-            pybind11_ver: v2.12.0
+            opencolorio_ver: v2.3.2
             coverage: 1
-            # skip_tests: 1
             sonar: 1
             setenvs: export SONAR_SERVER_URL="https://sonarcloud.io"
                             BUILD_WRAPPER_OUT_DIR=/__w/OpenImageIO/OpenImageIO/bw_output

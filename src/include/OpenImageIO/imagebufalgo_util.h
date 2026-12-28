@@ -13,11 +13,8 @@
 
 
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
 
-using std::bind;
-using std::cref;
-using std::ref;
 using namespace std::placeholders;
 using std::placeholders::_1;
 
@@ -103,6 +100,11 @@ parallel_image(ROI roi, std::function<void(ROI)> f)
 /// specified but not initialized or are broken, it's an error, so return
 /// false. If all is ok, return true.
 ///
+/// The adjusted `roi` never has a negative `chbegin`, and `chend` is limited
+/// to the images' channels; if that leaves no channels, `chbegin` is lowered
+/// to `chend`, giving an empty range. A newly allocated flat `dst`'s
+/// channels outside the adjusted range are zero-filled.
+///
 /// The `options` list contains optional ParamValue's that control the
 /// behavior, including what input configurations are considered errors, and
 /// policies for how an uninitialized output is constructed from knowledge of
@@ -142,7 +144,7 @@ parallel_image(ROI roi, std::function<void(ROI)> f)
 ///   - "clamp_mutual_nchannels" : int (default: 0)
 ///
 ///     If nonzero, clamp roi.chend to the minimum number of channels of any
-///     of the input images.
+///     of the input images (and of `dst`, if already initialized).
 ///
 ///   - "support_deep" : string (default: "false")
 ///
@@ -188,9 +190,8 @@ parallel_image(ROI roi, std::function<void(ROI)> f)
 ///     If nonzero and `dst` is uninitialized, fill `dst` with 0 values if we
 ///     allocate space for it.
 ///
-bool
-IBAprep(ROI& roi, ImageBuf& dst, cspan<const ImageBuf*> srcs = {},
-        KWArgs options = {}, ImageSpec* force_spec = nullptr);
+bool IBAprep(ROI& roi, ImageBuf& dst, cspan<const ImageBuf*> srcs = {},
+             KWArgs options = {}, ImageSpec* force_spec = nullptr);
 
 
 /// Common preparation for IBA functions: Given an ROI (which may or may not
@@ -205,10 +206,9 @@ IBAprep(ROI& roi, ImageBuf& dst, cspan<const ImageBuf*> srcs = {},
 /// If all is ok, return true.  Some additional checks and behaviors may be
 /// specified by the 'prepflags', which is a bit field defined by
 /// IBAprep_flags.
-bool OIIO_API
-IBAprep(ROI& roi, ImageBuf* dst, const ImageBuf* A = NULL,
-        const ImageBuf* B = NULL, const ImageBuf* C = NULL,
-        ImageSpec* force_spec = NULL, int prepflags = 0);
+bool OIIO_API IBAprep(ROI& roi, ImageBuf* dst, const ImageBuf* A = NULL,
+                      const ImageBuf* B = NULL, const ImageBuf* C = NULL,
+                      ImageSpec* force_spec = NULL, int prepflags = 0);
 inline bool
 IBAprep(ROI& roi, ImageBuf* dst, const ImageBuf* A, const ImageBuf* B,
         ImageSpec* force_spec, int prepflags = 0)
@@ -792,14 +792,15 @@ inline bool is_common_pixel_type(TypeDesc t)
 ///   version of the operation that allows specialization to any other pixel
 ///   data types
 //
-OIIO_NODISCARD OIIO_API ImageBuf
-perpixel_op(const ImageBuf& src,
-            function_view<bool(span<float>, cspan<float>)> op,
-            KWArgs options = {});
+OIIO_NODISCARD OIIO_API ImageBuf perpixel_op(
+    const ImageBuf& src, function_view<bool(span<float>, cspan<float>)> op,
+    KWArgs options = {});
 
 /// A version of perpixel_op that performs a binary operation, taking two
 /// source images and a 3-argument `op` function that receives a destination
-/// and two source pixels.
+/// and two source pixels. If the sources have different numbers of channels,
+/// `op` is passed only the channels both have, and the result's remaining
+/// channels are zero (the "clamp_mutual_nchannels" hint is always on).
 OIIO_NODISCARD OIIO_API ImageBuf
 perpixel_op(const ImageBuf& srcA, const ImageBuf& srcB,
             function_view<bool(span<float>, cspan<float>, cspan<float>)> op,
@@ -808,4 +809,10 @@ perpixel_op(const ImageBuf& srcA, const ImageBuf& srcB,
 }  // end namespace ImageBufAlgo
 
 
+OIIO_NAMESPACE_3_1_END
+
+
+OIIO_NAMESPACE_BEGIN
+using namespace std::placeholders;
+using std::placeholders::_1;
 OIIO_NAMESPACE_END

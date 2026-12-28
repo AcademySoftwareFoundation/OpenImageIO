@@ -5,6 +5,7 @@
 
 #include <iostream>
 
+#include <limits>
 #include <tsl/robin_map.h>
 
 #include <OpenImageIO/fmath.h>
@@ -23,7 +24,7 @@ extern "C" {
 #    include <OpenImageIO/detail/pugixml/pugixml.hpp>
 #endif
 
-#define DEBUG_XMP_READ 0
+#define DEBUG_XMP_READ  0
 #define DEBUG_XMP_WRITE 0
 
 #define MY_ENCODING "ISO-8859-1"
@@ -55,10 +56,7 @@ struct XMPtag {
 
     XMPtag(const char* xname, const char* oname, TypeDesc type = TypeUnknown,
            int spec = 0)
-        : xmpname(xname)
-        , oiioname(oname)
-        , oiiotype(type)
-        , special(spec)
+        : xmpname(xname), oiioname(oname), oiiotype(type), special(spec)
     {
     }
 };
@@ -98,8 +96,8 @@ static XMPtag xmptag[] = {
     { "tiff:Software", "Software", TypeDesc::STRING, TiffRedundant },
 
     { "exif:ColorSpace", "Exif:ColorSpace", TypeDesc::INT, ExifRedundant },
-    { "exif:PixelXDimension", "", TypeDesc::INT, ExifRedundant|TiffRedundant},
-    { "exif:PixelYDimension", "", TypeDesc::INT, ExifRedundant|TiffRedundant },
+    { "exif:PixelXDimension", "Exif:PixelXDimension", TypeDesc::INT, ExifRedundant|TiffRedundant},
+    { "exif:PixelYDimension", "Exif:PixelYDimension", TypeDesc::INT, ExifRedundant|TiffRedundant },
     { "exifEX:PhotographicSensitivity", "Exif:ISOSpeedRatings", TypeDesc::INT, ExifRedundant },
 
     { "xmp:CreateDate", "DateTime", TypeDesc::STRING, DateConversion|TiffRedundant },
@@ -228,9 +226,14 @@ public:
     XMPtagMap(const XMPtag* tag_table)
     {
         for (const XMPtag* t = &tag_table[0]; t->xmpname; ++t) {
-            std::string lower(t->xmpname);
-            Strutil::to_lower(lower);
-            m_tagmap[lower] = t;
+            std::string lower_xmp(t->xmpname);
+            Strutil::to_lower(lower_xmp);
+            m_tagmap[lower_xmp] = t;
+            if (t->oiioname && t->oiioname[0]) {
+                std::string lower_oiio(t->oiioname);
+                Strutil::to_lower(lower_oiio);
+                m_tagmap[lower_oiio] = t;
+            }
         }
     }
 
@@ -275,6 +278,40 @@ parse_rational(string_view s, int& n, int& d)
 
 
 
+// Bounds on the work an XMP decode may do. Real XMP is a few hundred bytes
+// to a few tens of KB, nested a handful of levels deep, holding tens of
+// attributes. These caps sit far above anything legitimate; they exist
+// because every one of those quantities is otherwise bounded only by the
+// length of an attacker-supplied packet.
+static constexpr int max_xmp_depth      = 64;
+static constexpr size_t max_xmp_attribs = 4096;
+static constexpr size_t max_xmp_bytes   = 1024 * 1024;
+
+
+// Running totals for one decode. `bytes` accumulates the size add_attrib()
+// reports for each attribute it writes; for a list attribute that size is the
+// whole re-joined list, so this total is the quadratic cost of growing the
+// list, and capping it caps that cost directly.
+struct XMPbudget {
+    size_t bytes   = 0;
+    size_t attribs = 0;
+
+    bool exhausted() const
+    {
+        return bytes > max_xmp_bytes || attribs > max_xmp_attribs;
+    }
+
+    // Charge one attribute write; return false once the budget is gone.
+    bool spend(size_t nbytes)
+    {
+        bytes += nbytes;
+        ++attribs;
+        return !exhausted();
+    }
+};
+
+
+
 // Utility: add an attribute to the spec with the given xml name and
 // value.  Search for it in xmptag, and if found that will tell us what
 // the type is supposed to be, as well as any special handling.  If not
@@ -294,13 +331,14 @@ add_attrib(ImageSpec& spec, string_view xmlname, string_view xmlvalue,
 
     // See if it's in the xmp table, which will tell us something about the
     // proper type (everything in the xml itself just looks like a string).
-    if (const XMPtag* xt = xmp_tagmap_ref().find(xmlname)) {
-        if (!xt->oiioname || !xt->oiioname[0])
+    const XMPtag* xmptagptr = xmp_tagmap_ref().find(xmlname);
+    if (xmptagptr) {
+        if (!xmptagptr->oiioname || !xmptagptr->oiioname[0])
             return 0;  // ignore it purposefully
         // Found
-        oiioname = xt->oiioname;
-        oiiotype = xt->oiiotype;
-        special  = xt->special;
+        oiioname = xmptagptr->oiioname;
+        oiiotype = xmptagptr->oiiotype;
+        special  = xmptagptr->special;
     }
 
     // Also try looking it up to see if it's a known exif tag.
@@ -317,13 +355,28 @@ add_attrib(ImageSpec& spec, string_view xmlname, string_view xmlvalue,
                  && count == 1) {
             oiiotype = TypeDesc::FLOAT;
             special  = Rational;
-        } else if (tifftype == TIFF_ASCII)
+        } else if (tifftype == TIFF_ASCII || tifftype == EXIF_UTF8_TYPE)
             oiiotype = TypeDesc::STRING;
         else if (tifftype == TIFF_BYTE && count == 1)
             oiiotype = TypeDesc::INT;
         else if (tifftype == TIFF_NOTYPE)
             return 0;  // skip
     }
+
+    if (Strutil::istarts_with(xmlname, "tiff:")) {
+        if (!xmptagptr)  // Ignore any "tiff:" entry not in the table
+            return 0;
+        if (special & TiffRedundant)  // Ignore ones marked redundant
+            return 0;
+        // Ignore any TIFF related ones we already have set in the spec, don't
+        // let the XMP version overwrite what we gleaned directly from the
+        // file.
+        if (spec.find_attribute(oiioname))
+            return 0;
+    }
+
+    if (special & Suppress)
+        return 0;  // Marked as one to suppress
 
     // Guess the type if unknown
     if (oiiotype == TypeUnknown) {
@@ -408,32 +461,19 @@ add_attrib(ImageSpec& spec, string_view xmlname, string_view xmlvalue,
 
 
 
-// Utility: Search str for the first substring in str (starting from
-// position pos) that starts with startmarker and ends with endmarker.
-// If not found, return false.  If found, return true, store the
-// beginning and ending indices in startpos and endpos.
-static bool
-extract_middle(string_view str, size_t pos, string_view startmarker,
-               string_view endmarker, size_t& startpos, size_t& endpos)
-{
-    startpos = str.find(startmarker, pos);
-    if (startpos == std::string::npos)
-        return false;  // start marker not found
-    endpos = str.find(endmarker, startpos);
-    if (endpos == std::string::npos)
-        return false;  // end marker not found
-    endpos += endmarker.size();
-    return true;
-}
-
-
 // Decode one XMP node and its children.
 // Return value is the size of the resulting attribute (can be used to
 // catch runaway or corrupt XML).
 static size_t
-decode_xmp_node(pugi::xml_node node, ImageSpec& spec, int level = 1,
-                const char* parentname = NULL, bool isList = false)
+decode_xmp_node(pugi::xml_node node, ImageSpec& spec, XMPbudget& budget,
+                int level = 1, const char* parentname = NULL,
+                bool isList = false)
 {
+    // Each level of XML nesting costs a stack frame here, and a packet can
+    // nest as deep as its own length allows, so cap the descent.
+    if (level > max_xmp_depth)
+        return 0;
+
     std::string mylist;  // will accumulate for list items
     size_t totalsize = 0;
     for (; node; node = node.next_sibling()) {
@@ -457,10 +497,12 @@ decode_xmp_node(pugi::xml_node node, ImageSpec& spec, int level = 1,
                 totalsize += sz;
                 // As a guard against runaway lists or corrupt XMP blocks,
                 // don't let attribute lists grow to more than 64KB each.
-                if (sz > 64 * 1024)
+                if (!budget.spend(sz) || sz > 64 * 1024)
                     break;
             }
         }
+        if (budget.exhausted())
+            break;
         if (Strutil::iequals(node.name(), "xmpMM::History")) {
             // FIXME -- image history is complicated. Come back to it.
             continue;
@@ -480,12 +522,12 @@ decode_xmp_node(pugi::xml_node node, ImageSpec& spec, int level = 1,
             || Strutil::iequals(node.name(), "rdf:li")) {
             // Various kinds of lists.  Recurse, pass the parent name
             // down, and let the child know it's part of a list.
-            totalsize += decode_xmp_node(node.first_child(), spec, level + 1,
-                                         parentname, true);
+            totalsize += decode_xmp_node(node.first_child(), spec, budget,
+                                         level + 1, parentname, true);
         } else {
             // Not a list, but it's got children.  Recurse.
-            totalsize += decode_xmp_node(node.first_child(), spec, level + 1,
-                                         node.name(), isList);
+            totalsize += decode_xmp_node(node.first_child(), spec, budget,
+                                         level + 1, node.name(), isList);
         }
 
         // If this node has a value but no name, it's definitely part
@@ -496,16 +538,22 @@ decode_xmp_node(pugi::xml_node node, ImageSpec& spec, int level = 1,
                 mylist += ";";
             mylist += node.value();
             totalsize += mylist.size();
+            if (mylist.size() > max_xmp_bytes)
+                break;
         }
         // As a guard against runaway lists or corrupt XMP blocks,
         // don't let attribute lists grow to more than 64KB each.
         if (isList && totalsize > 64 * 1024)
             break;
+        if (budget.exhausted())
+            break;
     }
 
     // If we have accumulated a list, turn it into an attribute
     if (parentname && mylist.size()) {
-        totalsize += add_attrib(spec, parentname, mylist, true);
+        size_t sz = add_attrib(spec, parentname, mylist, true);
+        totalsize += sz;
+        budget.spend(sz);
     }
     return totalsize;
 }
@@ -513,7 +561,10 @@ decode_xmp_node(pugi::xml_node node, ImageSpec& spec, int level = 1,
 
 }  // anonymous namespace
 
+OIIO_NAMESPACE_END
 
+
+OIIO_NAMESPACE_3_1_BEGIN
 
 bool
 decode_xmp(cspan<uint8_t> xml, ImageSpec& spec)
@@ -533,40 +584,72 @@ decode_xmp(string_view xml, ImageSpec& spec)
 #endif
     if (!xml.length())
         return true;
-    for (size_t startpos = 0, endpos = 0;
-         extract_middle(xml, endpos, "<rdf:Description", "</rdf:Description>",
-                        startpos, endpos);) {
-        // Turn that middle section into an XML document
-        string_view rdf = xml.substr(startpos, endpos - startpos);  // scooch in
+    // Some callers (e.g. JPEG APP1 markers) prepend a namespace URI before the
+    // actual XML. Skip any leading non-XML content.
+    auto xmlstart = xml.find('<');
+    if (xmlstart == string_view::npos)
+        return true;
+    xml = xml.substr(xmlstart);
+    pugi::xml_document doc;
+    pugi::xml_parse_result parse_result
+        = doc.load_buffer(xml.data(), xml.size(),
+                          pugi::parse_default | pugi::parse_fragment);
+    if (!parse_result) {
 #if DEBUG_XMP_READ
-        std::cerr << "RDF is:\n---\n" << rdf.substr(0, 4096) << "\n---\n";
+        std::cerr << "Error parsing XML @" << parse_result.offset << ": "
+                  << parse_result.description() << "\n";
 #endif
-        pugi::xml_document doc;
-        pugi::xml_parse_result parse_result
-            = doc.load_buffer(rdf.data(), rdf.size(),
-                              pugi::parse_default | pugi::parse_fragment);
-        if (!parse_result) {
-#if DEBUG_XMP_READ
-            std::cerr << "Error parsing XML @" << parse_result.offset << ": "
-                      << parse_result.description() << "\n";
-#endif
-            // Instead of returning early here if there were errors parsing
-            // the XML -- I have noticed that very minor XML malformations
-            // are common in XMP found in files -- hope for the best and
-            // go ahead and assume that maybe it managed to put something
-            // useful in the resulting document.
-#if 0
-            return true;
-#endif
-        }
-        // Decode the contents of the XML document (it will recurse)
-        decode_xmp_node(doc.first_child(), spec);
+        // Instead of returning early here if there were errors parsing
+        // the XML -- I have noticed that very minor XML malformations
+        // are common in XMP found in files -- hope for the best and
+        // go ahead and assume that maybe it managed to put something
+        // useful in the resulting document.
+    }
+    // Find the first rdf:Description node anywhere in the document.
+    // decode_xmp_node() iterates siblings, so passing the first one processes
+    // all rdf:Description siblings (i.e. all blocks in the rdf:RDF container).
+    auto first_desc = doc.find_node([](pugi::xml_node n) {
+        return strcmp(n.name(), "rdf:Description") == 0;
+    });
+    if (first_desc) {
+        XMPbudget budget;
+        // A file may hold many XMP packets (png allows any number of zTXt
+        // chunks), and ImageSpec::attribute() is a linear scan, so the cost is
+        // quadratic in the spec's total attribute count, not in any one
+        // packet's share. Charge what the spec already holds.
+        budget.attribs = spec.extra_attribs.size();
+        decode_xmp_node(first_desc, spec, budget);
     }
 #if DEBUG_XMP_READ
     std::cerr << "XMP total parse time " << timer() << "\n";
 #endif
 
     return true;
+}
+
+
+
+// Escape the XML metacharacters so a value cannot close its own quote (or its
+// element) and turn into markup. Values reaching the encoder are ordinary
+// metadata, which may equally well have arrived from a file read by
+// decode_xmp(), so they are not trusted to be XML-safe. Apostrophes are left
+// alone: every value we emit is inside double quotes, so escaping them would
+// only churn the output of files that are already fine.
+static std::string
+xml_escape(string_view s)
+{
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        switch (c) {
+        case '&': out += "&amp;"; break;
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        case '"': out += "&quot;"; break;
+        default: out += c; break;
+        }
+    }
+    return out;
 }
 
 
@@ -590,7 +673,9 @@ stringize(const ParamValue& p, const XMPtag& xmptag)
     } else if (p.type() == TypeDesc::FLOAT) {
         if (xmptag.special & Rational) {
             unsigned int num, den;
-            float_to_rational(p.get<float>(), num, den);
+            float f = clamp(p.get<float>(), 0.0f,
+                            std::numeric_limits<float>::max());
+            float_to_rational(f, num, den);
             return Strutil::fmt::format("{}/{}", num, den);
         } else {
             return p.get_string();
@@ -611,7 +696,8 @@ gather_xmp_attribs(const ImageSpec& spec,
         // name, where the xmp name is in the right category.
         const XMPtag* tag = xmp_tagmap_ref().find(p.name());
         if (tag) {
-            if (!Strutil::iequals(p.name(), tag->oiioname))
+            if (!Strutil::iequals(p.name(), tag->oiioname)
+                && !Strutil::iequals(p.name(), tag->xmpname))
                 continue;  // Name doesn't match
             if (tag->special & Suppress) {
                 break;  // Purposely suppressing
@@ -670,16 +756,18 @@ encode_xmp_category(std::vector<std::pair<const XMPtag*, std::string>>& list,
         if (Strutil::istarts_with(xmpname, pattern)) {
             std::string x;
             if (control == XMP_attribs)
-                x = Strutil::fmt::format("{}=\"{}\"", xmpname, val);
+                x = Strutil::fmt::format("{}=\"{}\"", xmpname, xml_escape(val));
             else if (control == XMP_AltList || control == XMP_BagList) {
                 std::vector<std::string> vals;
                 Strutil::split(val, vals, ";");
                 for (auto& val : vals) {
                     val = Strutil::strip(val);
-                    x += Strutil::fmt::format("<rdf:li>{}</rdf:li>", val);
+                    x += Strutil::fmt::format("<rdf:li>{}</rdf:li>",
+                                              xml_escape(val));
                 }
             } else
-                x = Strutil::fmt::format("<{}>{}</{}>", xmpname, val, xmpname);
+                x = Strutil::fmt::format("<{}>{}</{}>", xmpname,
+                                         xml_escape(val), xmpname);
             if (!x.empty() && control != XMP_suppress) {
                 if (!found) {
                     // if (nodename && nodename[0]) {
@@ -857,4 +945,4 @@ encode_xmp(const ImageSpec& spec, bool minimal)
 }
 
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

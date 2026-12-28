@@ -48,11 +48,10 @@ private:
     // Return true if ok, false if there was a read error.
     bool read_offset_tables();
 
-    // read channel scanline data from file, uncompress it and save the data to
-    // 'out' buffer; 'out' should be allocate before call to this method.
-    // Return true if ok, false if there was a read error.
-    bool uncompress_rle_channel(int scanline_off, int scanline_len,
-                                unsigned char* out);
+    // read channel scanline data from file, uncompress it and save the data
+    // to 'outbuf' buffer. Return true if ok, false if there was a read error.
+    bool uncompress_rle_channel(int64_t scanline_off, int64_t scanline_len,
+                                span<unsigned char> outbf);
 };
 
 
@@ -118,8 +117,10 @@ SgiInput::open(const std::string& name, ImageSpec& spec)
         return false;
     ioseek(0);
 
-    if (!read_header())
+    if (!read_header()) {
+        close();
         return false;
+    }
 
     if (m_sgi_header.magic != sgi_pvt::SGI_MAGIC) {
         errorfmt("\"{}\" is not a SGI file, magic number doesn't match",
@@ -159,14 +160,23 @@ SgiInput::open(const std::string& name, ImageSpec& spec)
     m_spec = ImageSpec(m_sgi_header.xsize, height, nchannels,
                        m_sgi_header.bpc == 1 ? TypeDesc::UINT8
                                              : TypeDesc::UINT16);
+
+    if (!check_open(m_spec, { 0, 65535, 0, 65535, 0, 1, 0, 4 })
+        || !check_compression_ratio(m_spec, ioproxy()->size())) {
+        close();
+        return false;
+    }
+
     if (Strutil::safe_strlen(m_sgi_header.imagename,
                              sizeof(m_sgi_header.imagename)))
         m_spec.attribute("ImageDescription", m_sgi_header.imagename);
 
     if (m_sgi_header.storage == sgi_pvt::RLE) {
         m_spec.attribute("compression", "rle");
-        if (!read_offset_tables())
+        if (!read_offset_tables()) {
+            close();
             return false;
+        }
     }
 
     spec = m_spec;
@@ -183,7 +193,7 @@ SgiInput::read_native_scanline(int subimage, int miplevel, int y, int /*z*/,
     if (!seek_subimage(subimage, miplevel))
         return false;
 
-    if (y < 0 || y > m_spec.height)
+    if (y < 0 || y >= m_spec.height)
         return false;
 
     y = m_spec.height - y - 1;
@@ -194,12 +204,13 @@ SgiInput::read_native_scanline(int subimage, int miplevel, int y, int /*z*/,
         // reading and uncompressing first channel (red in RGBA images)
         for (int c = 0; c < m_spec.nchannels; ++c) {
             // offset for this scanline/channel
-            ptrdiff_t off             = y + c * m_spec.height;
-            ptrdiff_t scanline_offset = start_tab[off];
-            ptrdiff_t scanline_length = length_tab[off];
+            ptrdiff_t off           = y + c * m_spec.height;
+            int64_t scanline_offset = start_tab[off];
+            int64_t scanline_length = length_tab[off];
             channeldata[c].resize(m_spec.width * bpc);
-            uncompress_rle_channel(scanline_offset, scanline_length,
-                                   &(channeldata[c][0]));
+            if (!uncompress_rle_channel(scanline_offset, scanline_length,
+                                        make_span(channeldata[c])))
+                return false;
         }
     } else {
         // non-RLE case -- just read directly into our channel data
@@ -239,19 +250,29 @@ SgiInput::read_native_scanline(int subimage, int miplevel, int y, int /*z*/,
 
 
 bool
-SgiInput::uncompress_rle_channel(int scanline_off, int scanline_len,
-                                 unsigned char* out)
+SgiInput::uncompress_rle_channel(int64_t scanline_off, int64_t scanline_len,
+                                 span<unsigned char> outbuf)
 {
-    int bpc = m_sgi_header.bpc;
-    std::unique_ptr<unsigned char[]> rle_scanline(
-        new unsigned char[scanline_len]);
-    ioseek(scanline_off);
-    if (!ioread(&rle_scanline[0], 1, scanline_len))
+    int bpc          = m_sgi_header.bpc;
+    int64_t filesize = ioproxy() ? ioproxy()->size() : 0;
+    if (scanline_off < 0 || scanline_len < 0 || scanline_off > filesize
+        || scanline_len > filesize - scanline_off) {
+        errorfmt("Corrupt RLE offset/length table");
         return false;
+    }
+    std::unique_ptr<unsigned char[]> rle_scanline_alloc(
+        new unsigned char[scanline_len]);
+    auto rle_scanline = make_span(rle_scanline_alloc.get(), scanline_len);
+    ioseek(scanline_off);
+    if (!ioread(rle_scanline.data(), 1, scanline_len))
+        return false;
+    OIIO_CONTRACT_ASSERT(outbuf.size()
+                         >= size_t(m_spec.width * m_sgi_header.bpc));
     int limit = m_spec.width;
     int i     = 0;
+    int iout  = 0;
     if (bpc == 1) {
-        // 1 bit per channel
+        // 1 byte per channel
         while (i < scanline_len) {
             // Read a byte, it is the count.
             unsigned char value = rle_scanline[i++];
@@ -262,25 +283,39 @@ SgiInput::uncompress_rle_channel(int scanline_off, int scanline_len,
             // If the high bit is set, we just copy the next 'count' values
             if (value & 0x80) {
                 while (count--) {
-                    OIIO_DASSERT(i < scanline_len && limit > 0);
-                    *(out++) = rle_scanline[i++];
+                    if (i >= scanline_len || limit <= 0) {
+                        errorfmt("Corrupt RLE data");
+                        return false;
+                    }
+                    outbuf[iout++] = rle_scanline[i++];
                     --limit;
                 }
             }
             // If the high bit is zero, we copy the NEXT value, count times
             else {
+                if (i >= scanline_len) {
+                    errorfmt("Corrupt RLE data");
+                    return false;
+                }
                 value = rle_scanline[i++];
                 while (count--) {
-                    OIIO_DASSERT(limit > 0);
-                    *(out++) = value;
+                    if (limit <= 0) {
+                        errorfmt("Corrupt RLE data");
+                        return false;
+                    }
+                    outbuf[iout++] = value;
                     --limit;
                 }
             }
         }
     } else if (bpc == 2) {
-        // 2 bits per channel
+        // 2 bytes per channel
         while (i < scanline_len) {
-            // Read a byte, it is the count.
+            // Read two bytes, it is the count.
+            if ((i + 1) >= scanline_len) {
+                errorfmt("Corrupt RLE data");
+                return false;
+            }
             unsigned short value = (rle_scanline[i] << 8) | rle_scanline[i + 1];
             i += 2;
             int count = value & 0x7F;
@@ -290,18 +325,28 @@ SgiInput::uncompress_rle_channel(int scanline_off, int scanline_len,
             // If the high bit is set, we just copy the next 'count' values
             if (value & 0x80) {
                 while (count--) {
-                    OIIO_DASSERT(i + 1 < scanline_len && limit > 0);
-                    *(out++) = rle_scanline[i++];
-                    *(out++) = rle_scanline[i++];
+                    if ((i + 1) >= scanline_len || limit <= 0) {
+                        errorfmt("Corrupt RLE data");
+                        return false;
+                    }
+                    outbuf[iout++] = rle_scanline[i++];
+                    outbuf[iout++] = rle_scanline[i++];
                     --limit;
                 }
             }
             // If the high bit is zero, we copy the NEXT value, count times
             else {
+                if ((i + 1) >= scanline_len) {
+                    errorfmt("Corrupt RLE data");
+                    return false;
+                }
                 while (count--) {
-                    OIIO_DASSERT(limit > 0);
-                    *(out++) = rle_scanline[i];
-                    *(out++) = rle_scanline[i + 1];
+                    if (limit <= 0) {
+                        errorfmt("Corrupt RLE data");
+                        return false;
+                    }
+                    outbuf[iout++] = rle_scanline[i];
+                    outbuf[iout++] = rle_scanline[i + 1];
                     --limit;
                 }
                 i += 2;
@@ -363,6 +408,23 @@ SgiInput::read_header()
         swap_endian(&m_sgi_header.pixmax);
         swap_endian(&m_sgi_header.colormap);
     }
+
+    if (m_sgi_header.magic != sgi_pvt::SGI_MAGIC) {
+        errorfmt("\"{}\" is not a SGI file, magic number doesn't match",
+                 m_filename);
+        return false;
+    }
+
+    // Corruption checks
+    if (m_sgi_header.storage < sgi_pvt::VERBATIM
+        || m_sgi_header.storage > sgi_pvt::RLE  //
+        || m_sgi_header.bpc < 1 || m_sgi_header.bpc > 2
+        || m_sgi_header.dimension > sgi_pvt::MULTI_SCANLINE_MULTI_CHANNEL
+        || m_sgi_header.dimension < sgi_pvt::ONE_SCANLINE_ONE_CHANNEL) {
+        errorfmt("Corrupt SGI header");
+        return false;
+    }
+
     return true;
 }
 
@@ -371,16 +433,26 @@ SgiInput::read_header()
 bool
 SgiInput::read_offset_tables()
 {
-    int tables_size = m_sgi_header.ysize * m_sgi_header.zsize;
+    // The RLE offset/length tables hold one entry per (scanline, channel),
+    // i.e. height * nchannels entries each. For a well-formed file this equals
+    // the header's ysize*zsize, but we deliberately size by the validated spec
+    // dimensions -- which are also what read_native_scanline() uses to index
+    // the tables -- so a corrupt header with bogus ysize/zsize cannot desync
+    // the table size from the indices and provoke an out-of-bounds access.
+    int tables_size = m_spec.height * m_spec.nchannels;
+    if (tables_size <= 0) {
+        errorfmt("Invalid SGI image dimensions");
+        return false;
+    }
     start_tab.resize(tables_size);
     length_tab.resize(tables_size);
-    if (!ioread(&start_tab[0], sizeof(uint32_t), tables_size)
-        || !ioread(&length_tab[0], sizeof(uint32_t), tables_size))
+    if (!ioread(start_tab.data(), sizeof(uint32_t), tables_size)
+        || !ioread(length_tab.data(), sizeof(uint32_t), tables_size))
         return false;
 
     if (littleendian()) {
-        swap_endian(&length_tab[0], length_tab.size());
-        swap_endian(&start_tab[0], start_tab.size());
+        swap_endian(length_tab.data(), length_tab.size());
+        swap_endian(start_tab.data(), start_tab.size());
     }
     return true;
 }

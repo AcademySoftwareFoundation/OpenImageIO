@@ -6,9 +6,10 @@
 # WebP by hand!
 ######################################################################
 
-set_cache (WebP_BUILD_VERSION 1.4.0 "WebP version for local builds")
-set (WebP_GIT_REPOSITORY "https://github.com/webmproject/libwebp.git")
-set (WebP_GIT_TAG "v${WebP_BUILD_VERSION}")
+set_cache (WebP_BUILD_VERSION 1.6.0 "WebP version for local builds")
+super_set (WebP_GIT_REPOSITORY "https://github.com/webmproject/libwebp.git")
+super_set (WebP_GIT_TAG "v${WebP_BUILD_VERSION}")
+super_set (WebP_GIT_COMMIT "4fa21912338357f89e4fd51cf2368325b59e9bd9")
 
 set_cache (WebP_BUILD_SHARED_LIBS OFF 
            DOC "Should execute a local WebP build; if necessary, build shared libraries" ADVANCED)
@@ -19,6 +20,7 @@ build_dependency_with_cmake(WebP
     VERSION         ${WebP_BUILD_VERSION}
     GIT_REPOSITORY  ${WebP_GIT_REPOSITORY}
     GIT_TAG         ${WebP_GIT_TAG}
+    GIT_COMMIT      ${WebP_GIT_COMMIT}
     CMAKE_ARGS
         -D BUILD_SHARED_LIBS=${WebP_BUILD_SHARED_LIBS}
         -D WEBP_BUILD_ANIM_UTILS=OFF
@@ -32,9 +34,6 @@ build_dependency_with_cmake(WebP
         -D WEBP_BUILD_EXTRAS=OFF
         -D CMAKE_INSTALL_LIBDIR=lib
     )
-
-# Set some things up that we'll need for a subsequent find_package to work
-set (WebP_ROOT ${WebP_LOCAL_INSTALL_DIR})
 
 # Signal to caller that we need to find again at the installed location
 set (WebP_REFIND TRUE)

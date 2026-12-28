@@ -10,6 +10,8 @@
     Orientation: 1 (normal)
     PixelAspectRatio: 1
     Software: "Firmware Version 1.0.7"
+    thumbnail_height: 3456
+    thumbnail_width: 5184
     Canon:AESetting: 0 (normal AE)
     Canon:AFPoint: 0
     Canon:AverageBlackLevel: 2047
@@ -73,7 +75,7 @@
     Exif:SubsecTimeDigitized: "00"
     Exif:SubsecTimeOriginal: "00"
     Exif:WhiteBalance: 0 (auto)
-    oiio:ColorSpace: "lin_rec709"
+    oiio:ColorSpace: "lin_rec709_scene"
     oiio:MakerNoteOffset: 0
     raw:cam_mul: 2076, 1024, 1584, 1024
     raw:cam_xyz: 0.6844, -0.0996, -0.0856, -0.3876, 1.1761, 0.2396, -0.0593, 0.1772, 0.6198, 0, 0, 0
@@ -93,6 +95,8 @@
     Orientation: 1 (normal)
     PixelAspectRatio: 1
     Software: "Ver.1.00 "
+    thumbnail_height: 4032
+    thumbnail_width: 6048
     Exif:ApertureValue: 4.97085 (f/5.6)
     Exif:Contrast: 0 (normal)
     Exif:CustomRendered: 0 (no)
@@ -161,7 +165,7 @@
     Nikon:NEFCompression: 3
     Nikon:ShootingMode: 0
     Nikon:VRMode: 0
-    oiio:ColorSpace: "lin_rec709"
+    oiio:ColorSpace: "lin_rec709_scene"
     oiio:MakerNoteOffset: 0
     raw:cam_mul: 463, 256, 396, 256
     raw:cam_xyz: 0.7171, -0.1986, -0.0648, -0.8085, 1.5555, 0.2718, -0.217, 0.2512, 0.7457, 0, 0, 0
@@ -181,6 +185,8 @@
     Orientation: 1 (normal)
     PixelAspectRatio: 1
     Software: "Digital Camera FinePix F700  Ver2.00"
+    thumbnail_height: 960
+    thumbnail_width: 1280
     Exif:ApertureValue: 3.69599 (f/3.6)
     Exif:BrightnessValue: 773/100 (7.73)
     Exif:CompressedBitsPerPixel: 30/10 (3)
@@ -233,7 +239,7 @@
     Fujifilm:Rating: 0
     Fujifilm:ShutterType: 0
     Fujifilm:WB_Preset: 0
-    oiio:ColorSpace: "lin_rec709"
+    oiio:ColorSpace: "lin_rec709_scene"
     oiio:MakerNoteOffset: 0
     raw:cam_mul: 131, 80, 97, 80
     raw:cam_xyz: 1.0004, -0.3219, -0.1201, -0.7036, 1.5047, 0.2107, -0.1863, 0.2565, 0.7736, 0, 0, 0
@@ -253,6 +259,8 @@
     Orientation: 1 (normal)
     PixelAspectRatio: 1
     Software: "Ver.1.00 "
+    thumbnail_height: 4032
+    thumbnail_width: 6048
     Exif:ApertureValue: 4.97085 (f/5.6)
     Exif:Contrast: 0 (normal)
     Exif:CustomRendered: 0 (no)
@@ -321,7 +329,7 @@
     Nikon:NEFCompression: 3
     Nikon:ShootingMode: 0
     Nikon:VRMode: 0
-    oiio:ColorSpace: "lin_rec709"
+    oiio:ColorSpace: "lin_rec709_scene"
     oiio:MakerNoteOffset: 0
     raw:cam_mul: 463, 256, 396, 256
     raw:cam_xyz: 0.7171, -0.1986, -0.0648, -0.8085, 1.5555, 0.2718, -0.217, 0.2512, 0.7457, 0, 0, 0
@@ -344,6 +352,8 @@
     Orientation: 1 (normal)
     PixelAspectRatio: 1
     Software: "Version 1.0                    "
+    thumbnail_height: 1200
+    thumbnail_width: 1600
     Exif:ApertureValue: 2 (f/2.0)
     Exif:Contrast: 0 (normal)
     Exif:CustomRendered: 1 (yes)
@@ -368,7 +378,7 @@
     Exif:Sharpness: 1 (soft)
     Exif:ShutterSpeedValue: 8.32193 (1/319 s)
     Exif:WhiteBalance: 1 (manual)
-    oiio:ColorSpace: "lin_rec709"
+    oiio:ColorSpace: "lin_rec709_scene"
     oiio:MakerNoteOffset: 0
     Olympus:AFFineTune: 255
     Olympus:AFFineTuneAdj: -32768, -32768, -32768
@@ -417,6 +427,8 @@
     Model: "DMC-G1"
     Orientation: 1 (normal)
     PixelAspectRatio: 1
+    thumbnail_height: 1440
+    thumbnail_width: 1920
     Exif:ApertureValue: 5.3107 (f/6.3)
     Exif:DateTimeDigitized: "2008:12:10 15:06:33"
     Exif:DateTimeOriginal: "2008:12:10 15:06:33"
@@ -429,7 +441,7 @@
     Exif:MaxApertureValue: 925/256 (3.61328)
     Exif:MeteringMode: 5 (pattern)
     Exif:ShutterSpeedValue: 8.64386 (1/399 s)
-    oiio:ColorSpace: "lin_rec709"
+    oiio:ColorSpace: "lin_rec709_scene"
     Panasonic:AFPoint: -1
     Panasonic:BlackLevel: 0, 0, 0, 0, 0, 0, 0, 0
     Panasonic:CameraFormat: 8
@@ -459,6 +471,8 @@
     Orientation: 1 (normal)
     PixelAspectRatio: 1
     Software: "K200D Ver 1.00         "
+    thumbnail_height: 2592
+    thumbnail_width: 3872
     Exif:ApertureValue: 6 (f/8.0)
     Exif:Contrast: 0 (normal)
     Exif:CustomRendered: 0 (no)
@@ -480,7 +494,7 @@
     Exif:ShutterSpeedValue: 7.96578 (1/249 s)
     Exif:SubjectDistanceRange: 3 (distant)
     Exif:WhiteBalance: 1 (manual)
-    oiio:ColorSpace: "lin_rec709"
+    oiio:ColorSpace: "lin_rec709_scene"
     oiio:MakerNoteOffset: 0
     Pentax:AFAdjustment: 0
     Pentax:AFPoint: -2
@@ -528,6 +542,8 @@
     Orientation: 1 (normal)
     PixelAspectRatio: 1
     Software: "DSLR-A300 v1.00"
+    thumbnail_height: 1080
+    thumbnail_width: 1616
     Exif:ApertureValue: 4.97085 (f/5.6)
     Exif:BrightnessValue: 137/100 (1.37)
     Exif:CompressedBitsPerPixel: 8/1 (8)
@@ -555,7 +571,7 @@
     Exif:Sharpness: 0 (normal)
     Exif:ShutterSpeedValue: 5.90689 (1/59 s)
     Exif:WhiteBalance: 0 (auto)
-    oiio:ColorSpace: "lin_rec709"
+    oiio:ColorSpace: "lin_rec709_scene"
     oiio:MakerNoteOffset: 0
     raw:cam_mul: 1972, 1024, 1632, 1024
     raw:cam_xyz: 0.9847, -0.3091, -0.0928, -0.8485, 1.6345, 0.2225, -0.0715, 0.0595, 0.7103, 0, 0, 0
@@ -585,6 +601,173 @@
     Sony:ImageStabilization: 1
     Sony:LensID: 40
     Sony:LensMount: 25
+Computing diff of "flipref1.tif" vs "flip1.tif"
+PASS
+Computing diff of "flipref2.tif" vs "flip2.tif"
+PASS
+Computing diff of "flipref3.tif" vs "flip3.tif"
+PASS
+Computing diff of "flipref4.tif" vs "flip4.tif"
+PASS
+Computing diff of "flipref5.tif" vs "flip5.tif"
+PASS
+Computing diff of "flipref6.tif" vs "flip6.tif"
+PASS
+Computing diff of "flipref7.tif" vs "flip7.tif"
+PASS
+src/valid-32x32.dng  :   32 x   32, 3 channel, uint16 raw
+src/valid-32x32.dng  :   32 x   32, 1 channel, uint16 raw
+    Stats Min: 0 (of 65535)
+    Stats Max: 16320 (of 65535)
+    Stats Avg: 8544.00 (of 65535)
+    Stats StdDev: 4577.57 (of 65535)
+    Stats NanCount: 0 
+    Stats InfCount: 0 
+    Stats FiniteCount: 1024 
+    Constant: No
+    Monochrome: Yes
+src/bad-exif-type.dng :   32 x   32, 3 channel, uint16 raw
+src/bad-exif-type.dng :   32 x   32, 1 channel, uint16 raw
+    Stats Min: 0 (of 65535)
+    Stats Max: 16320 (of 65535)
+    Stats Avg: 8544.00 (of 65535)
+    Stats StdDev: 4577.57 (of 65535)
+    Stats NanCount: 0 
+    Stats InfCount: 0 
+    Stats FiniteCount: 1024 
+    Constant: No
+    Monochrome: Yes
+src/truncated.dng    :   32 x   32, 3 channel, uint16 raw
+src/truncated.dng: Unexpected end of file
+src/truncated.dng    :   32 x   32, 1 channel, uint16 raw
+oiiotool ERROR: stats : Could not unpack "src/truncated.dng", Input/output error
+Full command line was:
+> oiiotool -iconfig raw:Demosaic none --stats src/truncated.dng
+oiiotool ERROR: read : "src/bomb-32000x32000.dng": raw header claims a 1953 MB image from a 208 byte file; probably a corrupt or malicious header
+Full command line was:
+> oiiotool --info src/bomb-32000x32000.dng
+oiiotool ERROR: read : "src/bomb-32000x32000.dng": raw header claims a 1953 MB image from a 208 byte file; probably a corrupt or malicious header
+Full command line was:
+> oiiotool -iconfig raw:Demosaic none --stats src/bomb-32000x32000.dng
+oiiotool ERROR: read : "src/bomb-16000x16000.dng": raw header claims a 1464 MB image from a 208 byte file; probably a corrupt or malicious header
+Full command line was:
+> oiiotool --oiioattrib try_all_readers 0 --info src/bomb-16000x16000.dng
+________________
+ROTATION 0 info:
+  24 x   22, 1 channel, float raw
+    channel list: Y
+    full/display size: 14 x 12
+    full/display origin: 4, 2
+ Full stats:
+  24 x   22, 1 channel, float raw
+    Stats Min: 32768 (of 65535)
+    Stats Max: 65535 (of 65535)
+    Stats Avg: 43193.86 (of 65535)
+    Stats StdDev: 15261.90 (of 65535)
+    Stats NanCount: 0 
+    Stats InfCount: 0 
+    Stats FiniteCount: 528 
+    Constant: No
+    Monochrome: Yes
+Crop stats:
+  14 x   12, 1 channel, float 
+    Stats Min: 1.000000 (float)
+    Stats Max: 1.000000 (float)
+    Stats Avg: 1.000000 (float)
+    Stats StdDev: 0.000000 (float)
+    Stats NanCount: 0 
+    Stats InfCount: 0 
+    Stats FiniteCount: 168 
+    Constant: Yes
+    Constant Color: 1.000000 (float)
+    Monochrome: Yes
+________________
+ROTATION 90 info:
+  22 x   24, 1 channel, float raw
+    channel list: Y
+    full/display size: 12 x 14
+    full/display origin: 8, 4
+ Full stats:
+  22 x   24, 1 channel, float raw
+    Stats Min: 32768 (of 65535)
+    Stats Max: 65535 (of 65535)
+    Stats Avg: 43193.86 (of 65535)
+    Stats StdDev: 15261.90 (of 65535)
+    Stats NanCount: 0 
+    Stats InfCount: 0 
+    Stats FiniteCount: 528 
+    Constant: No
+    Monochrome: Yes
+Crop stats:
+  12 x   14, 1 channel, float 
+    Stats Min: 1.000000 (float)
+    Stats Max: 1.000000 (float)
+    Stats Avg: 1.000000 (float)
+    Stats StdDev: 0.000000 (float)
+    Stats NanCount: 0 
+    Stats InfCount: 0 
+    Stats FiniteCount: 168 
+    Constant: Yes
+    Constant Color: 1.000000 (float)
+    Monochrome: Yes
+________________
+ROTATION 180 info:
+  24 x   22, 1 channel, float raw
+    channel list: Y
+    full/display size: 14 x 12
+    full/display origin: 6, 8
+ Full stats:
+  24 x   22, 1 channel, float raw
+    Stats Min: 32768 (of 65535)
+    Stats Max: 65535 (of 65535)
+    Stats Avg: 43193.86 (of 65535)
+    Stats StdDev: 15261.90 (of 65535)
+    Stats NanCount: 0 
+    Stats InfCount: 0 
+    Stats FiniteCount: 528 
+    Constant: No
+    Monochrome: Yes
+Crop stats:
+  14 x   12, 1 channel, float 
+    Stats Min: 1.000000 (float)
+    Stats Max: 1.000000 (float)
+    Stats Avg: 1.000000 (float)
+    Stats StdDev: 0.000000 (float)
+    Stats NanCount: 0 
+    Stats InfCount: 0 
+    Stats FiniteCount: 168 
+    Constant: Yes
+    Constant Color: 1.000000 (float)
+    Monochrome: Yes
+________________
+ROTATION 270 info:
+  22 x   24, 1 channel, float raw
+    channel list: Y
+    full/display size: 12 x 14
+    full/display origin: 2, 6
+ Full stats:
+  22 x   24, 1 channel, float raw
+    Stats Min: 32768 (of 65535)
+    Stats Max: 65535 (of 65535)
+    Stats Avg: 43193.86 (of 65535)
+    Stats StdDev: 15261.90 (of 65535)
+    Stats NanCount: 0 
+    Stats InfCount: 0 
+    Stats FiniteCount: 528 
+    Constant: No
+    Monochrome: Yes
+Crop stats:
+  12 x   14, 1 channel, float 
+    Stats Min: 1.000000 (float)
+    Stats Max: 1.000000 (float)
+    Stats Avg: 1.000000 (float)
+    Stats StdDev: 0.000000 (float)
+    Stats NanCount: 0 
+    Stats InfCount: 0 
+    Stats FiniteCount: 168 
+    Constant: Yes
+    Constant Color: 1.000000 (float)
+    Monochrome: Yes
 Comparing "RAW_CANON_EOS_7D.CR2.tif" and "ref/RAW_CANON_EOS_7D.CR2.tif"
 PASS
 Comparing "RAW_NIKON_D3X.NEF.tif" and "ref/RAW_NIKON_D3X.NEF.tif"

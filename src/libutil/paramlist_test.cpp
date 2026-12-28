@@ -3,6 +3,7 @@
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
 
+#include <cstring>
 #include <limits>
 
 #include <OpenImageIO/Imath.h>
@@ -284,8 +285,11 @@ test_from_string()
 void
 populate_pvl(ParamValueList& pl)
 {
-    pl["foo"]  = 42;
-    pl["pi"]   = float(M_PI);
+    pl["foo"]       = 42;
+    pl["foostring"] = "42";
+    pl["pi"]        = float(M_PI);
+    pl["pistring"]  = Strutil::to_string(float(M_PI));
+
     pl["bar"]  = "barbarbar?";
     pl["bar2"] = std::string("barbarbar?");
     pl["bar3"] = ustring("barbarbar?");
@@ -307,12 +311,17 @@ test_paramlist()
     print("ParamValueList pl footprint is: {}\n", pvt::footprint(pl));
 
     OIIO_CHECK_EQUAL(pl.get_int("foo"), 42);
+    OIIO_CHECK_EQUAL(pl.get_int("foostring"), 42);
+    OIIO_CHECK_EQUAL(pl.get_int("foostring", -12, false, false), -12);
     OIIO_CHECK_EQUAL(pl.get_int("pi", 4), 4);  // should fail int
     OIIO_CHECK_EQUAL(pl.get_float("pi"), float(M_PI));
+    OIIO_CHECK_EQUAL(pl.get_float("pistring"), float(M_PI));
+    OIIO_CHECK_EQUAL(pl.get_float("pistring", 3.0f, false, false), 3.0f);
     OIIO_CHECK_EQUAL(pl.get_int("bar"), 0);
     OIIO_CHECK_EQUAL(pl.get_int("bar"), 0);
     OIIO_CHECK_EQUAL(pl.get_string("bar"), "barbarbar?");
     OIIO_CHECK_EQUAL(pl.get_string("foo"), "42");
+    OIIO_CHECK_EQUAL(pl.get_string("foo", "fail", false, false), "fail");
     OIIO_CHECK_ASSERT(pl.find("foo") != pl.cend());
     OIIO_CHECK_ASSERT(pl.find("Foo") == pl.cend());
     OIIO_CHECK_ASSERT(pl.find("Foo", TypeDesc::UNKNOWN, false) != pl.cend());
@@ -465,6 +474,103 @@ test_paramlistspan()
 
 
 
+// Exercise the span<std::byte> getattribute and getattribute_indexed calls
+// of either ParamValueList or ParamValueSpan.
+template<typename PL>
+static void
+test_getattribute_span(const PL& pl)
+{
+    int i = 0;
+    OIIO_CHECK_ASSERT(
+        pl.getattribute("foo", TypeInt, as_writable_bytes(&i, 1)));
+    OIIO_CHECK_EQUAL(i, 42);
+
+    float f = 0.0f;
+    OIIO_CHECK_ASSERT(
+        pl.getattribute("foo", TypeFloat, as_writable_bytes(&f, 1)));
+    OIIO_CHECK_EQUAL(f, 42.0f);
+
+    ustring s;
+    OIIO_CHECK_ASSERT(
+        pl.getattribute("foo", TypeString, as_writable_bytes(&s, 1)));
+    OIIO_CHECK_EQUAL(s, "42");
+
+    Imath::Color3f c(0.0f);
+    OIIO_CHECK_ASSERT(
+        pl.getattribute("red", TypeColor, as_writable_bytes(&c, 1)));
+    OIIO_CHECK_EQUAL(c, Imath::Color3f(1.0f, 0.0f, 0.0f));
+
+    OIIO_CHECK_FALSE(
+        pl.getattribute("absent", TypeInt, as_writable_bytes(&i, 1)));
+
+    f = -1.0f;
+    OIIO_CHECK_ASSERT(
+        pl.getattribute_indexed("red", 0, TypeFloat, as_writable_bytes(&f, 1)));
+    OIIO_CHECK_EQUAL(f, 1.0f);
+    OIIO_CHECK_ASSERT(
+        pl.getattribute_indexed("red", 2, TypeFloat, as_writable_bytes(&f, 1)));
+    OIIO_CHECK_EQUAL(f, 0.0f);
+
+    // Out-of-range indices fail without touching the output
+    f = -1.0f;
+    OIIO_CHECK_FALSE(
+        pl.getattribute_indexed("red", 3, TypeFloat, as_writable_bytes(&f, 1)));
+    OIIO_CHECK_FALSE(pl.getattribute_indexed("red", -1, TypeFloat,
+                                             as_writable_bytes(&f, 1)));
+    OIIO_CHECK_EQUAL(f, -1.0f);
+}
+
+
+
+static void
+test_getattribute_spans()
+{
+    std::cout << "test_getattribute_spans\n";
+    ParamValueList pvlist;
+    populate_pvl(pvlist);
+    test_getattribute_span(pvlist);
+    test_getattribute_span(ParamValueSpan(pvlist));
+}
+
+
+
+// Constructing ParamValues and adding to a ParamValueList from spans of
+// const or non-const bytes, and string spans of non-const char*.
+static void
+test_byte_and_string_spans()
+{
+    std::cout << "test_byte_and_string_spans\n";
+    int val = 42;
+    std::byte bytes[sizeof(int)];
+    memcpy(bytes, &val, sizeof(val));
+    span<std::byte> mb(bytes);
+    cspan<std::byte> cb(bytes);
+
+    ParamValue a(ustring("a"), TypeInt, 1, mb);
+    ParamValue b(string_view("b"), TypeInt, 1, mb);
+    ParamValue c("c", TypeInt, 1, cb);
+    ParamValue d(std::string("d"), TypeInt, 1, cb);
+    OIIO_CHECK_EQUAL(a.get_int(), 42);
+    OIIO_CHECK_EQUAL(b.get_int(), 42);
+    OIIO_CHECK_EQUAL(c.get_int(), 42);
+    OIIO_CHECK_EQUAL(d.get_int(), 42);
+
+    ParamValueList pvl;
+    pvl.attribute("m", TypeInt, 1, mb);
+    pvl.attribute("c", TypeInt, 1, cb);
+    OIIO_CHECK_EQUAL(pvl.get_int("m"), 42);
+    OIIO_CHECK_EQUAL(pvl.get_int("c"), 42);
+
+    char str[] = "hello";
+    char* cstr = str;
+    pvl.attribute("s", TypeString, 1, cspan<char*>(&cstr, 1));
+    OIIO_CHECK_EQUAL(pvl.get_string("s"), "hello");
+    ParamValue e("e", TypeString, 1, cspan<char*>(&cstr, 1));
+    OIIO_CHECK_EQUAL(e.get_string(), "hello");
+}
+
+
+
 static void
 print_pv(const ParamValue& pv)
 {
@@ -542,6 +648,8 @@ main(int /*argc*/, char* /*argv*/[])
     test_delegates();
     test_implied_construction();
     test_paramlistspan();
+    test_getattribute_spans();
+    test_byte_and_string_spans();
 
     return unit_test_failures;
 }

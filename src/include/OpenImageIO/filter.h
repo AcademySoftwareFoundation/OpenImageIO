@@ -12,7 +12,7 @@
 #include <OpenImageIO/string_view.h>
 
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
 
 /// Quick structure that describes a filter.
 ///
@@ -35,10 +35,7 @@ public:
     /// Alias for a shared pointer to a filter
     using ref = std::shared_ptr<const Filter1D>;
 
-    Filter1D(float width)
-        : m_w(width)
-    {
-    }
+    Filter1D(float width) : m_w(width) {}
     virtual ~Filter1D(void) {};
 
     /// Get the width of the filter
@@ -90,11 +87,7 @@ public:
     /// Alias for a shared pointer to a filter
     using ref = std::shared_ptr<const Filter2D>;
 
-    Filter2D(float width, float height)
-        : m_w(width)
-        , m_h(height)
-    {
-    }
+    Filter2D(float width, float height) : m_w(width), m_h(height) {}
     virtual ~Filter2D(void) {};
 
     /// Get the width of the filter
@@ -156,4 +149,4 @@ protected:
 };
 
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

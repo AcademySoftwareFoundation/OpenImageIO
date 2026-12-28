@@ -86,7 +86,8 @@ time_read_image()
     for (ustring filename : input_filename) {
         auto in = ImageInput::open(filename.c_str());
         OIIO_ASSERT(in);
-        in->read_image(0, 0, 0, in->spec().nchannels, conversion, &buffer[0]);
+        (void)in->read_image(0, 0, 0, in->spec().nchannels, conversion,
+                             &buffer[0]);
         in->close();
     }
 }
@@ -126,10 +127,11 @@ time_read_64_scanlines_at_a_time()
             pixelsize = spec.pixel_bytes(true);  // UNKNOWN -> native
         imagesize_t scanlinesize = spec.width * pixelsize;
         for (int y = 0; y < spec.height; y += 64) {
-            in->read_scanlines(/*subimage=*/0, /*miplevel=*/0, y + spec.y,
-                               std::min(y + spec.y + 64, spec.y + spec.height),
-                               0, 0, spec.nchannels, conversion,
-                               &buffer[scanlinesize * y]);
+            bool ok = in->read_scanlines(
+                /*subimage=*/0, /*miplevel=*/0, y + spec.y,
+                std::min(y + spec.y + 64, spec.y + spec.height), 0, 0,
+                spec.nchannels, conversion, &buffer[scanlinesize * y]);
+            OIIO_ASSERT(ok);
         }
         in->close();
     }
@@ -185,7 +187,8 @@ time_write_image()
     OIIO_ASSERT(out);
     bool ok = out->open(output_filename, outspec);
     OIIO_ASSERT(ok);
-    out->write_image(bufspec.format, &buffer[0]);
+    ok = out->write_image(bufspec.format, &buffer[0]);
+    OIIO_CONTRACT_ASSERT(ok);
 }
 
 
@@ -200,10 +203,11 @@ time_write_scanline_at_a_time()
 
     size_t pixelsize         = outspec.nchannels * sizeof(float);
     imagesize_t scanlinesize = outspec.width * pixelsize;
-    for (int y = 0; y < outspec.height; ++y) {
-        out->write_scanline(y + outspec.y, outspec.z, bufspec.format,
-                            &buffer[scanlinesize * y]);
+    for (int y = 0; y < outspec.height && ok; ++y) {
+        ok = out->write_scanline(y + outspec.y, outspec.z, bufspec.format,
+                                 &buffer[scanlinesize * y]);
     }
+    OIIO_ASSERT(ok);
 }
 
 
@@ -215,16 +219,16 @@ time_write_64_scanlines_at_a_time()
     OIIO_ASSERT(out);
     bool ok = out->open(output_filename, outspec);
     OIIO_ASSERT(ok);
-
     size_t pixelsize         = outspec.nchannels * sizeof(float);
     imagesize_t scanlinesize = outspec.width * pixelsize;
-    for (int y = 0; y < outspec.height; y += 64) {
-        out->write_scanlines(y + outspec.y,
-                             std::min(y + outspec.y + 64,
-                                      outspec.y + outspec.height),
-                             outspec.z, bufspec.format,
-                             &buffer[scanlinesize * y]);
+    for (int y = 0; y < outspec.height && ok; y += 64) {
+        ok = out->write_scanlines(y + outspec.y,
+                                  std::min(y + outspec.y + 64,
+                                           outspec.y + outspec.height),
+                                  outspec.z, bufspec.format,
+                                  &buffer[scanlinesize * y]);
     }
+    OIIO_ASSERT(ok);
 }
 
 
@@ -240,16 +244,17 @@ time_write_tile_at_a_time()
     size_t pixelsize         = outspec.nchannels * sizeof(float);
     imagesize_t scanlinesize = outspec.width * pixelsize;
     imagesize_t planesize    = outspec.height * scanlinesize;
-    for (int z = 0; z < outspec.depth; z += outspec.tile_depth) {
-        for (int y = 0; y < outspec.height; y += outspec.tile_height) {
-            for (int x = 0; x < outspec.width; x += outspec.tile_width) {
-                out->write_tile(x + outspec.x, y + outspec.y, z + outspec.z,
-                                bufspec.format,
-                                &buffer[scanlinesize * y + pixelsize * x],
-                                pixelsize, scanlinesize, planesize);
+    for (int z = 0; z < outspec.depth && ok; z += outspec.tile_depth) {
+        for (int y = 0; y < outspec.height && ok; y += outspec.tile_height) {
+            for (int x = 0; x < outspec.width && ok; x += outspec.tile_width) {
+                ok = out->write_tile(x + outspec.x, y + outspec.y,
+                                     z + outspec.z, bufspec.format,
+                                     &buffer[scanlinesize * y + pixelsize * x],
+                                     pixelsize, scanlinesize, planesize);
             }
         }
     }
+    OIIO_ASSERT(ok);
 }
 
 
@@ -264,15 +269,19 @@ time_write_tiles_row_at_a_time()
 
     size_t pixelsize         = outspec.nchannels * sizeof(float);
     imagesize_t scanlinesize = outspec.width * pixelsize;
-    for (int z = 0; z < outspec.depth; z += outspec.tile_depth) {
-        for (int y = 0; y < outspec.height; y += outspec.tile_height) {
-            out->write_tiles(outspec.x, outspec.x + outspec.width,
-                             y + outspec.y, y + outspec.y + outspec.tile_height,
-                             z + outspec.z, z + outspec.z + outspec.tile_depth,
-                             bufspec.format, &buffer[scanlinesize * y],
-                             pixelsize /*xstride*/, scanlinesize /*ystride*/);
+    for (int z = 0; z < outspec.depth && ok; z += outspec.tile_depth) {
+        for (int y = 0; y < outspec.height && ok; y += outspec.tile_height) {
+            ok = out->write_tiles(outspec.x, outspec.x + outspec.width,
+                                  y + outspec.y,
+                                  y + outspec.y + outspec.tile_height,
+                                  z + outspec.z,
+                                  z + outspec.z + outspec.tile_depth,
+                                  bufspec.format, &buffer[scanlinesize * y],
+                                  pixelsize /*xstride*/,
+                                  scanlinesize /*ystride*/);
         }
     }
+    OIIO_ASSERT(ok);
 }
 
 
@@ -548,7 +557,9 @@ main(int argc, char** argv)
         auto in = ImageInput::open(input_filename[0].c_str());
         OIIO_ASSERT(in);
         bufspec = in->spec(0, 0);
-        in->read_image(0, 0, 0, bufspec.nchannels, conversion, &buffer[0]);
+        bool ok = in->read_image(0, 0, 0, bufspec.nchannels, conversion,
+                                 &buffer[0]);
+        OIIO_ASSERT(ok);
         in->close();
         in.reset();
         std::cout << "Timing ways of writing images:\n";

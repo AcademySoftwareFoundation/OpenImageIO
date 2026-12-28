@@ -34,18 +34,14 @@ using namespace OIIO::pvt;
 using namespace OiioTool;
 using namespace ImageBufAlgo;
 
-
-// clang-format off
 #if defined(FMT_VERSION) && !defined(OIIO_HALF_FORMATTER)
-#if FMT_VERSION >= 100000
-#define OIIO_HALF_FORMATTER
+#    if FMT_VERSION >= 100000
+#        define OIIO_HALF_FORMATTER
 FMT_BEGIN_NAMESPACE
-template<> struct formatter<half> : ostream_formatter { };
+template<> struct formatter<half> : ostream_formatter {};
 FMT_END_NAMESPACE
+#    endif
 #endif
-#endif
-// clang-format on
-
 
 template<typename T>
 static void
@@ -58,9 +54,9 @@ print_nums(std::ostream& out, int n, const T* val, string_view sep = " ",
             if (i)
                 Strutil::print(out, "{}", sep);
             float v = float(val[i]);
-            if (isnan(v))
+            if (std::isnan(v))
                 Strutil::print(out, "nan");
-            else if (isinf(v))
+            else if (std::isinf(v))
                 Strutil::print(out, "inf");
             else
                 Strutil::print(out, "{:.9f}", v);
@@ -439,7 +435,7 @@ print_info_subimage(std::ostream& out, Oiiotool& ot, int current_subimage,
     }
 
     std::string ser = Strutil::join(lines, "\n");
-    if (ser[ser.size() - 1] != '\n')
+    if (ser.empty() || ser.back() != '\n')
         ser += '\n';
     out << ser;
 

@@ -76,6 +76,18 @@
 // OIIO_SIMD_HAS_MATRIX4 : nonzero if matrix44 is defined
 // OIIO_SIMD_HAS_SIMD8 : nonzero if vfloat8, vint8, vbool8 are defined
 // OIIO_SIMD_HAS_SIMD16 : nonzero if vfloat16, vint16, vbool16 are defined
+//
+// A note on baselines: OIIO considers SSE4.2 (the x86-64-v2 psABI level) the
+// floor for x86_64 and NEON the floor for aarch64. NEON takes care of
+// itself, being architecturally mandatory on ARMv8-A. For x86_64, however,
+// gcc and clang only make the SSE3/SSSE3/SSE4 intrinsics available when told
+// to with -m flags, so this header cannot simply assume them -- it must keep
+// honoring __SSE4_1__ and friends. OIIO's own build passes -msse4.2 or better
+// (see USE_SIMD in src/cmake/compiler.cmake); a downstream translation unit
+// that includes this header will only get the SSE4 code paths if it too is
+// compiled with -msse4.2 or better. MSVC is the exception: it exposes all
+// intrinsics regardless of /arch:, so we can and do assume SSE4 there
+// unconditionally.
 
 #ifdef OIIO_NO_SIMD /* Request to disable all SIMD */
 #  define OIIO_NO_SSE 1
@@ -84,7 +96,7 @@
 #  define OIIO_NO_NEON 1
 #endif
 
-#if defined(_M_ARM64) || defined(__aarch64__) || defined(__aarch64)
+#if defined(_M_ARM64) || defined(_M_ARM64EC) || defined(__aarch64__) || defined(__aarch64)
 #  ifndef __ARM_NEON__
 #      define __ARM_NEON__
 #  endif
@@ -92,7 +104,7 @@
 
 // Disable Intel SIMD intrinsics on non-Intel architectures (including
 // building for Cuda on an Intel host).
-#if defined(_M_ARM64) || defined(__aarch64) || defined(__aarch64__) \
+#if defined(_M_ARM64) || defined(_M_ARM64EC) || defined(__aarch64) || defined(__aarch64__) \
     || defined(__CUDA_ARCH__)
 #  ifndef OIIO_NO_SSE
 #    define OIIO_NO_SSE 1
@@ -105,7 +117,7 @@
 #  endif
 #endif
 
-#if !(defined(_M_ARM64) || defined(__aarch64) || defined(__aarch64__)) || defined(__CUDA_ARCH__)
+#if !(defined(_M_ARM64) || defined(_M_ARM64EC) || defined(__aarch64) || defined(__aarch64__)) || defined(__CUDA_ARCH__)
 #  ifndef OIIO_NO_NEON
 #    define OIIO_NO_NEON 1
 #  endif
@@ -141,6 +153,16 @@
        * comparisons and CRCs, which don't currently seem relevant to OIIO,
        * so for simplicity, we sweep this difference under the rug.
        */
+#  elif defined(_MSC_VER) && !defined(__clang__) && !defined(__INTEL_LLVM_COMPILER) \
+        && (defined(_M_X64) || defined(_M_AMD64)) && !defined(_M_ARM64EC)
+#    define OIIO_SIMD_SSE 4
+     /* MSVC never predefines the __SSE*__ macros, but it makes every
+      * intrinsic through AVX2 available regardless of the /arch: setting.
+      * For OIIO we treat SSE4.x as the baseline for x86-64 builds, so enable
+      * the SSE4 code paths here unconditionally.
+      * (Note that clang-cl and icx define _MSC_VER but do gate intrinsics
+      * on -m flags, so they must take the branch above instead.)
+      */
 #  elif defined(__SSSE3__)
 #    define OIIO_SIMD_SSE 3
      /* N.B. We only use OIIO_SIMD_SSE = 3 when fully at SSSE3. In theory,
@@ -281,7 +303,7 @@
 #endif
 
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
 
 namespace simd {
 
@@ -1020,12 +1042,7 @@ public:
     vint4& operator=(int a) { load(a); return *this; }
 
     /// Assignment from another vint4
-#if !defined(__INTEL_COMPILER)
     vint4& operator=(const vint4& other) = default;
-#else
-    // For explanation of the necessity of this, see implementation comment.
-    vint4& operator=(const vint4& other);
-#endif
 
     /// Component access (get)
     int operator[] (int i) const;
@@ -1314,12 +1331,7 @@ public:
     vint8& operator=(int a) { load(a); return *this; }
 
     /// Assignment from another vint8
-#if !defined(__INTEL_COMPILER)
     vint8& operator=(const vint8& other) = default;
-#else
-    // For explanation of the necessity of this, see implementation comment.
-    vint8& operator=(const vint8& other);
-#endif
 
     /// Component access (get)
     int operator[] (int i) const;
@@ -1614,12 +1626,7 @@ public:
     vint16& operator=(int a) { load(a); return *this; }
 
     /// Assignment from another vint16
-#if !defined(__INTEL_COMPILER)
     vint16& operator=(const vint16& other) = default;
-#else
-    // For explanation of the necessity of this, see implementation comment.
-    vint16& operator=(const vint16& other);
-#endif
 
     /// Component access (get)
     int operator[] (int i) const;
@@ -3145,7 +3152,7 @@ vfloat16 nmsub (const vfloat16& a, const vfloat16& b, const vfloat16& c); // -a*
 // Try to set the flush_zero_mode CPU flag on x86. Return true if we are
 // able, otherwise false (because it's not available on that platform).
 inline bool set_flush_zero_mode (bool on) {
-#if (defined(__x86_64__) || defined(__i386__)) && !defined(__CUDA_ARCH__)
+#if (defined(__x86_64__) || defined(__i386__)) && !defined(__CUDA_ARCH__) && !defined(__arm64ec__)
     _MM_SET_FLUSH_ZERO_MODE (on ? _MM_FLUSH_ZERO_ON : _MM_FLUSH_ZERO_OFF);
     return true;
 #endif
@@ -3155,7 +3162,7 @@ inline bool set_flush_zero_mode (bool on) {
 // Try to set the denorms_zero_mode CPU flag on x86. Return true if we are
 // able, otherwise false (because it's not available on that platform).
 inline bool set_denorms_zero_mode (bool on) {
-#if (defined(__x86_64__) || defined(__i386__)) && !defined(__CUDA_ARCH__)
+#if (defined(__x86_64__) || defined(__i386__)) && !defined(__CUDA_ARCH__) && !defined(__arm64ec__)
     _MM_SET_DENORMALS_ZERO_MODE (on ? _MM_DENORMALS_ZERO_ON : _MM_DENORMALS_ZERO_OFF);
     return true;
 #endif
@@ -3164,7 +3171,7 @@ inline bool set_denorms_zero_mode (bool on) {
 
 // Get the flush_zero_mode CPU flag on x86.
 inline bool get_flush_zero_mode () {
-#if (defined(__x86_64__) || defined(__i386__)) && !defined(__CUDA_ARCH__)
+#if (defined(__x86_64__) || defined(__i386__)) && !defined(__CUDA_ARCH__) && !defined(__arm64ec__)
     return _MM_GET_FLUSH_ZERO_MODE() == _MM_FLUSH_ZERO_ON;
 #endif
     return false;
@@ -3172,7 +3179,7 @@ inline bool get_flush_zero_mode () {
 
 // Get the denorms_zero_mode CPU flag on x86.
 inline bool get_denorms_zero_mode () {
-#if (defined(__x86_64__) || defined(__i386__)) && !defined(__CUDA_ARCH__)
+#if (defined(__x86_64__) || defined(__i386__)) && !defined(__CUDA_ARCH__) && !defined(__arm64ec__)
     return _MM_GET_DENORMALS_ZERO_MODE() == _MM_DENORMALS_ZERO_ON;
 #endif
     return false;
@@ -3317,7 +3324,7 @@ OIIO_FORCEINLINE const vbool4 vbool4::False () {
 OIIO_FORCEINLINE const vbool4 vbool4::True () {
     // Fastest way to fill with all 1 bits is to cmp any value to itself.
 #if OIIO_SIMD_SSE
-# if OIIO_SIMD_AVX && (OIIO_GNUC_VERSION > 50000)
+# if OIIO_SIMD_AVX
     __m128i anyval = _mm_undefined_si128();
 # else
     __m128i anyval = _mm_setzero_si128();
@@ -3676,7 +3683,7 @@ OIIO_FORCEINLINE const vbool8 vbool8::False () {
 
 OIIO_FORCEINLINE const vbool8 vbool8::True () {
 #if OIIO_SIMD_AVX
-# if OIIO_SIMD_AVX >= 2 && (OIIO_GNUC_VERSION > 50000)
+# if OIIO_SIMD_AVX >= 2
     // Fastest way to fill with all 1 bits is to cmp any value to itself.
     __m256i anyval = _mm256_undefined_si256();
     return _mm256_castsi256_ps (_mm256_cmpeq_epi8 (anyval, anyval));
@@ -4106,18 +4113,6 @@ OIIO_FORCEINLINE bool none (const vbool16& v) { return reduce_or(v) == false; }
 //////////////////////////////////////////////////////////////////////
 // vint4 implementation
 
-#if defined(__INTEL_COMPILER)
-// For reasons we don't understand, all sorts of failures crop up only on icc
-// if we make this =default. Although we still support icc for now, it's a
-// discontinued compiler, so we special-case it here rather than spend a lot
-// of time investigating what might be broken (and would of course never be
-// fixed if it's a compiler bug).
-OIIO_FORCEINLINE vint4& vint4::operator=(const vint4& other) {
-    m_simd = other.m_simd;
-    return *this;
-}
-#endif
-
 OIIO_FORCEINLINE int vint4::operator[] (int i) const {
     OIIO_DASSERT(i<elements);
     return m_val[i];
@@ -4220,6 +4215,8 @@ OIIO_FORCEINLINE void vint4::load (const unsigned short *values) {
     // Trickery: load one double worth of bits = 4 ushorts!
     simd_t a = _mm_castpd_si128 (_mm_load_sd ((const double *)values));
     m_simd = _mm_cvtepu16_epi32 (a);
+#elif OIIO_SIMD_NEON
+    m_simd = vreinterpretq_s32_u32 (vmovl_u16 (vld1_u16 (values)));
 #else
     SIMD_CONSTRUCT (values[i]);
 #endif
@@ -4231,6 +4228,8 @@ OIIO_FORCEINLINE void vint4::load (const short *values) {
     // Trickery: load one double worth of bits = 4 shorts!
     simd_t a = _mm_castpd_si128 (_mm_load_sd ((const double *)values));
     m_simd = _mm_cvtepi16_epi32 (a);
+#elif OIIO_SIMD_NEON
+    m_simd = vmovl_s16 (vld1_s16 (values));
 #else
     SIMD_CONSTRUCT (values[i]);
 #endif
@@ -4247,6 +4246,14 @@ OIIO_FORCEINLINE void vint4::load (const unsigned char *values) {
     simd_t a = _mm_castps_si128 (_mm_load_ss ((const float *)values));
     a = _mm_unpacklo_epi8(a, _mm_setzero_si128());
     m_simd = _mm_unpacklo_epi16(a, _mm_setzero_si128());
+#elif OIIO_SIMD_NEON
+    // Read exactly the 4 bytes we're allowed to (memcpy compiles to a single
+    // unaligned word load), splat them, then widen 8 -> 16 -> 32 bits. Only
+    // the low half survives the vget_low, so the splatted copy is harmless.
+    uint32_t bits;
+    memcpy (&bits, values, 4);
+    uint8x8_t u8 = vreinterpret_u8_u32 (vdup_n_u32 (bits));
+    m_simd = vreinterpretq_s32_u32 (vmovl_u16 (vget_low_u16 (vmovl_u8 (u8))));
 #else
     SIMD_CONSTRUCT (values[i]);
 #endif
@@ -4258,6 +4265,11 @@ OIIO_FORCEINLINE void vint4::load (const char *values) {
     // Trickery: load one float worth of bits = 4 chars!
     simd_t a = _mm_castps_si128 (_mm_load_ss ((const float *)values));
     m_simd = _mm_cvtepi8_epi32 (a);
+#elif OIIO_SIMD_NEON
+    uint32_t bits;
+    memcpy (&bits, values, 4);
+    int8x8_t s8 = vreinterpret_s8_u32 (vdup_n_u32 (bits));
+    m_simd = vmovl_s16 (vget_low_s16 (vmovl_s8 (s8)));
 #else
     SIMD_CONSTRUCT (values[i]);
 #endif
@@ -4413,7 +4425,7 @@ OIIO_FORCEINLINE const vint4 vint4::NegOne () {
 #if OIIO_SIMD_SSE
     // Fastest way to fill an __m128 with all 1 bits is to cmpeq_epi8
     // any value to itself.
-# if OIIO_SIMD_AVX && (OIIO_GNUC_VERSION > 50000)
+# if OIIO_SIMD_AVX
     __m128i anyval = _mm_undefined_si128();
 # else
     __m128i anyval = _mm_setzero_si128();
@@ -4723,7 +4735,8 @@ OIIO_FORCEINLINE void vint4::store (unsigned short *values) const {
                     // high = xxxx00CD
     vint4 highswapped = shuffle_sse<2,3,0,1>(high);  // 00CDxxxx
     vint4 result = low | highswapped;   // ABCDxxxx
-    _mm_storel_pd ((double *)values, _mm_castsi128_pd(result));
+    // Use storel_epi64, which allows unaligned addresses.
+    _mm_storel_epi64 ((__m128i *)values, result);
     // At this point, values[] should hold A,B,C,D
 #else
     SIMD_DO (values[i] = m_val[i]);
@@ -4739,12 +4752,15 @@ OIIO_FORCEINLINE void vint4::store (unsigned char *values) const {
     vint4 clamped = m_simd & vint4(0xff);                         // A000 B000 C000 D000
     simd_t val16 = _mm_packs_epi32(clamped, _mm_setzero_si128()); // A0B0 C0D0 xxxx xxxx
     simd_t val8 = _mm_packus_epi16(val16, _mm_setzero_si128());   // ABCD xxxx xxxx xxxx
-    _mm_store_ss((float*)values, _mm_castsi128_ps(val8));
+    // values may be unaligned; memcpy compiles to a single movd/movss.
+    int32_t packed = _mm_cvtsi128_si32(val8);
+    memcpy(values, &packed, sizeof(packed));
 #elif OIIO_SIMD_NEON
     vint4 clamped = m_simd & vint4(0xff);
     int16x8_t val16 = vcombine_s16(vqmovn_s32(clamped), vdup_n_s16(0));
     uint8x16_t val8 = vcombine_u8(vqmovun_s16(val16), vdup_n_u8(0));
-    vst1q_lane_u32((uint32_t*)values, vreinterpretq_u32_u8(val8), 0);
+    uint32_t packed = vgetq_lane_u32(vreinterpretq_u32_u8(val8), 0);
+    memcpy(values, &packed, sizeof(packed));
 #else
     SIMD_DO (values[i] = m_val[i]);
 #endif
@@ -5003,18 +5019,6 @@ OIIO_FORCEINLINE vint4 safe_mod (const vint4& a, int b) {
 
 //////////////////////////////////////////////////////////////////////
 // vint8 implementation
-
-#if defined(__INTEL_COMPILER)
-// For reasons we don't understand, all sorts of failures crop up only on icc
-// if we make this =default. Although we still support icc for now, it's a
-// discontinued compiler, so we special-case it here rather than spend a lot
-// of time investigating what might be broken (and would of course never be
-// fixed if it's a compiler bug).
-OIIO_FORCEINLINE vint8& vint8::operator=(const vint8& other) {
-    m_simd = other.m_simd;
-    return *this;
-}
-#endif
 
 OIIO_FORCEINLINE int vint8::operator[] (int i) const {
     OIIO_DASSERT(i<elements);
@@ -5833,18 +5837,6 @@ OIIO_FORCEINLINE vint8 safe_mod (const vint8& a, int b) {
 
 //////////////////////////////////////////////////////////////////////
 // vint16 implementation
-
-#if defined(__INTEL_COMPILER)
-// For reasons we don't understand, all sorts of failures crop up only on icc
-// if we make this =default. Although we still support icc for now, it's a
-// discontinued compiler, so we special-case it here rather than spend a lot
-// of time investigating what might be broken (and would of course never be
-// fixed if it's a compiler bug).
-OIIO_FORCEINLINE vint16& vint16::operator=(const vint16& other) {
-    m_simd = other.m_simd;
-    return *this;
-}
-#endif
 
 OIIO_FORCEINLINE int vint16::operator[] (int i) const {
     OIIO_DASSERT(i<elements);
@@ -6752,18 +6744,25 @@ OIIO_FORCEINLINE void vfloat4::load (const float *values, int n) {
         break;
     }
 #elif OIIO_SIMD_NEON
-    //switch (n) {
-    //case 1: m_simd = vdupq_n_f32(0); m_simd[0] = values[0]; break;
-    //case 2: load (values[0], values[1], 0.0f, 0.0f);      break;
-    //case 3: load (values[0], values[1], values[2], 0.0f); break;
-    //case 4: m_simd = vld1q_f32 (values);                   break;
-    //default: break;
-    m_simd = vld1q_f32(values);
+    // Note: must not read past values[n-1], so switch before loading rather
+    // than loading all 4 lanes and masking afterwards.
     switch (n) {
-    case 1: m_simd = vsetq_lane_f32(0.0f, m_simd, 1);
-    case 2: m_simd = vsetq_lane_f32(0.0f, m_simd, 2);
-    case 3: m_simd = vsetq_lane_f32(0.0f, m_simd, 3);
-    default: break;
+    case 1:
+        m_simd = vld1q_lane_f32 (values, vdupq_n_f32(0.0f), 0);
+        break;
+    case 2:
+        m_simd = vcombine_f32 (vld1_f32(values), vdup_n_f32(0.0f));
+        break;
+    case 3:
+        m_simd = vld1q_lane_f32 (values+2,
+                     vcombine_f32 (vld1_f32(values), vdup_n_f32(0.0f)), 2);
+        break;
+    case 4:
+        m_simd = vld1q_f32 (values);
+        break;
+    default:
+        clear();
+        break;
     }
 #else
     for (int i = 0; i < n; ++i)
@@ -6779,6 +6778,8 @@ OIIO_FORCEINLINE void vfloat4::load (const unsigned short *values) {
     m_simd = _mm_cvtepi32_ps (vint4(values).simd());
     // You might guess that the following is faster, but it's NOT:
     //   NO!  m_simd = _mm_cvtpu16_ps (*(__m64*)values);
+#elif OIIO_SIMD_NEON
+    m_simd = vcvtq_f32_u32 (vreinterpretq_u32_s32 (vint4(values).simd()));
 #else
     SIMD_CONSTRUCT (values[i]);
 #endif
@@ -6788,6 +6789,8 @@ OIIO_FORCEINLINE void vfloat4::load (const unsigned short *values) {
 OIIO_FORCEINLINE void vfloat4::load (const short *values) {
 #if OIIO_SIMD_SSE >= 2
     m_simd = _mm_cvtepi32_ps (vint4(values).simd());
+#elif OIIO_SIMD_NEON
+    m_simd = vcvtq_f32_s32 (vint4(values).simd());
 #else
     SIMD_CONSTRUCT (values[i]);
 #endif
@@ -6797,6 +6800,8 @@ OIIO_FORCEINLINE void vfloat4::load (const short *values) {
 OIIO_FORCEINLINE void vfloat4::load (const unsigned char *values) {
 #if OIIO_SIMD_SSE >= 2
     m_simd = _mm_cvtepi32_ps (vint4(values).simd());
+#elif OIIO_SIMD_NEON
+    m_simd = vcvtq_f32_u32 (vreinterpretq_u32_s32 (vint4(values).simd()));
 #else
     SIMD_CONSTRUCT (values[i]);
 #endif
@@ -6806,6 +6811,8 @@ OIIO_FORCEINLINE void vfloat4::load (const unsigned char *values) {
 OIIO_FORCEINLINE void vfloat4::load (const char *values) {
 #if OIIO_SIMD_SSE >= 2
     m_simd = _mm_cvtepi32_ps (vint4(values).simd());
+#elif OIIO_SIMD_NEON
+    m_simd = vcvtq_f32_s32 (vint4(values).simd());
 #else
     SIMD_CONSTRUCT (values[i]);
 #endif
@@ -6843,11 +6850,10 @@ OIIO_FORCEINLINE void vfloat4::load (const half *values) {
 # undef CONSTI
 # undef CONSTF
 #elif OIIO_SIMD_NEON
-    vint4 h ((const unsigned short *)values);
-    uint32x4_t u32 = vreinterpretq_u32_s32(h);
-    uint16x4_t u16 = vmovn_u32(u32);
-    float16x4_t f16 = vreinterpret_f16_u16(u16);
-    m_simd = vcvt_f32_f16(f16);
+    // Load the 4 halves straight into a 16 bit vector -- no need to widen to
+    // 32 bits and immediately narrow back down again.
+    float16x4_t f16 = vreinterpret_f16_u16 (vld1_u16 ((const uint16_t *)values));
+    m_simd = vcvt_f32_f16 (f16);
 #else /* No SIMD defined: */
     SIMD_CONSTRUCT (values[i]);
 #endif
@@ -6859,6 +6865,8 @@ vfloat4::load_pairs(const float* lo, const float* hi)
 {
 #if OIIO_SIMD_SSE
     m_simd = _mm_loadh_pi(_mm_loadl_pi(Zero(), (__m64*)lo), (__m64*)hi);
+#elif OIIO_SIMD_NEON
+    m_simd = vcombine_f32 (vld1_f32 (lo), vld1_f32 (hi));
 #else
     m_val[0] = lo[0];
     m_val[1] = lo[1];
@@ -6893,8 +6901,8 @@ OIIO_FORCEINLINE void vfloat4::store (float *values, int n) const {
         _mm_store_ss (values, m_simd);
         break;
     case 2:
-        // Trickery: store two floats as a double worth of bits
-        _mm_store_sd ((double*)values, _mm_castps_pd(m_simd));
+        // Trickery: store two floats as 64 bits (unaligned-safe)
+        _mm_storel_epi64 ((__m128i*)values, _mm_castps_si128(m_simd));
         break;
     case 3:
         values[0] = m_val[0];
@@ -6941,7 +6949,7 @@ OIIO_FORCEINLINE void vfloat4::store (float *values, int n) const {
 OIIO_FORCEINLINE void vfloat4::store (half *values) const {
 #if OIIO_F16C_ENABLED && OIIO_SIMD_SSE
     __m128i h = _mm_cvtps_ph (m_simd, _MM_FROUND_TO_NEAREST_INT);
-    _mm_store_sd ((double *)values, _mm_castsi128_pd(h));
+    _mm_storel_epi64 ((__m128i *)values, h);
 #elif OIIO_SIMD_NEON
     float16x4_t f16 = vcvt_f16_f32(m_simd);
     uint16x4_t u16 = vreinterpret_u16_f16(f16);
@@ -7584,6 +7592,8 @@ OIIO_FORCEINLINE vfloat4 ceil (const vfloat4& a)
 {
 #if OIIO_SIMD_SSE >= 4  /* SSE >= 4.1 */
     return _mm_ceil_ps (a);
+#elif OIIO_SIMD_NEON && defined(__aarch64__)
+    return vrndpq_f32 (a);
 #else
     SIMD_RETURN (vfloat4, ceilf(a[i]));
 #endif
@@ -7593,6 +7603,8 @@ OIIO_FORCEINLINE vfloat4 floor (const vfloat4& a)
 {
 #if OIIO_SIMD_SSE >= 4  /* SSE >= 4.1 */
     return _mm_floor_ps (a);
+#elif OIIO_SIMD_NEON && defined(__aarch64__)
+    return vrndmq_f32 (a);
 #else
     SIMD_RETURN (vfloat4, floorf(a[i]));
 #endif
@@ -7602,7 +7614,7 @@ OIIO_FORCEINLINE vfloat4 round (const vfloat4& a)
 {
 #if OIIO_SIMD_SSE >= 4  /* SSE >= 4.1 */
     return _mm_round_ps (a, (_MM_FROUND_TO_NEAREST_INT |_MM_FROUND_NO_EXC));
-#elif OIIO_SIMD_NEON
+#elif OIIO_SIMD_NEON && defined(__aarch64__)
     return vrndnq_f32(a);
 #else
     SIMD_RETURN (vfloat4, roundf(a[i]));
@@ -7613,6 +7625,10 @@ OIIO_FORCEINLINE vint4 ifloor (const vfloat4& a)
 {
     // FIXME: look into this, versus the method of quick_floor in texturesys.cpp
 #if OIIO_SIMD_SSE >= 4  /* SSE >= 4.1 */
+    return vint4(floor(a));
+#elif OIIO_SIMD_NEON && defined(__aarch64__)
+    return vcvtmq_s32_f32 (a);   // floor and convert, in one instruction
+#elif OIIO_SIMD_NEON
     return vint4(floor(a));
 #else
     SIMD_RETURN (vint4, (int)floorf(a[i]));
@@ -7725,8 +7741,10 @@ OIIO_FORCEINLINE vfloat4 madd (const simd::vfloat4& a, const simd::vfloat4& b,
 #if OIIO_SIMD_SSE && OIIO_FMA_ENABLED
     // If we are sure _mm_fmadd_ps intrinsic is available, use it.
     return _mm_fmadd_ps (a, b, c);
+#elif OIIO_SIMD_NEON && defined(__aarch64__)
+    return vfmaq_f32(c.simd(), a.simd(), b.simd());   // c + a*b
 #elif OIIO_SIMD_NEON
-    return vmlaq_f32(c.simd(), a.simd(), b.simd());
+    return vmlaq_f32(c.simd(), a.simd(), b.simd());   // c + a*b (unfused)
 #elif OIIO_SIMD_SSE && !defined(_MSC_VER)
     // If we directly access the underlying __m128, on some platforms and
     // compiler flags, it will turn into fma anyway, even if we don't use
@@ -7743,8 +7761,12 @@ OIIO_FORCEINLINE vfloat4 msub (const simd::vfloat4& a, const simd::vfloat4& b,
                               const simd::vfloat4& c)
 {
 #if OIIO_SIMD_SSE && OIIO_FMA_ENABLED
-    // If we are sure _mm_fnmsub_ps intrinsic is available, use it.
+    // If we are sure _mm_fmsub_ps intrinsic is available, use it.
     return _mm_fmsub_ps (a, b, c);
+#elif OIIO_SIMD_NEON && defined(__aarch64__)
+    return vfmaq_f32(vnegq_f32(c.simd()), a.simd(), b.simd());   // -c + a*b
+#elif OIIO_SIMD_NEON
+    return vmlaq_f32(vnegq_f32(c.simd()), a.simd(), b.simd());   // -c + a*b (unfused)
 #elif OIIO_SIMD_SSE && !defined(_MSC_VER)
     // If we directly access the underlying __m128, on some platforms and
     // compiler flags, it will turn into fma anyway, even if we don't use
@@ -7764,6 +7786,10 @@ OIIO_FORCEINLINE vfloat4 nmadd (const simd::vfloat4& a, const simd::vfloat4& b,
 #if OIIO_SIMD_SSE && OIIO_FMA_ENABLED
     // If we are sure _mm_fnmadd_ps intrinsic is available, use it.
     return _mm_fnmadd_ps (a, b, c);
+#elif OIIO_SIMD_NEON && defined(__aarch64__)
+    return vfmsq_f32(c.simd(), a.simd(), b.simd());   // c - a*b
+#elif OIIO_SIMD_NEON
+    return vmlsq_f32(c.simd(), a.simd(), b.simd());   // c - a*b (unfused)
 #elif OIIO_SIMD_SSE && !defined(_MSC_VER)
     // If we directly access the underlying __m128, on some platforms and
     // compiler flags, it will turn into fma anyway, even if we don't use
@@ -7783,6 +7809,10 @@ OIIO_FORCEINLINE vfloat4 nmsub (const simd::vfloat4& a, const simd::vfloat4& b,
 #if OIIO_SIMD_SSE && OIIO_FMA_ENABLED
     // If we are sure _mm_fnmsub_ps intrinsic is available, use it.
     return _mm_fnmsub_ps (a, b, c);
+#elif OIIO_SIMD_NEON && defined(__aarch64__)
+    return vnegq_f32(vfmaq_f32(c.simd(), a.simd(), b.simd()));   // -(c + a*b)
+#elif OIIO_SIMD_NEON
+    return vnegq_f32(vmlaq_f32(c.simd(), a.simd(), b.simd()));   // -(c + a*b) (unfused)
 #elif OIIO_SIMD_SSE && !defined(_MSC_VER)
     // If we directly access the underlying __m128, on some platforms and
     // compiler flags, it will turn into fma anyway, even if we don't use
@@ -7800,7 +7830,9 @@ OIIO_FORCEINLINE vfloat4 nmsub (const simd::vfloat4& a, const simd::vfloat4& b,
 template<typename T>
 OIIO_FORCEINLINE T exp (const T& v)
 {
-#if OIIO_SIMD_SSE
+#if OIIO_SIMD_SSE || OIIO_SIMD_NEON
+    // N.B. Despite the SSE provenance, the body below is written entirely in
+    // terms of our own vector ops, so it works on any hardware we accelerate.
     // Implementation inspired by:
     // https://github.com/embree/embree/blob/master/common/simd/sse_special.h
     // Which is listed as Copyright (C) 2007  Julien Pommier and distributed
@@ -7855,7 +7887,8 @@ OIIO_FORCEINLINE T exp (const T& v)
 template<typename T>
 OIIO_FORCEINLINE T log (const T& v)
 {
-#if OIIO_SIMD_SSE
+#if OIIO_SIMD_SSE || OIIO_SIMD_NEON
+    // N.B. See the note in exp() above -- the body is hardware-agnostic.
     // Implementation inspired by:
     // https://github.com/embree/embree/blob/master/common/simd/sse_special.h
     // Which is listed as Copyright (C) 2007  Julien Pommier and distributed
@@ -7924,6 +7957,8 @@ OIIO_FORCEINLINE void transpose (vfloat4 &a, vfloat4 &b, vfloat4 &c, vfloat4 &d)
 {
 #if OIIO_SIMD_SSE
     _MM_TRANSPOSE4_PS (a.simd(), b.simd(), c.simd(), d.simd());
+#elif OIIO_SIMD_NEON
+    transpose (a, b, c, d, a, b, c, d);
 #else
     vfloat4 A (a[0], b[0], c[0], d[0]);
     vfloat4 B (a[1], b[1], c[1], d[1]);
@@ -7947,6 +7982,13 @@ OIIO_FORCEINLINE void transpose (const vfloat4& a, const vfloat4& b, const vfloa
     r1 = vfloat4(_mm_unpackhi_ps (l02, l13));
     r2 = vfloat4(_mm_unpacklo_ps (h02, h13));
     r3 = vfloat4(_mm_unpackhi_ps (h02, h13));
+#elif OIIO_SIMD_NEON
+    float32x4x2_t ab = vtrnq_f32 (a, b);  // a0 b0 a2 b2 / a1 b1 a3 b3
+    float32x4x2_t cd = vtrnq_f32 (c, d);  // c0 d0 c2 d2 / c1 d1 c3 d3
+    r0 = vfloat4(vcombine_f32 (vget_low_f32 (ab.val[0]), vget_low_f32 (cd.val[0])));
+    r1 = vfloat4(vcombine_f32 (vget_low_f32 (ab.val[1]), vget_low_f32 (cd.val[1])));
+    r2 = vfloat4(vcombine_f32 (vget_high_f32(ab.val[0]), vget_high_f32(cd.val[0])));
+    r3 = vfloat4(vcombine_f32 (vget_high_f32(ab.val[1]), vget_high_f32(cd.val[1])));
 #else
     r0.load (a[0], b[0], c[0], d[0]);
     r1.load (a[1], b[1], c[1], d[1]);
@@ -7968,6 +8010,8 @@ OIIO_FORCEINLINE void transpose (vint4 &a, vint4 &b, vint4 &c, vint4 &d)
     b = _mm_castps_si128 (B);
     c = _mm_castps_si128 (C);
     d = _mm_castps_si128 (D);
+#elif OIIO_SIMD_NEON
+    transpose (a, b, c, d, a, b, c, d);
 #else
     vint4 A (a[0], b[0], c[0], d[0]);
     vint4 B (a[1], b[1], c[1], d[1]);
@@ -7991,6 +8035,13 @@ OIIO_FORCEINLINE void transpose (const vint4& a, const vint4& b, const vint4& c,
     r1 = _mm_castps_si128 (B);
     r2 = _mm_castps_si128 (C);
     r3 = _mm_castps_si128 (D);
+#elif OIIO_SIMD_NEON
+    int32x4x2_t ab = vtrnq_s32 (a, b);  // a0 b0 a2 b2 / a1 b1 a3 b3
+    int32x4x2_t cd = vtrnq_s32 (c, d);  // c0 d0 c2 d2 / c1 d1 c3 d3
+    r0 = vcombine_s32 (vget_low_s32 (ab.val[0]), vget_low_s32 (cd.val[0]));
+    r1 = vcombine_s32 (vget_low_s32 (ab.val[1]), vget_low_s32 (cd.val[1]));
+    r2 = vcombine_s32 (vget_high_s32(ab.val[0]), vget_high_s32(cd.val[0]));
+    r3 = vcombine_s32 (vget_high_s32(ab.val[1]), vget_high_s32(cd.val[1]));
 #else
     r0.load (a[0], b[0], c[0], d[0]);
     r1.load (a[1], b[1], c[1], d[1]);
@@ -8007,6 +8058,14 @@ OIIO_FORCEINLINE vfloat4 AxBxCxDx (const vfloat4& a, const vfloat4& b,
     vfloat4 l02 = _mm_unpacklo_ps (a, c);
     vfloat4 l13 = _mm_unpacklo_ps (b, d);
     return _mm_unpacklo_ps (l02, l13);
+#elif OIIO_SIMD_NEON && defined(__aarch64__)
+    float32x2_t ab = vtrn1_f32 (vget_low_f32(a), vget_low_f32(b)); // a0 b0
+    float32x2_t cd = vtrn1_f32 (vget_low_f32(c), vget_low_f32(d)); // c0 d0
+    return vcombine_f32 (ab, cd);
+#elif OIIO_SIMD_NEON
+    float32x2_t ab = vtrn_f32 (vget_low_f32(a), vget_low_f32(b)).val[0]; // a0 b0
+    float32x2_t cd = vtrn_f32 (vget_low_f32(c), vget_low_f32(d)).val[0]; // c0 d0
+    return vcombine_f32 (ab, cd);
 #else
     return vfloat4 (a[0], b[0], c[0], d[0]);
 #endif
@@ -8020,6 +8079,14 @@ OIIO_FORCEINLINE vint4 AxBxCxDx (const vint4& a, const vint4& b,
     vint4 l02 = _mm_unpacklo_epi32 (a, c);
     vint4 l13 = _mm_unpacklo_epi32 (b, d);
     return _mm_unpacklo_epi32 (l02, l13);
+#elif OIIO_SIMD_NEON && defined(__aarch64__)
+    int32x2_t ab = vtrn1_s32 (vget_low_s32(a), vget_low_s32(b)); // a0 b0
+    int32x2_t cd = vtrn1_s32 (vget_low_s32(c), vget_low_s32(d)); // c0 d0
+    return vcombine_s32 (ab, cd);
+#elif OIIO_SIMD_NEON
+    int32x2_t ab = vtrn_s32 (vget_low_s32(a), vget_low_s32(b)).val[0]; // a0 b0
+    int32x2_t cd = vtrn_s32 (vget_low_s32(c), vget_low_s32(d)).val[0]; // c0 d0
+    return vcombine_s32 (ab, cd);
 #else
     return vint4 (a[0], b[0], c[0], d[0]);
 #endif
@@ -8177,6 +8244,8 @@ OIIO_FORCEINLINE vfloat3 ceil (const vfloat3& a)
 {
 #if OIIO_SIMD_SSE >= 4  /* SSE >= 4.1 */
     return vfloat3(_mm_ceil_ps (a));
+#elif OIIO_SIMD_NEON && defined(__aarch64__)
+    return vfloat3(vrndpq_f32 (a));
 #else
     SIMD_RETURN (vfloat3, ceilf(a[i]));
 #endif
@@ -8186,6 +8255,8 @@ OIIO_FORCEINLINE vfloat3 floor (const vfloat3& a)
 {
 #if OIIO_SIMD_SSE >= 4  /* SSE >= 4.1 */
     return vfloat3(_mm_floor_ps (a));
+#elif OIIO_SIMD_NEON && defined(__aarch64__)
+    return vfloat3(vrndmq_f32 (a));
 #else
     SIMD_RETURN (vfloat3, floorf(a[i]));
 #endif
@@ -8195,6 +8266,8 @@ OIIO_FORCEINLINE vfloat3 round (const vfloat3& a)
 {
 #if OIIO_SIMD_SSE >= 4  /* SSE >= 4.1 */
     return vfloat3(_mm_round_ps (a, (_MM_FROUND_TO_NEAREST_INT |_MM_FROUND_NO_EXC)));
+#elif OIIO_SIMD_NEON && defined(__aarch64__)
+    return vfloat3(vrndnq_f32 (a));
 #else
     SIMD_RETURN (vfloat3, roundf(a[i]));
 #endif
@@ -8202,7 +8275,7 @@ OIIO_FORCEINLINE vfloat3 round (const vfloat3& a)
 
 
 OIIO_FORCEINLINE vfloat3 vreduce_add (const vfloat3& v) {
-#if OIIO_SIMD_SSE
+#if OIIO_SIMD_SSE || OIIO_SIMD_NEON
     return vfloat3 ((vreduce_add(vfloat4(v))).xyz0());
 #else
     return vfloat3 (v[0] + v[1] + v[2]);
@@ -8384,6 +8457,14 @@ OIIO_FORCEINLINE vfloat4 operator* (const matrix44& M, const vfloat4 &V)
        //   M20*Vx + M21*Vy + M22*Vz + M23*Vw,
        //   M30*Vx + M31*Vy + M32*Vz + M33*Vw ]
     return result;
+#elif OIIO_SIMD_NEON && defined(__aarch64__)
+    // Same idea as the SSE3 case above -- vpaddq_f32 is the NEON equivalent
+    // of _mm_hadd_ps.
+    float32x4_t m0v = vfloat4(M[0] * V);
+    float32x4_t m1v = vfloat4(M[1] * V);
+    float32x4_t m2v = vfloat4(M[2] * V);
+    float32x4_t m3v = vfloat4(M[3] * V);
+    return vpaddq_f32 (vpaddq_f32 (m0v, m1v), vpaddq_f32 (m2v, m3v));
 #else
     return vfloat4(dot(M[0], V), dot(M[1], V), dot(M[2], V), dot(M[3], V));
 #endif
@@ -10284,41 +10365,28 @@ OIIO_FORCEINLINE vfloat16 nmsub (const simd::vfloat16& a, const simd::vfloat16& 
 
 } // end namespace simd
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END
 
 
 /// Custom fmtlib formatters for our SIMD types.
 
-namespace fmt {
-template<> struct formatter<OIIO::simd::vfloat3>
+template<> struct fmt::formatter<OIIO::simd::vfloat3>
     : OIIO::pvt::index_formatter<OIIO::simd::vfloat3> {};
-template<> struct formatter<OIIO::simd::vfloat4>
+template<> struct fmt::formatter<OIIO::simd::vfloat4>
     : OIIO::pvt::index_formatter<OIIO::simd::vfloat4> {};
-template<> struct formatter<OIIO::simd::vfloat8>
+template<> struct fmt::formatter<OIIO::simd::vfloat8>
     : OIIO::pvt::index_formatter<OIIO::simd::vfloat8> {};
-template<> struct formatter<OIIO::simd::vfloat16>
+template<> struct fmt::formatter<OIIO::simd::vfloat16>
     : OIIO::pvt::index_formatter<OIIO::simd::vfloat16> {};
-template<> struct formatter<OIIO::simd::vint4>
+template<> struct fmt::formatter<OIIO::simd::vint4>
     : OIIO::pvt::index_formatter<OIIO::simd::vint4> {};
-template<> struct formatter<OIIO::simd::vint8>
+template<> struct fmt::formatter<OIIO::simd::vint8>
     : OIIO::pvt::index_formatter<OIIO::simd::vint8> {};
-template<> struct formatter<OIIO::simd::vint16>
+template<> struct fmt::formatter<OIIO::simd::vint16>
     : OIIO::pvt::index_formatter<OIIO::simd::vint16> {};
-template<> struct formatter<OIIO::simd::matrix44>
+template<> struct fmt::formatter<OIIO::simd::matrix44>
     : OIIO::pvt::array_formatter<OIIO::simd::matrix44, float, 16> {};
-} // namespace fmt
 
-
-// Allow C++ metaprogramming to understand that the simd types are trivially
-// copyable (i.e. memcpy to copy simd types is fine).
-namespace std {  // not necessary in C++17, just say std::is_trivially_copyable
-#if defined(__INTEL_COMPILER)
-// Necessary because we have to define the vint types copy constructors on icc
-template<> struct is_trivially_copyable<OIIO::simd::vint4> : std::true_type {};
-template<> struct is_trivially_copyable<OIIO::simd::vint8> : std::true_type {};
-template<> struct is_trivially_copyable<OIIO::simd::vint16> : std::true_type {};
-#endif
-}  // namespace std
 
 
 #undef SIMD_DO

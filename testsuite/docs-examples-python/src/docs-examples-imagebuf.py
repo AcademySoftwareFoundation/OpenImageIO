@@ -18,7 +18,7 @@
 import OpenImageIO as oiio
 import numpy as np
 
-def example1() :
+def example1() -> None:
     #
     # Example code fragment from the docs goes here.
     #
@@ -39,6 +39,7 @@ def example1() :
 
 
 if __name__ == '__main__':
+    print("docs-examples-imagebuf.py")
     # Each example function needs to get called here, or it won't execute
     # as part of the test.
     example1()

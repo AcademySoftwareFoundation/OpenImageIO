@@ -19,7 +19,7 @@
 #include <OpenImageIO/memory.h>
 
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
 
 
 
@@ -29,31 +29,25 @@ public:
     typedef T element_type;
 
     /// Default ctr
-    intrusive_ptr() noexcept
-        : m_ptr(NULL)
-    {
-    }
+    intrusive_ptr() noexcept : m_ptr(NULL) {}
 
     /// Construct from a raw pointer (presumed to be just now allocated,
     /// and now owned by us).
-    intrusive_ptr(T* ptr)
-        : m_ptr(ptr)
+    intrusive_ptr(T* ptr) : m_ptr(ptr)
     {
         if (m_ptr)
             intrusive_ptr_add_ref(m_ptr);
     }
 
     /// Construct from another intrusive_ptr.
-    intrusive_ptr(const intrusive_ptr& r)
-        : m_ptr(r.get())
+    intrusive_ptr(const intrusive_ptr& r) : m_ptr(r.get())
     {
         if (m_ptr)
             intrusive_ptr_add_ref(m_ptr);
     }
 
     /// Move construct from another intrusive_ptr.
-    intrusive_ptr(intrusive_ptr&& r) noexcept
-        : m_ptr(r.get())
+    intrusive_ptr(intrusive_ptr&& r) noexcept : m_ptr(r.get())
     {
         r.m_ptr = NULL;
     }
@@ -254,4 +248,16 @@ footprint(const intrusive_ptr<T>& ref)
 }  // namespace pvt
 
 
+OIIO_NAMESPACE_3_1_END
+
+
+
+// Compatibility
+OIIO_NAMESPACE_BEGIN
+#ifndef OIIO_DOXYGEN
+using v3_1::intrusive_ptr;
+using v3_1::intrusive_ptr_add_ref;
+using v3_1::intrusive_ptr_release;
+using v3_1::RefCnt;
+#endif
 OIIO_NAMESPACE_END

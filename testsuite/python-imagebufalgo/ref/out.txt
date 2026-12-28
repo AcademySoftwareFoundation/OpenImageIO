@@ -13,28 +13,44 @@ Stats for tahoe-small.tif:
   max         =  [0.8784314393997192, 1.0, 1.0]
   avg         =  [0.10193096846342087, 0.21669696271419525, 0.4254732131958008]
   stddev      =  [0.13176830112934113, 0.23792722821235657, 0.3826749324798584]
-  nancount    =  [0L, 0L, 0L]
-  infcount    =  [0L, 0L, 0L]
-  finitecount =  [196608L, 196608L, 196608L]
+  nancount    =  [0, 0, 0]
+  infcount    =  [0, 0, 0]
+  finitecount =  [196608, 196608, 196608]
 Comparison: of flip.tif and flop.tif
   mean = 0.0068759
   rms  = 0.051175
   PSNR = 25.819
   max  = 0.45098
-  max @ (214L, 88L, 0L, 0L)
+  max @ (214, 88, 0, 0)
   warns 2034 fails 2034
 Relative comparison: of flip.tif and flop.tif
   warns 1946 fails 1896
+compare_Yee ok: True nfail: 1906 mean: True
+FLIP_diff same vs same: mean=0 max=0
+FLIP_diff black vs white: mean=0.96738 max=0.96738
+FLIP_ppd = 67.02
 isConstantColor on pink image is (1 0.50196 0.50196)
 isConstantColor on checker is  None
+isConstantChannel pink R=1: True
+isConstantChannel checker G=0.5: False
 Is cmul1.exr monochrome?  True
 Is cmul2.exr monochrome?  False
-color range counts =  (4L, 8L, 4L)
+color range counts =  (4, 8, 4)
 Nonzero region is:  100 180 100 180 0 1 0 3
-SHA-1 of bsplinekernel.exr is: D5826B66A5313F9A32D42C5CF49C90EC4E7F84BF
-R hist:  (10000L, 0L, 0L, 0L)
-G hist:  (10000L, 0L, 0L, 0L)
-B hist:  (0L, 10000L, 0L, 0L)
+SHA-1 of bsplinekernel.exr valid: True
+zover closer fg wins: True
+text_size defined: True width>0: True
+textcentered wrote: True
+render shapes nonzero: True
+
+Testing additional IBA bindings:
+copy size: 128 96 3
+repremult ok: True
+deep_merge deep: True samples@0,0: 1
+demosaic size: 256 x 172
+R hist:  (10000, 0, 0, 0)
+G hist:  (10000, 0, 0, 0)
+B hist:  (0, 10000, 0, 0)
 Done.
 Comparing "black.tif" and "ref/black.tif"
 PASS
@@ -86,7 +102,7 @@ Comparing "flip.tif" and "../../../testsuite/oiiotool-xform/ref/flip.tif"
 PASS
 Comparing "flop.tif" and "../../../testsuite/oiiotool-xform/ref/flop.tif"
 PASS
-Comparing "reorient1.tif" and "../../../testsuite/oiiotool-xform/ref/reorient1.tif"
+Comparing "reorient8.tif" and "../../../testsuite/oiiotool-xform/ref/reorient8.tif"
 PASS
 Comparing "transpose.tif" and "../../../testsuite/oiiotool-xform/ref/transpose.tif"
 PASS
@@ -166,6 +182,14 @@ Comparing "saturate-0.tif" and "ref/saturate-0.tif"
 PASS
 Comparing "saturate-2.tif" and "ref/saturate-2.tif"
 PASS
+Comparing "decorr_stretch.tif" and "ref/decorr_stretch.tif"
+PASS
+Comparing "decorr_stretch-scale2.tif" and "ref/decorr_stretch-scale2.tif"
+PASS
+Comparing "decorr_stretch-percentile.tif" and "ref/decorr_stretch-percentile.tif"
+PASS
+Comparing "decorr_stretch-correlation.tif" and "ref/decorr_stretch-correlation.tif"
+PASS
 Comparing "resize.tif" and "../../../testsuite/oiiotool-xform/ref/resize.tif"
 PASS
 Comparing "resample.tif" and "../../../testsuite/oiiotool-xform/ref/resample.tif"
@@ -216,9 +240,13 @@ Comparing "box3.exr" and "../../../testsuite/oiiotool-fixnan/ref/box3.exr"
 PASS
 Comparing "a_over_b.exr" and "../../../testsuite/oiiotool-composite/ref/a_over_b.exr"
 PASS
+Comparing "zover.exr" and "ref/zover.exr"
+PASS
+Comparing "render-shapes.tif" and "ref/render-shapes.tif"
+PASS
+Comparing "deep_merge.exr" and "ref/deep_merge.exr"
+PASS
+Comparing "demosaic.tif" and "ref/demosaic.tif"
+PASS
 Comparing "tahoe-small.tx" and "ref/tahoe-small.tx"
-PASS
-Comparing "text.tif" and "../../../testsuite/oiiotool-text/ref/text-freetype2.7.tif"
-PASS
-Comparing "textcentered.tif" and "ref/textcentered.tif"
 PASS

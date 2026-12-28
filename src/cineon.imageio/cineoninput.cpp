@@ -7,6 +7,7 @@
 #include "libcineon/Cineon.h"
 
 #include <OpenImageIO/dassert.h>
+#include <OpenImageIO/filesystem.h>
 #include <OpenImageIO/imageio.h>
 #include <OpenImageIO/strutil.h>
 #include <OpenImageIO/typedesc.h>
@@ -41,6 +42,7 @@ private:
             m_stream = nullptr;
         }
         m_userBuf.clear();
+        m_cin.SetInStream(nullptr);
     }
 
     /// Helper function - retrieve string for libcineon descriptor
@@ -80,31 +82,95 @@ CineonInput::open(const std::string& name, ImageSpec& newspec)
     m_stream = new InStream();
     if (!m_stream->Open(name.c_str())) {
         errorfmt("Could not open file \"{}\"", name);
+        close();
         return false;
     }
 
     m_cin.SetInStream(m_stream);
     if (!m_cin.ReadHeader()) {
         errorfmt("Could not read header");
+        close();
+        return false;
+    }
+
+    int nchannels = m_cin.header.NumberOfElements();
+    if (nchannels < 1 || nchannels > 8) {
+        errorfmt("Invalid number of channels {} (must be 1-8)", nchannels);
+        close();
         return false;
     }
 
     // create imagespec
     TypeDesc typedesc;
     int maxbits = 0;
-    for (int i = 0; i < m_cin.header.NumberOfElements(); i++) {
-        if (maxbits < m_cin.header.BitDepth(i))
-            maxbits = m_cin.header.BitDepth(i);
+    for (int i = 0; i < nchannels; i++) {
+        int b(m_cin.header.BitDepth(i));
+        // libcineon's ComponentDataSize/ComponentByteCount only know how to
+        // handle these bit depths; anything else asserts (or worse, in a
+        // non-debug build) deep inside the vendored library. Reject bogus
+        // values here so we can give a proper error instead.
+        switch (b) {
+        case 8:
+        case 10:
+        case 12:
+        case 16:
+        case 32:
+        case 64: break;
+        default:
+            errorfmt("Invalid bitdepth in channel {}: {} bits", i, b);
+            close();
+            return false;
+        }
+        if (b != m_cin.header.BitDepth(0)) {
+            errorfmt("Unsupported mix of channel bit depths ({} and {})",
+                     int(m_cin.header.BitDepth(0)), b);
+            close();
+            return false;
+        }
+        maxbits = std::max(maxbits, b);
     }
     switch ((maxbits + 7) / 8) {
     case 1: typedesc = TypeDesc::UINT8; break;
     case 2: typedesc = TypeDesc::UINT16; break;
     case 3:
     case 4: typedesc = TypeDesc::UINT32; break;
-    default: errorfmt("Unsupported bit depth {}", maxbits); return false;
+    default:
+        errorfmt("Unsupported bit depth {}", maxbits);
+        close();
+        return false;
     }
-    m_spec = ImageSpec(m_cin.header.Width(), m_cin.header.Height(),
-                       m_cin.header.NumberOfElements(), typedesc);
+    m_spec = ImageSpec(m_cin.header.Width(), m_cin.header.Height(), nchannels,
+                       typedesc);
+    const uint64_t filesize = Filesystem::file_size(name);
+
+    if (!check_open(m_spec, { 0, 1 << 30, 0, 1 << 30, 0, 1, 0, 8 })
+        || !check_compression_ratio(m_spec, filesize)) {
+        close();
+        return false;
+    }
+
+    // The libcineon code we use is not really 32 bit overflow safe in its
+    // allocations or offsets when reading and decoding individual scanlines.
+    // We'll never see a cin file that big anyway, so just consider it an
+    // error rather than track down every possible problem in libcineon.
+    if (m_spec.scanline_bytes()
+        > imagesize_t(std::numeric_limits<int32_t>::max())) {
+        errorfmt("Unsupported Cineon with scanlines exceeding {} bytes",
+                 std::numeric_limits<int>::max());
+        close();
+        return false;
+    }
+
+    // The readers hold end-of-line padding in an int, so a larger value
+    // would go negative and step rows backward through the file.
+    if (m_cin.header.EndOfLinePadding()
+        > (unsigned int)std::numeric_limits<int>::max()) {
+        errorfmt("Invalid Cineon end-of-line padding {}",
+                 m_cin.header.EndOfLinePadding());
+        close();
+        return false;
+    }
+
     // fill channel names
     m_spec.channelnames.clear();
     int gscount = 0, rcount = 0, gcount = 0, bcount = 0;
@@ -119,7 +185,7 @@ CineonInput::open(const std::string& name, ImageSpec& newspec)
             break;
         case cineon::kPrintingDensityRed:
         case cineon::kRec709Red:
-            if (++gscount > 1) {
+            if (++rcount > 1) {
                 std::string ch = Strutil::fmt::format("R{}", rcount);
                 m_spec.channelnames.push_back(ch);
             } else
@@ -191,6 +257,11 @@ CineonInput::open(const std::string& name, ImageSpec& newspec)
         set_colorspace_rec709_gamma(m_spec, float(m_cin.header.Gamma()));
 #endif
 
+    // Header text fields are fixed width and need not be NUL-terminated
+    auto hdrstr = [](const auto& field) {
+        return Strutil::safe_string_view(field, sizeof(field));
+    };
+
     // general metadata
     // some non-compliant writers will dump a field filled with 0xFF rather
     // than a NULL string termination on the first character, so take that
@@ -199,9 +270,9 @@ CineonInput::open(const std::string& name, ImageSpec& newspec)
         // libcineon's date/time format is pretty close to OIIO's (libcineon
         // uses %Y:%m:%d:%H:%M:%S%Z)
         m_spec.attribute("DateTime",
-                         Strutil::fmt::format("{} {}",
-                                              m_cin.header.creationDate,
-                                              m_cin.header.creationTime));
+                         Strutil::format("{} {}",
+                                         hdrstr(m_cin.header.creationDate),
+                                         hdrstr(m_cin.header.creationTime)));
         // FIXME: do something about the time zone
     }
 
@@ -221,7 +292,7 @@ CineonInput::open(const std::string& name, ImageSpec& newspec)
     // "internal" macros
 // per-file attribs
 #define CINEON_SET_ATTRIB_S(x, n, s) m_spec.attribute(s, m_cin.header.x(n))
-#define CINEON_SET_ATTRIB(x, n) CINEON_SET_ATTRIB_S(x, n, "cineon:" #x)
+#define CINEON_SET_ATTRIB(x, n)      CINEON_SET_ATTRIB_S(x, n, "cineon:" #x)
 #define CINEON_SET_ATTRIB_BYTE(x) \
     if (m_cin.header.x() != 0xFF) \
     CINEON_SET_ATTRIB(x, )
@@ -238,7 +309,7 @@ CineonInput::open(const std::string& name, ImageSpec& newspec)
     m_spec.attribute("cineon:" #x, TypeDesc(TypeDesc::FLOAT, 2), &floats[0])
 #define CINEON_SET_ATTRIB_STR(X, x)                         \
     if (m_cin.header.x[0] && m_cin.header.x[0] != char(-1)) \
-    m_spec.attribute("cineon:" #X, m_cin.header.x)
+    m_spec.attribute("cineon:" #X, hdrstr(m_cin.header.x))
 
 // per-element attribs
 #define CINEON_SET_ATTRIB_N(x, a, t, c)                                      \
@@ -331,8 +402,9 @@ CineonInput::open(const std::string& name, ImageSpec& newspec)
         // libcineon's date/time format is pretty close to OIIO's (libcineon
         // uses %Y:%m:%d:%H:%M:%S%Z)
         m_spec.attribute("DateTime",
-                         Strutil::fmt::format("{} {}", m_cin.header.sourceDate,
-                                              m_cin.header.sourceTime));
+                         Strutil::format("{} {}",
+                                         hdrstr(m_cin.header.sourceDate),
+                                         hdrstr(m_cin.header.sourceTime)));
         // FIXME: do something about the time zone
     }
     {
@@ -343,14 +415,30 @@ CineonInput::open(const std::string& name, ImageSpec& newspec)
     }
 
     // read in user data
-    if (m_cin.header.UserSize() != 0 && m_cin.header.UserSize() != 0xFFFFFFFF) {
-        m_userBuf.resize(m_cin.header.UserSize());
-        m_cin.ReadUserData(&m_userBuf[0]);
+    const uint32_t usersize = m_cin.header.UserSize();
+    if (usersize != 0 && usersize != 0xFFFFFFFF) {
+        const uint64_t userstart = sizeof(cineon::GenericHeader)
+                                   + sizeof(cineon::IndustryHeader);
+        if (usersize > uint32_t(std::numeric_limits<int>::max())
+            || filesize < userstart || usersize > filesize - userstart) {
+            errorfmt(
+                "Corrupt userbuf: {} bytes of user data at offset {} run past the end of the file",
+                usersize, userstart);
+            close();
+            return false;
+        }
+        m_userBuf.resize(usersize);
+        if (!m_cin.ReadUserData(m_userBuf.data())) {
+            errorfmt("Corrupt userbuf: could not read {} bytes of user data",
+                     usersize);
+            close();
+            return false;
+        }
     }
     if (!m_userBuf.empty())
         m_spec.attribute("cineon:UserData",
-                         TypeDesc(TypeDesc::UCHAR, m_cin.header.UserSize()),
-                         &m_userBuf[0]);
+                         TypeDesc(TypeDesc::UCHAR, int(m_userBuf.size())),
+                         m_userBuf.data());
 
     newspec = spec();
     return true;
@@ -374,12 +462,16 @@ CineonInput::read_native_scanline(int subimage, int miplevel, int y, int /*z*/,
     lock_guard lock(*this);
     if (!seek_subimage(subimage, miplevel))
         return false;
+    if (y < 0 || y >= m_spec.height)  // out of range scanline
+        return false;
 
     cineon::Block block(0, y, m_cin.header.Width() - 1, y);
 
     // FIXME: un-hardcode the channel from 0
-    if (!m_cin.ReadBlock(data, m_cin.header.ComponentDataSize(0), block))
+    if (!m_cin.ReadBlock(data, m_cin.header.ComponentDataSize(0), block)) {
+        errorfmt("Failed to read scanline {}", y);
         return false;
+    }
 
     return true;
 }

@@ -23,9 +23,26 @@ command += oiiotool ('-pattern:type=uint8 constant:color=1,0,0 2x2 3 -o a.tif ' 
 # Test TOP, BOTTOM, IMG[]
 # TOP should be c.tif, BOTTOM should be a.tif
 command += oiiotool ("a.tif b.tif c.tif d.tif " +
-                     "--echo \"Stack holds [0] = {IMG[0].filename}, [1] = {IMG[1].filename}, [2] = {IMG[2].filename}\" " +
+                     "--echo \"Stack holds [0] = {IMG[0].filename}, [1] = {IMG[1].filename}, [2] = {IMG[2].filename} , [3] = {IMG[3].filename}\" " +
                      "--echo \"TOP = {TOP.filename}, BOTTOM = {BOTTOM.filename}\" "
                      )
+# Regression test (Issue #5044): make sure BOTTOM works correctly for 0-2 images
+command += oiiotool ("a.tif b.tif " +
+                     "--echo \"Stack holds [0] = {IMG[0].filename}, [1] = {IMG[1].filename}\" " +
+                     "--echo \"TOP = {TOP.filename}, BOTTOM = {BOTTOM.filename}\" "
+                     )
+command += oiiotool ("a.tif " +
+                     "--echo \"Stack holds [0] = {IMG[0].filename}\" " +
+                     "--echo \"TOP = {TOP.filename}, BOTTOM = {BOTTOM.filename}\" "
+                     )
+# Empty -- should get an error about TOP and BOTTOM not being available
+command += oiiotool ("--echo \"Stack is empty\" " +
+                     "--echo \"TOP = {TOP.filename}\" "
+                     )
+command += oiiotool ("--echo \"Stack is empty\" " +
+                     "--echo \"BOTTOM = {BOTTOM.filename}\" "
+                     )
+
 # Test --pop, --popbottom, --stackreverse, --stackclear, --stackextract
 command += oiiotool (
       "a.tif b.tif c.tif d.tif "
@@ -87,7 +104,12 @@ command += oiiotool ('-echo "42+2 = {42+2}" ' +
                      '-echo "eq(foo,foo) = {eq(\'foo\',\'foo\')}" ' +
                      '-echo "eq(foo,bar) = {eq(\'foo\',\'bar\')}" ' +
                      '-echo "neq(foo,foo) = {neq(\'foo\',\'foo\')}" ' +
-                     '-echo "neq(foo,bar) = {neq(\'foo\',\'bar\')}" ')
+                     '-echo "neq(foo,bar) = {neq(\'foo\',\'bar\')}" ' + 
+                     '-echo "format basic = {format(\'{}\',5)}" ' +
+                     '-echo "format zeropad = {format(\'{:04d}\',7)}" ' +
+                     '-echo "format signed = {format(\'{:+}{:+}\',3,-4)}" ' +
+                     '-echo "format dims = {format(\'{}x{}\',128,64)}" ' +
+                     '-echo "format float = {format(\'{:.2f}\',3.14159)}" ')
 
 command += oiiotool ('-echo "16+5={16+5}" -echo "16-5={16-5}" -echo "16*5={16*5}"')
 command += oiiotool ('-echo "16/5={16/5}" -echo "16//5={16//5}" -echo "16%5={16%5}"')
@@ -124,6 +146,7 @@ command += oiiotool ('-echo "This should make an error:" ' +
 
 # Test getattribute in an expression
 command += oiiotool ('-echo "Expr getattribute(\"limits:channels\") = {getattribute(\"limits:channels\")}"')
+command += oiiotool ('-echo "Expr getattribute(\"limits:resolution\") = {getattribute(\"limits:resolution\")}"')
 
 # Test --if --else --endif
 command += oiiotool ('-echo "Testing if with true cond (expect output):" -set i 42 -if "{i}" -echo "  inside if clause, i={i}" -endif -echo "  done" -echo " "')

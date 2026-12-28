@@ -82,6 +82,10 @@ private:
         ioproxy_clear();
     }
 
+    /// Helper function: parse a miplevel's header into m_spec.
+    ///
+    bool read_miplevel_spec(int miplevel);
+
     /// Helper function: read the image as scanlines (all but cubemaps).
     ///
     bool readimg_scanlines();
@@ -97,11 +101,11 @@ private:
 
     /// Helper function: performs the actual file seeking.
     ///
-    void internal_seek_subimage(int cubeface, int miplevel, unsigned int& w,
-                                unsigned int& h, unsigned int& d);
+    void internal_seek_subimage(int cubeface, int miplevel, size_t& w,
+                                size_t& h, size_t& d);
 
     /// Helper function: performs the actual pixel decoding.
-    bool internal_readimg(unsigned char* dst, int w, int h, int d);
+    bool internal_readimg(unsigned char* dst, size_t w, size_t h, size_t d);
 
     static bool validate_signature(uint32_t signature);
 };
@@ -267,8 +271,8 @@ DecompressImage(uint8_t* rgba, int width, int height, const uint8_t* blocks,
                         // HDR formats: half
                         const uint16_t* src = rgbh;
                         uint16_t* dst       = (uint16_t*)rgba
-                                        + channelCount
-                                              * (size_t(width) * y + x);
+                                              + channelCount
+                                                    * (size_t(width) * y + x);
                         for (int py = 0; py < kBlockSize && y + py < yend;
                              py++) {
                             int cols = std::min(kBlockSize, width - x);
@@ -279,7 +283,7 @@ DecompressImage(uint8_t* rgba, int width, int height, const uint8_t* blocks,
                     } else {
                         // LDR formats: uint8
                         const uint8_t* src = rgbai;
-                        uint8_t* dst       = rgba
+                        uint8_t* dst = rgba
                                        + channelCount * (size_t(width) * y + x);
                         for (int py = 0; py < kBlockSize && y + py < yend;
                              py++) {
@@ -425,8 +429,10 @@ DDSInput::open(const std::string& name, ImageSpec& newspec)
     ioseek(0);
 
     static_assert(sizeof(dds_header) == 128, "dds header size does not match");
-    if (!ioread(&m_dds, sizeof(m_dds), 1))
+    if (!ioread(&m_dds, sizeof(m_dds), 1)) {
+        close();
         return false;
+    }
 
     if (bigendian()) {
         // DDS files are little-endian
@@ -481,6 +487,7 @@ DDSInput::open(const std::string& name, ImageSpec& newspec)
         || (m_dds.caps.flags2 & DDS_CAPS2_CUBEMAP
             && !(m_dds.caps.flags1 & DDS_CAPS1_COMPLEX))) {
         errorfmt("Invalid DDS header, possibly corrupt file");
+        close();
         return false;
     }
 
@@ -494,13 +501,16 @@ DDSInput::open(const std::string& name, ImageSpec& newspec)
                  & (DDS_PF_RGB | DDS_PF_LUMINANCE | DDS_PF_ALPHA
                     | DDS_PF_ALPHAONLY)))) {
         errorfmt("Image with no data");
+        close();
         return false;
     }
 
     // read optional DX10 header
     if (m_dds.fmt.fourCC == DDS_4CC_DX10) {
-        if (!ioread(&m_dx10, sizeof(m_dx10), 1))
+        if (!ioread(&m_dx10, sizeof(m_dx10), 1)) {
+            close();
             return false;
+        }
 
         /*std::cerr << "[dds:dx10] dxgiFormat: " << m_dx10.dxgiFormat << "\n";
         std::cerr << "[dds:dx10] resourceDimension: " << m_dx10.resourceDimension << "\n";
@@ -557,6 +567,7 @@ DDSInput::open(const std::string& name, ImageSpec& newspec)
                 if (!GetDxgiFormatChannelMasks(m_dx10.dxgiFormat,
                                                m_dds.fmt.masks)) {
                     errorfmt("Unsupported DXGI format: {}", m_dx10.dxgiFormat);
+                    close();
                     return false;
                 }
                 break;
@@ -564,6 +575,7 @@ DDSInput::open(const std::string& name, ImageSpec& newspec)
         } break;
         default:
             errorfmt("Unsupported compression type: {}", m_dds.fmt.fourCC);
+            close();
             return false;
         }
     }
@@ -618,6 +630,19 @@ DDSInput::open(const std::string& name, ImageSpec& newspec)
             m_nchans++;
     }
 
+    // Sanity-check the native bytes-per-pixel for uncompressed formats. The
+    // largest real uncompressed DDS/DXGI pixel format is 128-bit (16 bytes per
+    // pixel); a larger value comes from a corrupt bpp or format field and would
+    // otherwise drive a wildly oversized allocation in internal_readimg(). This
+    // is not caught by the core resolution/imagesize limits, which only see the
+    // (small) output ImageSpec, not the native pixel size.
+    if (m_compression == Compression::None && (m_Bpp < 1 || m_Bpp > 16)) {
+        errorfmt("Invalid DDS bytes-per-pixel ({}). Possible corrupt input?",
+                 m_Bpp);
+        close();
+        return false;
+    }
+
     // fix depth, pitch and mipmaps for later use, if needed
     if (!(m_dds.fmt.flags & DDS_PF_FOURCC && m_dds.flags & DDS_PITCH))
         m_dds.pitch = m_dds.width * m_Bpp;
@@ -636,8 +661,10 @@ DDSInput::open(const std::string& name, ImageSpec& newspec)
     } else
         m_nfaces = 1;
 
-    if (!seek_subimage(0, 0))
+    if (!seek_subimage(0, 0)) {
+        close();
         return false;
+    }
     newspec = spec();
     return true;
 }
@@ -671,8 +698,8 @@ DDSInput::calc_shifts(uint32_t mask, uint32_t& count, uint32_t& right)
 // NOTE: This function has no sanity checks! It's a private method and relies
 // on the input being correct and valid!
 void
-DDSInput::internal_seek_subimage(int cubeface, int miplevel, unsigned int& w,
-                                 unsigned int& h, unsigned int& d)
+DDSInput::internal_seek_subimage(int cubeface, int miplevel, size_t& w,
+                                 size_t& h, size_t& d)
 {
     // early out for cubemaps that don't contain the requested face
     if (m_dds.caps.flags2 & DDS_CAPS2_CUBEMAP
@@ -683,10 +710,10 @@ DDSInput::internal_seek_subimage(int cubeface, int miplevel, unsigned int& w,
     // we can easily calculate the offsets because both compressed and
     // uncompressed images have predictable length
     // calculate the offset; start with after the header
-    unsigned int ofs = sizeof(dds_header);
+    size_t ofs = sizeof(dds_header);
     if (m_dds.fmt.fourCC == DDS_4CC_DX10)
         ofs += sizeof(dds_header_dx10);
-    unsigned int len;
+    size_t len;
     // this loop is used to iterate over cube map sides, or run once in the
     // case of ordinary 2D or 3D images
     for (int j = 0; j <= cubeface; j++) {
@@ -753,8 +780,37 @@ DDSInput::seek_subimage(int subimage, int miplevel)
     // clear buffer so that readimage is called
     m_buf.clear();
 
+    // We're about to overwrite m_spec for the requested level, so give up the
+    // current one first -- failing partway then leaves us on no level, rather
+    // than on one whose spec describes a different level.
+    m_subimage = -1;
+    m_miplevel = -1;
+    m_spec     = ImageSpec();
+
+    if (!read_miplevel_spec(miplevel)) {
+        // Nor keep the spec of a level we refused: spec() would report it,
+        // and read_scanline() would size its buffer from it.
+        m_spec = ImageSpec();
+        return false;
+    }
+
+    m_subimage = subimage;
+    m_miplevel = miplevel;
+
+    if ((m_dds.flags & DDS_MIPMAPCOUNT) && (int)m_dds.mipmaps > 1)
+        m_spec.attribute("oiio:miplevels", (int)m_dds.mipmaps);
+
+    return true;
+}
+
+
+// Parse the requested miplevel's header into m_spec and check it against
+// the limits. On failure m_spec is left partly filled; the caller clears it.
+bool
+DDSInput::read_miplevel_spec(int miplevel)
+{
     // for cube maps, the seek will be performed when reading a tile instead
-    unsigned int w = 0, h = 0, d = 0;
+    size_t w = 0, h = 0, d = 0;
     TypeDesc::BASETYPE basetype = GetBaseType(m_compression);
     if (m_dds.caps.flags2 & DDS_CAPS2_CUBEMAP) {
         // calc sizes separately for cube maps
@@ -838,14 +894,16 @@ DDSInput::seek_subimage(int subimage, int miplevel)
         case DDS_FORMAT_BC7_UNORM_SRGB:
         case DDS_FORMAT_R8G8B8A8_UNORM_SRGB:
         case DDS_FORMAT_B8G8R8A8_UNORM_SRGB:
-        case DDS_FORMAT_B8G8R8X8_UNORM_SRGB: colorspace = "sRGB"; break;
+        case DDS_FORMAT_B8G8R8X8_UNORM_SRGB:
+            colorspace = "srgb_rec709_scene";
+            break;
         }
     }
 
     // linear color space for HDR-ish images
     if (colorspace == nullptr
         && (basetype == TypeDesc::HALF || basetype == TypeDesc::FLOAT))
-        colorspace = "lin_rec709";
+        colorspace = "lin_rec709_scene";
 
     m_spec.set_colorspace(colorspace);
 
@@ -860,6 +918,11 @@ DDSInput::seek_subimage(int subimage, int miplevel)
     // detect texture type
     if (m_dds.caps.flags2 & DDS_CAPS2_VOLUME) {
         m_spec.attribute("textureformat", "Volume Texture");
+        // Because we don't support reading scanlines from volume textures,
+        // pretend it's tiled with width x 1 x 1 tiles.
+        m_spec.tile_width  = m_spec.width;
+        m_spec.tile_height = 1;
+        m_spec.tile_depth  = 1;
     } else if (m_dds.caps.flags2 & DDS_CAPS2_CUBEMAP) {
         m_spec.attribute("textureformat", "CubeFace Environment");
         // check available cube map sides
@@ -896,13 +959,47 @@ DDSInput::seek_subimage(int subimage, int miplevel)
         m_spec.attribute("textureformat", "Plain Texture");
     }
 
-    m_subimage = subimage;
-    m_miplevel = miplevel;
+    // Check validity of resolutions.
+    if (m_dds.caps.flags2 & DDS_CAPS2_CUBEMAP) {
+        // cube maps must be square and each face can be up to 16384x16384
+        // (currently). But remember that they are stored in a 3x2 or 1x6
+        // layout.
+#ifdef DDS_3X2_CUBE_MAP_LAYOUT
+        if (!check_open(m_spec, { 0, 16384 * 3, 0, 16384 * 2, 0, 1, 0, 4 }))
+            return false;
+#else
+        if (!check_open(m_spec, { 0, 16384, 0, 16384 * 6, 0, 1, 0, 4 }))
+            return false;
+#endif
+        if (m_spec.full_width != m_spec.full_height) {
+            errorfmt(
+                "Invalid cube map layout: width {} does not match height {}",
+                m_spec.full_width, m_spec.full_height);
+            return false;
+        }
+    } else if (m_dds.caps.flags2 & DDS_CAPS2_VOLUME) {
+        // volume textures are limited to 4096x4096x4096 (currently)
+        if (!check_open(m_spec, { 0, 4096, 0, 4096, 0, 4096, 0, 4 })) {
+            return false;
+        }
+    } else {
+        // 2D textures can be up to 32768x32768
+        if (!check_open(m_spec, { 0, 32768, 0, 32768, 0, 1, 0, 4 }))
+            return false;
+    }
+
+    // Decompression-bomb guard: reject a tiny file that declares a huge
+    // decoded image before internal_readimg() commits to the m_buf allocation.
+    // For compressed formats the declared bytes are the decoded (RGBA/half)
+    // size; genuine BCn ratios are well under the default cap.
+    if (!check_compression_ratio(m_spec, ioproxy()->size()))
+        return false;
+
     return true;
 }
 
 bool
-DDSInput::internal_readimg(unsigned char* dst, int w, int h, int d)
+DDSInput::internal_readimg(unsigned char* dst, size_t w, size_t h, size_t d)
 {
     if (m_compression != Compression::None) {
         // compressed image
@@ -913,15 +1010,15 @@ DDSInput::internal_readimg(unsigned char* dst, int w, int h, int d)
         if (!ioread(tmp.get(), bufsize, 1))
             return false;
         // decompress image
-        DecompressImage(dst, w, h, tmp.get(), m_compression, m_dds.fmt,
-                        threads());
+        DecompressImage(dst, int(w), int(h), tmp.get(), m_compression,
+                        m_dds.fmt, threads());
         tmp.reset();
         // correct pre-multiplied alpha, if necessary
         if (m_compression == Compression::DXT2
             || m_compression == Compression::DXT4) {
-            int k;
-            for (int y = 0; y < h; y++) {
-                for (int x = 0; x < w; x++) {
+            size_t k;
+            for (size_t y = 0; y < h; y++) {
+                for (size_t x = 0; x < w; x++) {
                     k = (y * w + x) * 4;
                     if (dst[k + 3]) {
                         dst[k + 0] = (unsigned char)((int)dst[k + 0] * 255
@@ -954,14 +1051,15 @@ DDSInput::internal_readimg(unsigned char* dst, int w, int h, int d)
         }
 
         std::unique_ptr<uint8_t[]> tmp(new uint8_t[w * m_Bpp]);
-        for (int z = 0; z < d; z++) {
-            for (int y = 0; y < h; y++) {
+        for (size_t z = 0; z < d; z++) {
+            for (size_t y = 0; y < h; y++) {
                 if (!ioread(tmp.get(), w, m_Bpp))
                     return false;
                 size_t k = (z * h * w + y * w) * m_spec.nchannels;
-                for (int x = 0; x < w; x++, k += m_spec.nchannels) {
+                for (size_t x = 0; x < w; x++, k += m_spec.nchannels) {
                     uint32_t pixel = 0;
-                    memcpy(&pixel, tmp.get() + x * m_Bpp, m_Bpp);
+                    memcpy(&pixel, tmp.get() + x * m_Bpp,
+                           std::min(m_Bpp, (int)sizeof(pixel)));
                     for (int ch = 0; ch < m_spec.nchannels; ++ch) {
                         dst[k + ch]
                             = bit_range_convert((pixel & m_dds.fmt.masks[ch])
@@ -985,8 +1083,8 @@ DDSInput::readimg_scanlines()
     m_buf.resize(m_spec.scanline_bytes() * m_spec.height * m_spec.depth
                  /*/ (1 << m_miplevel)*/);
 
-    return internal_readimg(&m_buf[0], m_spec.width, m_spec.height,
-                            m_spec.depth);
+    return internal_readimg(&m_buf[0], size_t(m_spec.width),
+                            size_t(m_spec.height), size_t(m_spec.depth));
 }
 
 
@@ -996,8 +1094,9 @@ DDSInput::readimg_tiles()
 {
     // resize destination buffer
     OIIO_ASSERT(m_buf.size() >= m_spec.tile_bytes());
-    return internal_readimg(&m_buf[0], m_spec.tile_width, m_spec.tile_height,
-                            m_spec.tile_depth);
+    return internal_readimg(&m_buf[0], size_t(m_spec.tile_width),
+                            size_t(m_spec.tile_height),
+                            size_t(m_spec.tile_depth));
 }
 
 
@@ -1022,11 +1121,14 @@ DDSInput::read_native_scanline(int subimage, int miplevel, int y, int z,
     // don't proceed if a cube map - use tiles then instead
     if (m_dds.caps.flags2 & DDS_CAPS2_CUBEMAP)
         return false;
-    if (m_buf.empty())
-        readimg_scanlines();
+    if (y < 0 || y >= m_spec.height || z < 0 || z >= m_spec.depth)
+        return false;  // out of range scanline
+    if (m_buf.empty() && !readimg_scanlines())
+        return false;
 
-    size_t size = spec().scanline_bytes();
-    memcpy(data, &m_buf[0] + z * m_spec.height * size + y * size, size);
+    size_t size   = spec().scanline_bytes();
+    size_t offset = size_t(z) * m_spec.height * size + size_t(y) * size;
+    memcpy(data, &m_buf[0] + offset, size);
     return true;
 }
 
@@ -1040,21 +1142,38 @@ DDSInput::read_native_tile(int subimage, int miplevel, int x, int y, int z,
     if (!seek_subimage(subimage, miplevel))
         return false;
 
+    // don't proceed if not tiled
+    if (m_spec.tile_width == 0)
+        return false;
+
+    if (m_dds.caps.flags2 & DDS_CAPS2_VOLUME) {
+        // This is a 3D volume file. For DDS files, we are emulating tiles,
+        // with each scanline as a tile.
+        if (m_buf.empty() && !readimg_scanlines())
+            return false;
+        // We reported scanlines as tiles, so x must be 0.
+        if (x != 0)
+            return false;
+        size_t size   = spec().scanline_bytes();
+        size_t offset = size * (size_t(z) * size_t(m_spec.height) + y);
+        if (offset + size > m_buf.size())  // Bounds check
+            return false;
+        memcpy(data, m_buf.data() + offset, size);
+        return true;
+    }
+
     // static ints to keep track of the current cube face and re-seek and
     // re-read face
     static int lastx = -1, lasty = -1, lastz = -1;
-    // don't proceed if not a cube map - use scanlines then instead
-    if (!(m_dds.caps.flags2 & DDS_CAPS2_CUBEMAP))
-        return false;
     // make sure we get the right dimensions
     if (x % m_spec.tile_width || y % m_spec.tile_height
         || z % m_spec.tile_width)
         return false;
     if (m_buf.empty() || x != lastx || y != lasty || z != lastz) {
-        lastx          = x;
-        lasty          = y;
-        lastz          = z;
-        unsigned int w = 0, h = 0, d = 0;
+        lastx    = x;
+        lasty    = y;
+        lastz    = z;
+        size_t w = 0, h = 0, d = 0;
 #ifdef DDS_3X2_CUBE_MAP_LAYOUT
         internal_seek_subimage(((x / m_spec.tile_width) << 1)
                                    + y / m_spec.tile_height,
@@ -1065,8 +1184,8 @@ DDSInput::read_native_tile(int subimage, int miplevel, int x, int y, int z,
         m_buf.resize(m_spec.tile_bytes());  // resize destination buffer
         if (!w && !h && !d)  // face not present in file, black-pad the image
             memset(&m_buf[0], 0, m_spec.tile_bytes());
-        else
-            readimg_tiles();
+        else if (!readimg_tiles())
+            return false;
     }
 
     memcpy(data, &m_buf[0], m_spec.tile_bytes());

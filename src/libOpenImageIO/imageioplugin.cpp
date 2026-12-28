@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -45,8 +46,10 @@ static std::map<std::string, std::string> extension_to_format_map;
 // This should be guarded by imageio_mutex.
 static std::vector<ustring> format_list_vector;
 
-// Which format names and extensions are procedural (not reading from files)
-static std::set<std::string> procedural_plugins;
+// Which format names and extensions are procedural (not reading from files).
+// std::less<> allows lookups by string_view without first copying it into a
+// std::string.
+static std::set<std::string, std::less<>> procedural_plugins;
 
 static std::string pattern = Strutil::fmt::format(".imageio.{}",
                                                   Plugin::plugin_extension());
@@ -140,7 +143,10 @@ declare_imageio_format_locked(const std::string& format_name,
     }
 }
 
+OIIO_NAMESPACE_END
 
+
+OIIO_NAMESPACE_3_1_BEGIN
 
 /// Register the input and output 'create' routine and list of file
 /// extensions for a particular format.
@@ -151,7 +157,7 @@ declare_imageio_format(const std::string& format_name,
                        ImageOutput::Creator output_creator,
                        const char** output_extensions, const char* lib_version)
 {
-    std::lock_guard<std::recursive_mutex> lock(pvt::imageio_mutex);
+    std::lock_guard<std::recursive_mutex> lock(OIIO::pvt::imageio_mutex);
     declare_imageio_format_locked(format_name, input_creator, input_extensions,
                                   output_creator, output_extensions,
                                   lib_version);
@@ -169,7 +175,7 @@ is_imageio_format_name(string_view name)
     if (!format_list_vector.size()) {
         lock.unlock();
         // catalog_all_plugins() will lock imageio_mutex.
-        pvt::catalog_all_plugins(pvt::plugin_searchpath.string());
+        OIIO::pvt::catalog_all_plugins(OIIO::pvt::plugin_searchpath.string());
         lock.lock();
     }
     for (const auto& n : format_list_vector)
@@ -178,7 +184,11 @@ is_imageio_format_name(string_view name)
     return false;
 }
 
+OIIO_NAMESPACE_3_1_END
 
+
+
+OIIO_NAMESPACE_BEGIN
 
 static void
 catalog_plugin(const std::string& format_name,
@@ -206,17 +216,16 @@ catalog_plugin(const std::string& format_name,
     }
 
     std::string version_function = format_name + "_imageio_version";
-    int* plugin_version          = (int*)Plugin::getsym(handle,
-                                                        version_function.c_str());
+    int* plugin_version = (int*)Plugin::getsym(handle,
+                                               version_function.c_str());
     if (!plugin_version || *plugin_version != OIIO_PLUGIN_VERSION) {
         Plugin::close(handle);
         return;
     }
 
     std::string lib_version_function = format_name + "_imageio_library_version";
-    PluginLibVersionFunc plugin_lib_version
-        = (PluginLibVersionFunc)Plugin::getsym(handle,
-                                               lib_version_function.c_str());
+    PluginLibVersionFunc plugin_lib_version = (PluginLibVersionFunc)
+        Plugin::getsym(handle, lib_version_function.c_str());
 
     // Add the filepath and handle to the master lists
     plugin_filepaths[format_name] = plugin_fullpath;
@@ -224,14 +233,12 @@ catalog_plugin(const std::string& format_name,
 
     ImageInput::Creator input_creator = (ImageInput::Creator)
         Plugin::getsym(handle, format_name + "_input_imageio_create");
-    const char** input_extensions
-        = (const char**)Plugin::getsym(handle,
-                                       format_name + "_input_extensions");
+    const char** input_extensions = (const char**)
+        Plugin::getsym(handle, format_name + "_input_extensions");
     ImageOutput::Creator output_creator = (ImageOutput::Creator)
         Plugin::getsym(handle, format_name + "_output_imageio_create");
-    const char** output_extensions
-        = (const char**)Plugin::getsym(handle,
-                                       format_name + "_output_extensions");
+    const char** output_extensions = (const char**)
+        Plugin::getsym(handle, format_name + "_output_extensions");
 
     if (input_creator || output_creator)
         declare_imageio_format_locked(format_name, input_creator,
@@ -478,6 +485,8 @@ pvt::catalog_all_plugins(std::string searchpath)
     for (const auto& dir : dirs) {
         std::vector<std::string> dir_entries;
         Filesystem::get_directory_entries(dir, dir_entries);
+        // Sort so that order doesn't depend on arbitrary order in filesystem.
+        std::sort(dir_entries.begin(), dir_entries.end());
         for (const auto& full_filename : dir_entries) {
             std::string leaf = Filesystem::filename(full_filename);
             size_t found     = leaf.find(pattern);
@@ -497,7 +506,7 @@ pvt::catalog_all_plugins(std::string searchpath)
         // ImageInput::create will take a lock of imageio_mutex
         auto inp = ImageInput::create(f.first);
         lock.lock();
-        if (inp->supports("procedural"))
+        if (inp && inp->supports("procedural"))
             procedural_plugins.insert(f.first);
     }
 }
@@ -505,7 +514,7 @@ pvt::catalog_all_plugins(std::string searchpath)
 
 
 bool
-pvt::is_procedural_plugin(const std::string& name)
+pvt::is_procedural_plugin(string_view name)
 {
     std::unique_lock<std::recursive_mutex> lock(imageio_mutex);
 
@@ -518,6 +527,10 @@ pvt::is_procedural_plugin(const std::string& name)
     return procedural_plugins.find(name) != procedural_plugins.end();
 }
 
+OIIO_NAMESPACE_END
+
+
+OIIO_NAMESPACE_3_1_BEGIN
 
 
 std::unique_ptr<ImageOutput>
@@ -548,9 +561,10 @@ ImageOutput::create(string_view filename, Filesystem::IOProxy* ioproxy,
         if (found == output_formats.end()) {
             lock.unlock();
             // catalog_all_plugins() will lock imageio_mutex
-            catalog_all_plugins(plugin_searchpath.size()
-                                    ? plugin_searchpath
-                                    : string_view(pvt::plugin_searchpath));
+            catalog_all_plugins(
+                plugin_searchpath.size()
+                    ? plugin_searchpath
+                    : string_view(OIIO::pvt::plugin_searchpath));
             lock.lock();
             found = output_formats.find(format);
         }
@@ -647,7 +661,7 @@ ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
         InputPluginMap::const_iterator found = input_formats.find(format);
         if (found == input_formats.end()) {
             if (plugin_searchpath.empty())
-                plugin_searchpath = pvt::plugin_searchpath;
+                plugin_searchpath = OIIO::pvt::plugin_searchpath;
             lock.unlock();
             // catalog_all_plugins() will lock imageio_mutex.
             catalog_all_plugins(plugin_searchpath);
@@ -676,6 +690,8 @@ ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
                 // Special case: we don't need to return the file
                 // already opened, and this ImageInput says that the
                 // file is the right type with a fast valid_file test.
+                if (ioproxy)
+                    in->set_ioproxy(ioproxy);
                 return in;
             }
         }
@@ -690,8 +706,11 @@ ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
         }
         if (ok) {
             // It worked
-            if (!do_open)
+            if (!do_open) {
                 in->close();
+                if (ioproxy)
+                    in->set_ioproxy(ioproxy);
+            }
             return in;
         } else {
             // Oops, it failed.  Apparently, this file can't be
@@ -700,7 +719,7 @@ ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
             create_function = nullptr;
             if (in) {
                 specific_error = in->geterror();
-                if (pvt::oiio_print_debug > 1)
+                if (OIIO::pvt::oiio_print_debug > 1)
                     OIIO::debugfmt(
                         "ImageInput::create: \"{}\" did not open using format \"{}\".\n",
                         filename, in->format_name());
@@ -709,7 +728,7 @@ ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
         }
     }
 
-    if (!create_function && pvt::oiio_try_all_readers) {
+    if (!create_function && OIIO::pvt::oiio_try_all_readers) {
         // If a plugin can't be found that was explicitly designated for
         // this extension, then just try every one we find and see if
         // any will open the file.  Add a configuration request that
@@ -741,20 +760,25 @@ ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
             }
             if (!in)
                 continue;
-            if (!do_open) {
-                if ((ioproxy && in->supports("ioproxy")
-                     && !in->valid_file(ioproxy))
-                    || (!ioproxy && !filename.empty()
-                        && !in->valid_file(filename))) {
-                    // Since we didn't need to open it, we just checked whether
-                    // it was a valid file, and it's not.  Try the next one.
-                    if (pvt::oiio_print_debug > 1)
-                        OIIO::debugfmt(
-                            "ImageInput::create: \"{}\" did not open using format \"{}\" {} [valid_file was false].\n",
-                            filename, plugin->first, in->format_name());
-                    in.reset();
-                    continue;
-                }
+
+            // It can be quite expensive to do a full open() on each file
+            // type. So if the obvious one failed already, as we're checking
+            // the rest, try their valid_file method first, and if it fails,
+            // don't proceed to the full open. (If it succeeds, though, we
+            // will try a full open, so that should really incentivize us to
+            // ensure that every format class has a valid_file method, or this
+            // will be expensive since it will open twice.)
+            if ((ioproxy && in->supports("ioproxy") && !in->valid_file(ioproxy))
+                || (!ioproxy && !filename.empty()
+                    && !in->valid_file(filename))) {
+                // Since we didn't need to open it, we just checked whether
+                // it was a valid file, and it's not.  Try the next one.
+                if (OIIO::pvt::oiio_print_debug > 1)
+                    OIIO::debugfmt(
+                        "ImageInput::create: \"{}\" did not open using format \"{}\" {} [valid_file was false].\n",
+                        filename, plugin->first, in->format_name());
+                in.reset();
+                continue;
             }
 
             // We either need to open it, or we already know it appears
@@ -762,15 +786,18 @@ ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
             in->set_ioproxy(ioproxy);
             bool ok = in->open(filename, tmpspec, myconfig);
             if (ok) {
-                if (!do_open)
+                if (!do_open) {
                     in->close();
-                if (pvt::oiio_print_debug > 1)
+                    if (ioproxy)
+                        in->set_ioproxy(ioproxy);
+                }
+                if (OIIO::pvt::oiio_print_debug > 1)
                     OIIO::debugfmt(
                         "ImageInput::create: \"{}\" succeeded using format \"{}\".\n",
                         filename, plugin->first);
                 return in;
             }
-            if (pvt::oiio_print_debug > 1)
+            if (OIIO::pvt::oiio_print_debug > 1)
                 OIIO::debugfmt(
                     "ImageInput::create: \"{}\" did not open using format \"{}\" {}.\n",
                     filename, plugin->first, in->format_name());
@@ -805,8 +832,19 @@ ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
         return in;
     }
 
-    return std::unique_ptr<ImageInput>(create_function());
+    in = std::unique_ptr<ImageInput>(create_function());
+    if (in && ioproxy) {
+        if (!in->supports("ioproxy")) {
+            OIIO::errorfmt(
+                "ImageInput::create called with IOProxy, but format {} does not support IOProxy",
+                in->format_name());
+            in.reset();
+        } else {
+            in->set_ioproxy(ioproxy);
+        }
+    }
+    return in;
 }
 
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

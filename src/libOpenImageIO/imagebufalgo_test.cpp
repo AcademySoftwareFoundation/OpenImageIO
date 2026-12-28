@@ -3,7 +3,9 @@
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
 
+#include <algorithm>
 #include <cstdio>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <string>
@@ -42,6 +44,10 @@ static bool verbose       = false;
 static bool wedge         = false;
 static int threadcounts[] = { 1,  2,  4,  8,  12,  16,   20,
                               24, 28, 32, 64, 128, 1024, 1 << 30 };
+
+static const int hwy_build = OIIO_USE_HWY;
+static int hwy_on          = hwy_build;
+
 
 
 static void
@@ -199,10 +205,19 @@ test_zero_fill()
 
     // Timing
     Benchmarker bench;
-    ImageBuf buf_rgba_float(ImageSpec(1000, 1000, 4, TypeFloat));
-    ImageBuf buf_rgba_uint8(ImageSpec(1000, 1000, 4, TypeUInt8));
-    ImageBuf buf_rgba_half(ImageSpec(1000, 1000, 4, TypeHalf));
-    ImageBuf buf_rgba_uint16(ImageSpec(1000, 1000, 4, TypeDesc::UINT16));
+    bench.trials(ntrials);
+    bench.iterations(iterations);
+#if defined(NDEBUG) || !defined(OIIO_CI)
+    const int rez = 1000;
+#else
+    // Only for debug builds that are part of OIIO's CI - reduce resolution to
+    // make it run faster
+    const int rez = 256;
+#endif
+    ImageBuf buf_rgba_float(ImageSpec(rez, rez, 4, TypeFloat));
+    ImageBuf buf_rgba_uint8(ImageSpec(rez, rez, 4, TypeUInt8));
+    ImageBuf buf_rgba_half(ImageSpec(rez, rez, 4, TypeHalf));
+    ImageBuf buf_rgba_uint16(ImageSpec(rez, rez, 4, TypeDesc::UINT16));
     float vals[] = { 0, 0, 0, 0 };
     bench("  IBA::fill float[4] ",
           [&]() { ImageBufAlgo::fill(buf_rgba_float, cspan<float>(vals)); });
@@ -256,8 +271,35 @@ test_copy()
         }
     }
 
+    // Copy/circular_shift from a 1-channel src into an existing 5-channel
+    // dst with default ROI: channels absent from src must be left alone,
+    // not read past the end of each src pixel (issue #5661).
+    {
+        ImageBuf src(ImageSpec(4, 4, 1, TypeDesc::FLOAT));
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 4; ++x) {
+                float v = float(y * 4 + x);
+                src.setpixel(x, y, &v, 1);
+            }
+        for (int shift = 0; shift < 2; ++shift) {
+            ImageBuf dst(ImageSpec(4, 4, 5, TypeDesc::FLOAT));
+            float fill[5] = { -1, -1, -1, -1, -1 };
+            ImageBufAlgo::fill(dst, fill);
+            bool ok = shift ? ImageBufAlgo::circular_shift(dst, src, 0, 0)
+                            : ImageBufAlgo::copy(dst, src);
+            OIIO_CHECK_ASSERT(ok);
+            for (ImageBuf::ConstIterator<float> r(dst); !r.done(); ++r) {
+                OIIO_CHECK_EQUAL(r[0], float(r.y() * 4 + r.x()));
+                for (int c = 1; c < 5; ++c)
+                    OIIO_CHECK_EQUAL(r[c], -1.0f);
+            }
+        }
+    }
+
     // Timing
     Benchmarker bench;
+    bench.trials(ntrials);
+    bench.iterations(iterations);
     ImageSpec spec_rgba_float(1000, 1000, 4, TypeFloat);
     ImageSpec spec_rgba_uint8(1000, 1000, 4, TypeUInt8);
     ImageSpec spec_rgba_half(1000, 1000, 4, TypeHalf);
@@ -372,6 +414,120 @@ test_paste()
 
 
 
+static void
+test_paste_deep()
+{
+    std::cout << "test paste deep\n";
+    // Deep source: pixel (x,y) has x+1 samples, Z value of sample s is
+    // 100*y + 10*x + s.
+    ImageSpec spec(4, 4, 2, TypeDesc::FLOAT);
+    spec.channelnames = { "A", "Z" };
+    spec.deep         = true;
+    ImageBuf src(spec);
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 4; ++x) {
+            src.set_deep_samples(x, y, 0, x + 1);
+            for (int s = 0; s <= x; ++s)
+                src.set_deep_value(x, y, 0, 1, s, 100.0f * y + 10.0f * x + s);
+        }
+
+    // Paste into an existing deep image, partly off the right edge. The
+    // overhang must be clipped, not wrapped onto the next scanline.
+    {
+        ImageBuf dst(spec);
+        OIIO_CHECK_ASSERT(ImageBufAlgo::paste(dst, 2, 0, 0, 0, src));
+        for (int y = 0; y < 4; ++y) {
+            OIIO_CHECK_EQUAL(dst.deep_samples(0, y, 0), 0);
+            OIIO_CHECK_EQUAL(dst.deep_samples(1, y, 0), 0);
+            OIIO_CHECK_EQUAL(dst.deep_samples(2, y, 0), 1);
+            OIIO_CHECK_EQUAL(dst.deep_samples(3, y, 0), 2);
+            OIIO_CHECK_EQUAL(dst.deep_value(3, y, 0, 1, 1), 100.0f * y + 11.0f);
+        }
+    }
+
+    // Paste entirely outside dst: nothing changes.
+    {
+        ImageBuf dst(spec);
+        OIIO_CHECK_ASSERT(ImageBufAlgo::paste(dst, 10, 0, 0, 0, src));
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 4; ++x)
+                OIIO_CHECK_EQUAL(dst.deep_samples(x, y, 0), 0);
+    }
+
+    // Paste into an uninitialized ImageBuf: it takes the destination
+    // region, as in the flat case.
+    {
+        ImageBuf dst;
+        OIIO_CHECK_ASSERT(ImageBufAlgo::paste(dst, 3, 5, 0, 0, src));
+        OIIO_CHECK_ASSERT(dst.deep());
+        OIIO_CHECK_EQUAL(dst.roi(), ROI(3, 7, 5, 9, 0, 1, 0, 2));
+        OIIO_CHECK_EQUAL(dst.deep_samples(6, 8, 0), 4);
+        OIIO_CHECK_EQUAL(dst.deep_value(6, 8, 0, 1, 3), 333.0f);
+    }
+
+    // Source ROI larger than src: dst gets the whole region, but pixels
+    // outside src's data window must get no samples, not wrapped ones.
+    {
+        ImageBuf dst;
+        OIIO_CHECK_ASSERT(ImageBufAlgo::paste(dst, 0, 0, 0, 0, src,
+                                              ROI(0, 5, 0, 4, 0, 1, 0, 2)));
+        OIIO_CHECK_EQUAL(dst.roi(), ROI(0, 5, 0, 4, 0, 1, 0, 2));
+        for (int y = 0; y < 4; ++y) {
+            OIIO_CHECK_EQUAL(dst.deep_samples(3, y, 0), 4);
+            OIIO_CHECK_EQUAL(dst.deep_samples(4, y, 0), 0);
+        }
+    }
+
+    // Empty source ROI into an uninitialized dst: an error, not a crash.
+    {
+        ImageBuf dst;
+        OIIO_CHECK_FALSE(ImageBufAlgo::paste(dst, 0, 0, 0, 0, src,
+                                             ROI(0, 0, 0, 4, 0, 1, 0, 2)));
+        OIIO_CHECK_ASSERT(dst.has_error());
+        dst.geterror();
+    }
+
+    // Deep pixels are copied whole, so a channel offset is an error.
+    {
+        ImageBuf dst;
+        OIIO_CHECK_FALSE(ImageBufAlgo::paste(dst, 0, 0, 0, 1, src));
+        OIIO_CHECK_ASSERT(dst.has_error());
+        dst.geterror();
+    }
+}
+
+
+
+static void
+test_make_kernel()
+{
+    std::cout << "test make_kernel\n";
+    // Binomial kernels of even or fractional size get rounded up to odd,
+    // and must fill the whole rounded-up image.
+    {
+        ImageBuf K = ImageBufAlgo::make_kernel("binomial", 3, 3);
+        OIIO_CHECK_EQUAL(K.roi(), ROI(-1, 2, -1, 2, 0, 1, 0, 1));
+        OIIO_CHECK_EQUAL(K.getchannel(0, 0, 0, 0), 4.0f / 16.0f);
+        OIIO_CHECK_EQUAL(K.getchannel(-1, -1, 0, 0), 1.0f / 16.0f);
+    }
+    for (float size : { 4.0f, 4.5f, 5.0f }) {
+        ImageBuf K = ImageBufAlgo::make_kernel("binomial", size, size);
+        OIIO_CHECK_EQUAL(K.roi(), ROI(-2, 3, -2, 3, 0, 1, 0, 1));
+        OIIO_CHECK_EQUAL(K.getchannel(0, 0, 0, 0), 36.0f / 256.0f);
+        OIIO_CHECK_EQUAL(K.getchannel(2, 2, 0, 0), 1.0f / 256.0f);
+        OIIO_CHECK_EQUAL(K.getchannel(-2, 0, 0, 0), 6.0f / 256.0f);
+    }
+    {
+        ImageBuf K = ImageBufAlgo::make_kernel("binomial", 1, 4);
+        OIIO_CHECK_EQUAL(K.roi(), ROI(0, 1, -2, 3, 0, 1, 0, 1));
+        OIIO_CHECK_EQUAL(K.getchannel(0, 0, 0, 0), 6.0f / 16.0f);
+        OIIO_CHECK_EQUAL(K.getchannel(0, -2, 0, 0), 1.0f / 16.0f);
+        OIIO_CHECK_EQUAL(K.getchannel(0, 2, 0, 0), 1.0f / 16.0f);
+    }
+}
+
+
+
 void
 test_channel_append()
 {
@@ -391,6 +547,28 @@ test_channel_append()
         OIIO_CHECK_EQUAL(r[0], Acolor);
         OIIO_CHECK_EQUAL(r[1], Bcolor);
     }
+
+    // Results with more channels than limits:channels must still get
+    // one channel name per channel.
+    int oldlimit = OIIO::get_int_attribute("limits:channels");
+    OIIO::attribute("limits:channels", 4);
+    ImageSpec spec3(2, 2, 3, TypeDesc::FLOAT);
+    spec3.channelnames = { "a_rather_long_channel_name_0",
+                           "a_rather_long_channel_name_1",
+                           "a_rather_long_channel_name_2" };
+    ImageBuf C(spec3);
+    ImageBuf R6 = ImageBufAlgo::channel_append(C, C);
+    OIIO_CHECK_EQUAL(R6.nchannels(), 6);
+    ImageBuf F = ImageBufAlgo::flip(R6);
+    ImageBuf M = ImageBufAlgo::mul(R6, 2.0f);
+    ImageBuf S = ImageBufAlgo::channels(R6, 6, {});
+    for (const ImageBuf* X : { &F, &M, &S }) {
+        OIIO_CHECK_EQUAL(X->spec().channelnames.size(), 6);
+        for (int c = 0; c < 6; ++c)
+            OIIO_CHECK_EQUAL(X->spec().channel_name(c),
+                             R6.spec().channel_name(c));
+    }
+    OIIO::attribute("limits:channels", oldlimit);
 }
 
 
@@ -399,7 +577,7 @@ test_channel_append()
 void
 test_add()
 {
-    std::cout << "test add\n";
+    print("test add{}\n", hwy_on ? " (HWY)" : "");
 
     // Create buffers
     const float Aval[] = { 0.1f, 0.2f, 0.3f, 0.4f };
@@ -425,7 +603,7 @@ test_add()
 void
 test_sub()
 {
-    std::cout << "test sub\n";
+    print("test sub{}\n", hwy_on ? " (HWY)" : "");
 
     // Create buffers
     const float Aval[] = { 0.1f, 0.2f, 0.3f, 0.4f };
@@ -451,7 +629,7 @@ test_sub()
 void
 test_mul()
 {
-    std::cout << "test mul\n";
+    print("test mul{}\n", hwy_on ? " (HWY)" : "");
 
     // Create buffers
     // Create buffers
@@ -478,7 +656,7 @@ test_mul()
 void
 test_mad()
 {
-    std::cout << "test mad\n";
+    print("test mad{}\n", hwy_on ? " (HWY)" : "");
     const int WIDTH = 4, HEIGHT = 4, CHANNELS = 4;
     ImageSpec spec(WIDTH, HEIGHT, CHANNELS, TypeDesc::FLOAT);
 
@@ -509,6 +687,86 @@ test_mad()
     OIIO_CHECK_EQUAL(comp.maxerror, 0.0f);
 }
 
+
+
+void
+test_hwy_strided_roi_fallback()
+{
+#if OIIO_USE_HWY
+    std::cout << "test hwy strided roi fallback\n";
+
+    int prev_enable_hwy = 0;
+    OIIO::getattribute("enable_hwy", prev_enable_hwy);
+
+    ImageSpec spec(64, 64, 4, TypeDesc::UINT8);
+    ImageBuf A(spec), B(spec), C(spec);
+    ImageBufAlgo::fill(A, { 0.2f, 0.4f, 0.6f, 0.8f });
+    ImageBufAlgo::fill(B, { 0.1f, 0.3f, 0.5f, 0.7f });
+    ImageBufAlgo::fill(C, { 0.05f, 0.05f, 0.05f, 0.05f });
+
+    ROI roi     = get_roi(A.spec());
+    roi.chbegin = 0;
+    roi.chend   = 3;  // RGB only => non-contiguous for RGBA interleaving
+
+    {
+        ImageBuf R0(spec), R1(spec);
+        ImageBufAlgo::fill(R0, { 0.9f, 0.8f, 0.7f, 0.6f });
+        ImageBufAlgo::fill(R1, { 0.9f, 0.8f, 0.7f, 0.6f });
+        OIIO::attribute("enable_hwy", 0);
+        ImageBufAlgo::add(R0, A, B, roi);
+        OIIO::attribute("enable_hwy", 1);
+        ImageBufAlgo::add(R1, A, B, roi);
+        auto comp = ImageBufAlgo::compare(R0, R1, 0.0f, 0.0f);
+        OIIO_CHECK_EQUAL(comp.maxerror, 0.0f);
+    }
+    {
+        ImageBuf R0(spec), R1(spec);
+        ImageBufAlgo::fill(R0, { 0.9f, 0.8f, 0.7f, 0.6f });
+        ImageBufAlgo::fill(R1, { 0.9f, 0.8f, 0.7f, 0.6f });
+        OIIO::attribute("enable_hwy", 0);
+        ImageBufAlgo::sub(R0, A, B, roi);
+        OIIO::attribute("enable_hwy", 1);
+        ImageBufAlgo::sub(R1, A, B, roi);
+        auto comp = ImageBufAlgo::compare(R0, R1, 0.0f, 0.0f);
+        OIIO_CHECK_EQUAL(comp.maxerror, 0.0f);
+    }
+    {
+        ImageBuf R0(spec), R1(spec);
+        ImageBufAlgo::fill(R0, { 0.9f, 0.8f, 0.7f, 0.6f });
+        ImageBufAlgo::fill(R1, { 0.9f, 0.8f, 0.7f, 0.6f });
+        OIIO::attribute("enable_hwy", 0);
+        ImageBufAlgo::mul(R0, A, B, roi);
+        OIIO::attribute("enable_hwy", 1);
+        ImageBufAlgo::mul(R1, A, B, roi);
+        auto comp = ImageBufAlgo::compare(R0, R1, 0.0f, 0.0f);
+        OIIO_CHECK_EQUAL(comp.maxerror, 0.0f);
+    }
+    {
+        ImageBuf R0(spec), R1(spec);
+        ImageBufAlgo::fill(R0, { 0.9f, 0.8f, 0.7f, 0.6f });
+        ImageBufAlgo::fill(R1, { 0.9f, 0.8f, 0.7f, 0.6f });
+        OIIO::attribute("enable_hwy", 0);
+        ImageBufAlgo::div(R0, A, B, roi);
+        OIIO::attribute("enable_hwy", 1);
+        ImageBufAlgo::div(R1, A, B, roi);
+        auto comp = ImageBufAlgo::compare(R0, R1, 0.0f, 0.0f);
+        OIIO_CHECK_EQUAL(comp.maxerror, 0.0f);
+    }
+    {
+        ImageBuf R0(spec), R1(spec);
+        ImageBufAlgo::fill(R0, { 0.9f, 0.8f, 0.7f, 0.6f });
+        ImageBufAlgo::fill(R1, { 0.9f, 0.8f, 0.7f, 0.6f });
+        OIIO::attribute("enable_hwy", 0);
+        ImageBufAlgo::mad(R0, A, B, C, roi);
+        OIIO::attribute("enable_hwy", 1);
+        ImageBufAlgo::mad(R1, A, B, C, roi);
+        auto comp = ImageBufAlgo::compare(R0, R1, 0.0f, 0.0f);
+        OIIO_CHECK_EQUAL(comp.maxerror, 0.0f);
+    }
+
+    OIIO::attribute("enable_hwy", prev_enable_hwy);
+#endif
+}
 
 
 // Tests ImageBufAlgo::min
@@ -596,12 +854,115 @@ test_over(TypeDesc dtype = TypeFloat)
 
     // Timing
     Benchmarker bench;
+    bench.trials(ntrials);
+    bench.iterations(iterations);
     ImageSpec onekfloat(1000, 1000, 4, TypeFloat);
     BG = filled_image(BGval, 1000, 1000);
     FG = filled_image({ 0.0f, 0.0f, 0.0f, 0.0f }, 1000, 1000);
     ImageBufAlgo::fill(FG, cspan<float>(FGval), ROI(250, 750, 100, 900));
     R.reset(onekfloat);
     bench("  IBA::over ", [&]() { ImageBufAlgo::over(R, FG, BG); });
+}
+
+
+
+// alpha_channel or z_channel that doesn't name a real channel: ImageBuf
+// should drop it, and IBA should reject it if set later via specmod().
+void
+test_invalid_channel_designations()
+{
+    std::cout << "test invalid alpha_channel/z_channel\n";
+    ImageSpec spec(2, 1, 4, TypeUInt8);
+    spec.alpha_channel = 4;
+    spec.z_channel     = 7;
+    ImageBuf A(spec);
+    OIIO_CHECK_EQUAL(A.spec().alpha_channel, -1);
+    OIIO_CHECK_EQUAL(A.spec().z_channel, -1);
+    OIIO_CHECK_EQUAL(A.nativespec().alpha_channel, -1);
+    uint8_t pixels[8] = { 128, 128, 128, 255, 64, 64, 64, 255 };
+    ImageBuf W(spec, pixels);
+    OIIO_CHECK_EQUAL(W.spec().alpha_channel, -1);
+    A.reset(spec);
+    OIIO_CHECK_EQUAL(A.spec().alpha_channel, -1);
+
+    A.specmod().alpha_channel = 4;
+    ImageBuf R;
+    OIIO_CHECK_FALSE(ImageBufAlgo::premult(R, A));
+    OIIO_CHECK_ASSERT(R.has_error());
+    (void)R.geterror();
+    OIIO_CHECK_FALSE(ImageBufAlgo::unpremult(R, A));
+    (void)R.geterror();
+    OIIO_CHECK_FALSE(ImageBufAlgo::repremult(R, A));
+    (void)R.geterror();
+    OIIO_CHECK_FALSE(ImageBufAlgo::over(R, A, A));
+    (void)R.geterror();
+
+    ImageBuf B(ImageSpec(2, 1, 4, TypeUInt8));
+    B.specmod().z_channel = 4;
+    ImageBuf P = ImageBufAlgo::perpixel_op(B,
+                                           [](span<float> d, cspan<float> s) {
+                                               return true;
+                                           });
+    OIIO_CHECK_ASSERT(P.has_error());
+    (void)P.geterror();
+    // A bad dst is rejected too
+    ROI roi;
+    OIIO_CHECK_FALSE(ImageBufAlgo::IBAprep(roi, &B));
+    (void)B.geterror();
+}
+
+
+
+// Float RGBA inputs into a dst that is not float RGBA, or into wrapped
+// buffers with gaps between pixels, must not use the SIMD fast path.
+void
+test_over_rgbafloat_layouts()
+{
+    std::cout << "test over rgba float layouts\n";
+    const int w = 8, h = 4;
+    const float Aval[] = { 0.25f, 0.25f, 0.25f, 0.5f };
+    const float Bval[] = { 0.5f, 0.5f, 0.5f, 1.0f };
+    const float Rval[] = { 0.5f, 0.5f, 0.5f, 1.0f };
+    ImageBuf A         = filled_image(Aval, w, h);
+    ImageBuf B         = filled_image(Bval, w, h);
+    const std::byte guard { 0xab };
+
+    auto check_vals = [&](const ImageBuf& R, float tol) {
+        float p[4];
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                R.getpixel(x, y, p);
+                for (int c = 0; c < 4; ++c)
+                    OIIO_CHECK_ASSERT(std::abs(p[c] - Rval[c]) <= tol);
+            }
+    };
+
+    for (TypeDesc dt : { TypeUInt8, TypeHalf, TypeUInt16 }) {
+        ImageSpec spec(w, h, 4, dt);
+        size_t nbytes = spec.image_bytes();
+        std::vector<std::byte> mem(nbytes * 4, guard);
+        ImageBuf R(spec, span<std::byte>(mem.data(), nbytes));
+        OIIO_CHECK_ASSERT(ImageBufAlgo::over(R, A, B));
+        check_vals(R, 1.0f / 255.0f);
+        OIIO_CHECK_ASSERT(std::all_of(mem.begin() + nbytes, mem.end(),
+                                      [&](std::byte b) { return b == guard; }));
+    }
+
+    // Float images with a pixel stride of 8 floats: 4 channels + 4 unused
+    const stride_t xstride = 8 * sizeof(float);
+    ImageSpec spec(w, h, 4, TypeFloat);
+    std::vector<float> Amem(w * h * 8, -1.0f), Rmem(w * h * 8, -1.0f);
+    ImageBuf Astrided(spec, make_span(Amem), nullptr, xstride);
+    ImageBufAlgo::copy(Astrided, A);
+    ImageBuf R(spec);
+    OIIO_CHECK_ASSERT(ImageBufAlgo::over(R, Astrided, B));
+    check_vals(R, 0.0f);
+    ImageBuf Rstrided(spec, make_span(Rmem), nullptr, xstride);
+    OIIO_CHECK_ASSERT(ImageBufAlgo::over(Rstrided, A, B));
+    check_vals(Rstrided, 0.0f);
+    for (size_t p = 0; p < size_t(w * h); ++p)
+        for (int c = 4; c < 8; ++c)
+            OIIO_CHECK_EQUAL(Rmem[p * 8 + c], -1.0f);
 }
 
 
@@ -637,6 +998,750 @@ test_zover()
             for (int c = 0; c < nc; ++c)
                 OIIO_CHECK_EQUAL(R.getchannel(r.x(), r.y(), 0, c), Aval[c]);
     }
+}
+
+
+
+// Test ImageBuf::resample
+// resample_hwy() ignores its `interpolate` argument and always bilerps, so
+// nearest sampling has to stay off that path. Highway is off by default, so a
+// reference image would not exercise this; compare the two settings instead.
+void
+test_resample_hwy_nearest()
+{
+    std::cout << "test resample nearest is not routed to Highway\n";
+
+    int prev_hwy = 0;
+    OIIO::getattribute("enable_hwy", prev_hwy);
+
+    // Neighbouring pixels must differ, or bilerp and nearest would agree and
+    // the test would pass on broken code.
+    ImageSpec srcspec(64, 48, 4, TypeFloat);
+    ImageBuf src(srcspec);
+    for (ImageBuf::Iterator<float> it(src); !it.done(); ++it)
+        for (int c = 0; c < 4; ++c)
+            it[c] = float(((it.x() + it.y() + c) % 7) * 0.125f);
+
+    ImageSpec dstspec(37, 29, 4, TypeFloat);
+    ImageBuf without_hwy(dstspec), with_hwy(dstspec);
+    OIIO::attribute("enable_hwy", 0);
+    OIIO_CHECK_ASSERT(ImageBufAlgo::resample(without_hwy, src, false));
+    OIIO::attribute("enable_hwy", 1);
+    OIIO_CHECK_ASSERT(ImageBufAlgo::resample(with_hwy, src, false));
+    OIIO::attribute("enable_hwy", prev_hwy);
+
+    OIIO_CHECK_EQUAL(memcmp(with_hwy.localpixels(), without_hwy.localpixels(),
+                            dstspec.image_bytes()),
+                     0);
+}
+
+// Same pixels as `src`, but with a gap between scanlines and, optionally,
+// a gap between pixels. `storage` owns the memory and must outlive the result.
+// Row padding is legal for a source the tables handle -- contiguous_scanline()
+// permits it -- so it has to be read through the real scanline stride. Pixel
+// padding is not, and selects the per-pixel fallback instead.
+static ImageBuf
+padded_copy(const ImageBuf& src, bool pad_pixels,
+            std::unique_ptr<char[]>& storage)
+{
+    const ImageSpec& spec(src.spec());
+    stride_t chansize = stride_t(spec.format.size());
+    stride_t xstride  = chansize * (spec.nchannels + (pad_pixels ? 1 : 0));
+    stride_t ystride  = xstride * (spec.width + 1);
+    storage.reset(new char[size_t(ystride) * spec.height]);
+    memset(storage.get(), 0, size_t(ystride) * spec.height);
+    ImageBuf padded(spec, storage.get(), xstride, ystride);
+    ImageBufAlgo::paste(padded, spec.x, spec.y, spec.z, 0, src);
+    return padded;
+}
+
+
+
+// The tables are a pure optimization: they must reproduce the per-pixel path
+// exactly, so this compares the two rather than checking against a tolerance,
+// which would hide the one-pixel shift a mistake in the mapping arithmetic
+// actually causes. Pixel padding is what selects the fallback -- there is no
+// runtime switch to flip, the dispatch is by capability. Highway is not
+// bit-exact with either path, so turn it off (HWY_TEST may have left it on).
+static void
+check_against_fallback(const ImageBuf& src, const ImageSpec& dstspec,
+                       bool interpolate)
+{
+    int prev_hwy = 0;
+    OIIO::getattribute("enable_hwy", prev_hwy);
+    OIIO::attribute("enable_hwy", 0);
+
+    std::unique_ptr<char[]> fast_mem, slow_mem;
+    ImageBuf fast_src = padded_copy(src, false, fast_mem);
+    ImageBuf slow_src = padded_copy(src, true, slow_mem);
+    ImageBuf fast(dstspec), slow(dstspec);
+    OIIO_CHECK_ASSERT(ImageBufAlgo::resample(fast, fast_src, interpolate));
+    OIIO_CHECK_ASSERT(ImageBufAlgo::resample(slow, slow_src, interpolate));
+    OIIO::attribute("enable_hwy", prev_hwy);
+    if (memcmp(fast.localpixels(), slow.localpixels(), dstspec.image_bytes())
+        == 0)
+        return;
+    auto cr = ImageBufAlgo::compare(fast, slow, 0.0f, 0.0f);
+    Strutil::print("    interp={} {}x{} nch={} type={}: maxerror={:g} "
+                   "({} of {} values differ)\n",
+                   int(interpolate), dstspec.width, dstspec.height,
+                   dstspec.nchannels, dstspec.format, cr.maxerror, cr.nfail,
+                   size_t(dstspec.width) * dstspec.height * dstspec.nchannels);
+    OIIO_CHECK_ASSERT(false && "resample paths disagree");
+}
+
+
+
+// resample() with channel ranges that don't fit the source: more dst channels
+// than src, a range past the last channel, and a negative chbegin.
+void
+test_resample_channel_bounds()
+{
+    std::cout << "test resample channel bounds\n";
+
+    ImageBuf src(ImageSpec(64, 48, 3, TypeFloat));
+    ImageBufAlgo::fill(src, { 0.25f, 0.5f, 0.75f });
+    const float untouched = 9.0f;
+
+    for (bool interp : { false, true }) {
+        // Extra dst channels have no source, so are left alone
+        ImageBuf wide(ImageSpec(33, 27, 5, TypeFloat));
+        ImageBufAlgo::fill(wide, { untouched, untouched, untouched, untouched,
+                                   untouched });
+        OIIO_CHECK_ASSERT(ImageBufAlgo::resample(wide, src, interp));
+        OIIO_CHECK_EQUAL(wide.getchannel(1, 1, 0, 0), 0.25f);
+        OIIO_CHECK_EQUAL(wide.getchannel(1, 1, 0, 1), 0.5f);
+        OIIO_CHECK_EQUAL(wide.getchannel(1, 1, 0, 2), 0.75f);
+        OIIO_CHECK_EQUAL(wide.getchannel(1, 1, 0, 3), untouched);
+        OIIO_CHECK_EQUAL(wide.getchannel(1, 1, 0, 4), untouched);
+
+        // A range past the last channel changes nothing
+        ImageBuf none(ImageSpec(33, 27, 3, TypeFloat));
+        ImageBufAlgo::fill(none, { untouched, untouched, untouched });
+        ROI past     = none.roi();
+        past.chbegin = 10;
+        past.chend   = 20;
+        OIIO_CHECK_ASSERT(ImageBufAlgo::resample(none, src, interp, past));
+        OIIO_CHECK_EQUAL(none.getchannel(1, 1, 0, 0), untouched);
+        OIIO_CHECK_EQUAL(none.getchannel(1, 1, 0, 2), untouched);
+
+        // A negative chbegin behaves like 0
+        ImageBuf below(ImageSpec(33, 27, 3, TypeFloat));
+        ImageBufAlgo::fill(below, { untouched, untouched, untouched });
+        ROI neg     = below.roi();
+        neg.chbegin = -5;
+        OIIO_CHECK_ASSERT(ImageBufAlgo::resample(below, src, interp, neg));
+        OIIO_CHECK_EQUAL(below.getchannel(1, 1, 0, 0), 0.25f);
+        OIIO_CHECK_EQUAL(below.getchannel(1, 1, 0, 2), 0.75f);
+    }
+}
+
+
+
+// Ops writing into a pre-allocated dst with more channels than src must
+// leave the channels src lacks alone, not read them from the following src
+// pixels (or past the end of src).
+void
+test_dst_more_channels_than_src()
+{
+    std::cout << "test dst with more channels than src\n";
+    const int nsrc = 2, ndst = 6;
+    ImageBuf src(ImageSpec(4, 4, nsrc, TypeFloat));
+    {
+        float v = 1.0f;
+        for (ImageBuf::Iterator<float> s(src); !s.done(); ++s)
+            for (int c = 0; c < nsrc; ++c)
+                s[c] = v++;
+    }
+    ImageBuf one(ImageSpec(4, 4, 1, TypeFloat));
+    ImageBufAlgo::fill(one, { 2.0f });
+    ImageBuf stbuf(ImageSpec(4, 4, 2, TypeFloat));
+    ImageBufAlgo::fill(stbuf, { 0.5f, 0.5f });
+
+    using Op = std::function<bool(ImageBuf&, ROI)>;
+    const std::pair<const char*, Op> ops[] = {
+        { "clamp",
+          [&](ImageBuf& d, ROI r) {
+              return ImageBufAlgo::clamp(d, src,
+                                         -std::numeric_limits<float>::max(),
+                                         std::numeric_limits<float>::max(),
+                                         false, r);
+          } },
+        { "contrast_remap",
+          [&](ImageBuf& d, ROI r) {
+              return ImageBufAlgo::contrast_remap(d, src, 0.0f, 1.0f, 0.0f,
+                                                  1.0f, 1.0f, 0.5f, r);
+          } },
+        { "invert",
+          [&](ImageBuf& d, ROI r) { return ImageBufAlgo::invert(d, src, r); } },
+        { "mad iii",
+          [&](ImageBuf& d, ROI r) {
+              return ImageBufAlgo::mad(d, src, src, src, r);
+          } },
+        { "mad icc",
+          [&](ImageBuf& d, ROI r) {
+              return ImageBufAlgo::mad(d, src, 2.0f, 3.0f, r);
+          } },
+        { "scale",
+          [&](ImageBuf& d, ROI r) {
+              return ImageBufAlgo::scale(d, src, one, ImageBufAlgo::KWArgs(),
+                                         r);
+          } },
+        { "st_warp",
+          [&](ImageBuf& d, ROI r) {
+              return ImageBufAlgo::st_warp(d, src, stbuf, "", 0.0f, 0, 1, false,
+                                           false, r);
+          } },
+        { "resize",
+          [&](ImageBuf& d, ROI r) {
+              return ImageBufAlgo::resize(d, src, ImageBufAlgo::KWArgs(), r);
+          } },
+        { "colorconvert",
+          [&](ImageBuf& d, ROI r) {
+              return ImageBufAlgo::colorconvert(d, src, "linear", "sRGB", false,
+                                                "", "", nullptr, r);
+          } },
+        { "flip",
+          [&](ImageBuf& d, ROI r) { return ImageBufAlgo::flip(d, src, r); } },
+        { "flop",
+          [&](ImageBuf& d, ROI r) { return ImageBufAlgo::flop(d, src, r); } },
+        { "rotate90", [&](ImageBuf& d,
+                          ROI r) { return ImageBufAlgo::rotate90(d, src, r); } },
+        { "rotate180",
+          [&](ImageBuf& d, ROI r) {
+              return ImageBufAlgo::rotate180(d, src, r);
+          } },
+        { "rotate270",
+          [&](ImageBuf& d, ROI r) {
+              return ImageBufAlgo::rotate270(d, src, r);
+          } },
+    };
+    for (auto& op : ops) {
+        // The src channels should match the same op into a fresh dst
+        ImageBuf ref;
+        OIIO_CHECK_ASSERT(op.second(ref, ROI()));
+        // Both with no ROI and with a ROI spanning all of dst's channels
+        for (int withroi = 0; withroi < 2; ++withroi) {
+            ImageBuf dst(ImageSpec(4, 4, ndst, TypeFloat));
+            ImageBufAlgo::fill(dst,
+                               { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f });
+            bool ok = op.second(dst, withroi ? dst.roi() : ROI());
+            OIIO_CHECK_ASSERT(ok);
+            int bad = 0, wrong = 0;
+            for (ImageBuf::ConstIterator<float> d(dst); !d.done(); ++d) {
+                for (int c = 0; c < nsrc; ++c)
+                    wrong += (std::abs(d[c]
+                                       - ref.getchannel(d.x(), d.y(), d.z(), c))
+                              > 1e-6f);
+                for (int c = nsrc; c < ndst; ++c)
+                    bad += (d[c] != -1.0f);
+            }
+            if (bad || wrong)
+                Strutil::print("  {} (roi={}): {} absent-channel values set, "
+                               "{} src-channel values wrong\n",
+                               op.first, withroi, bad, wrong);
+            OIIO_CHECK_EQUAL(bad, 0);
+            OIIO_CHECK_EQUAL(wrong, 0);
+        }
+    }
+
+    // flatten: deep RGBAZ src into a wider flat dst
+    {
+        ImageBuf rgba(ImageSpec(4, 4, 4, TypeFloat));
+        ImageBufAlgo::fill(rgba, { 0.25f, 0.5f, 0.75f, 0.5f });
+        ImageBuf deep = ImageBufAlgo::deepen(rgba);
+        int ndeep     = deep.nchannels();
+        ImageBuf dst(ImageSpec(4, 4, ndeep + 2, TypeFloat));
+        std::vector<float> fillval(ndeep + 2, -1.0f);
+        ImageBufAlgo::fill(dst, fillval);
+        OIIO_CHECK_ASSERT(ImageBufAlgo::flatten(dst, deep));
+        OIIO_CHECK_EQUAL(dst.getchannel(1, 1, 0, ndeep), -1.0f);
+        OIIO_CHECK_EQUAL(dst.getchannel(1, 1, 0, ndeep + 1), -1.0f);
+    }
+
+    // Mismatched image operands: only mutual channels are computed, the
+    // rest of a freshly allocated result is zero.
+    {
+        ImageBuf r;
+        OIIO_CHECK_ASSERT(ImageBufAlgo::mad(r, src, one, src));
+        OIIO_CHECK_EQUAL(r.nchannels(), nsrc);
+        OIIO_CHECK_EQUAL(r.getchannel(0, 0, 0, 0), 1.0f * 2.0f + 1.0f);
+        OIIO_CHECK_EQUAL(r.getchannel(0, 0, 0, 1), 0.0f);
+
+        ImageBuf p = ImageBufAlgo::perpixel_op(
+            src, one, [](span<float> d, cspan<float> a, cspan<float> b) {
+                for (size_t c = 0; c < d.size(); ++c)
+                    d[c] = a[c] + b[c];
+                return true;
+            });
+        OIIO_CHECK_EQUAL(p.nchannels(), nsrc);
+        OIIO_CHECK_EQUAL(p.getchannel(0, 0, 0, 0), 1.0f + 2.0f);
+        OIIO_CHECK_EQUAL(p.getchannel(0, 0, 0, 1), 0.0f);
+    }
+
+    // Same with non-float operands, which go through conversion buffers
+    {
+        ImageBuf a8(ImageSpec(4, 4, 4, TypeUInt8));
+        ImageBufAlgo::fill(a8, { 0.2f, 0.4f, 0.6f, 0.8f });
+        ImageBuf b8(ImageSpec(4, 4, 1, TypeUInt8));
+        ImageBufAlgo::fill(b8, { 0.4f });
+        ImageBuf p = ImageBufAlgo::perpixel_op(
+            a8, b8, [](span<float> d, cspan<float> a, cspan<float> b) {
+                OIIO_CHECK_EQUAL(d.size(), 1);
+                for (size_t c = 0; c < d.size(); ++c)
+                    d[c] = a[c] + b[c];
+                return true;
+            });
+        OIIO_CHECK_EQUAL(p.nchannels(), 4);
+        OIIO_CHECK_EQUAL_THRESH(p.getchannel(1, 1, 0, 0), 0.6f, 1e-3f);
+        for (int c = 1; c < 4; ++c)
+            OIIO_CHECK_EQUAL(p.getchannel(1, 1, 0, c), 0.0f);
+    }
+
+    // A ROI selecting only channels src lacks leaves dst untouched
+    {
+        ROI roi(0, 4, 0, 4, 0, 1, 4, ndst);
+        const std::pair<const char*, std::function<bool(ImageBuf&)>> ops[] = {
+            { "st_warp",
+              [&](ImageBuf& d) {
+                  return ImageBufAlgo::st_warp(d, src, stbuf, "", 0.0f, 0, 1,
+                                               false, false, roi);
+              } },
+            { "resize",
+              [&](ImageBuf& d) {
+                  return ImageBufAlgo::resize(d, src, ImageBufAlgo::KWArgs(),
+                                              roi);
+              } },
+        };
+        for (auto& op : ops) {
+            ImageBuf dst(ImageSpec(4, 4, ndst, TypeFloat));
+            ImageBufAlgo::fill(dst,
+                               { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f });
+            OIIO_CHECK_ASSERT(op.second(dst));
+            int bad = 0;
+            for (ImageBuf::ConstIterator<float> d(dst); !d.done(); ++d)
+                for (int c = 0; c < ndst; ++c)
+                    bad += (d[c] != -1.0f);
+            if (bad)
+                Strutil::print("  {} empty channel range: {} values set\n",
+                               op.first, bad);
+            OIIO_CHECK_EQUAL(bad, 0);
+        }
+    }
+
+    // colorconvert transforms the color channels together, so a channel
+    // range not starting at 0 or excluding a color channel is an error,
+    // and leaves dst untouched.
+    {
+        ImageBuf csrc(ImageSpec(4, 4, 3, TypeFloat));
+        ImageBufAlgo::fill(csrc, { 0.25f, 0.5f, 0.75f });
+        const std::pair<const ImageBuf*, ROI> bad_cases[] = {
+            { &src, ROI(0, 4, 0, 4, 0, 1, 4, ndst) },
+            { &csrc, ROI(0, 4, 0, 4, 0, 1, 1, 3) },
+            { &csrc, ROI(0, 4, 0, 4, 0, 1, 0, 2) },
+        };
+        for (auto& bc : bad_cases) {
+            ImageBuf dst(ImageSpec(4, 4, ndst, TypeFloat));
+            ImageBufAlgo::fill(dst,
+                               { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f });
+            OIIO_CHECK_ASSERT(
+                !ImageBufAlgo::colorconvert(dst, *bc.first, "linear", "sRGB",
+                                            false, "", "", nullptr, bc.second));
+            OIIO_CHECK_ASSERT(dst.has_error());
+            dst.geterror();
+            int bad = 0;
+            for (ImageBuf::ConstIterator<float> d(dst); !d.done(); ++d)
+                for (int c = 0; c < ndst; ++c)
+                    bad += (d[c] != -1.0f);
+            OIIO_CHECK_EQUAL(bad, 0);
+        }
+        // ...and doesn't allocate an uninitialized dst
+        ImageBuf fresh;
+        OIIO_CHECK_ASSERT(
+            !ImageBufAlgo::colorconvert(fresh, csrc, "linear", "sRGB", false,
+                                        "", "", nullptr,
+                                        ROI(0, 4, 0, 4, 0, 1, 1, 3)));
+        OIIO_CHECK_ASSERT(!fresh.initialized());
+        fresh.geterror();
+        // ...including for an in-place no-op conversion
+        OIIO_CHECK_ASSERT(
+            !ImageBufAlgo::colorconvert(csrc, csrc, "linear", "linear", false,
+                                        "", "", nullptr,
+                                        ROI(0, 4, 0, 4, 0, 1, 1, 3)));
+        OIIO_CHECK_ASSERT(csrc.has_error());
+        csrc.geterror();
+    }
+
+    // A ROI excluding alpha converts the color, still unpremultiplying by
+    // alpha, and leaves alpha unaltered.
+    {
+        ImageBuf csrc(ImageSpec(4, 4, 4, TypeFloat));
+        ImageBufAlgo::fill(csrc, { 0.1f, 0.2f, 0.3f, 0.5f });
+        ImageBuf full = ImageBufAlgo::colorconvert(csrc, "linear", "sRGB",
+                                                   true);
+        ImageBuf dst(ImageSpec(4, 4, 4, TypeFloat));
+        ImageBufAlgo::fill(dst, { -1.0f, -1.0f, -1.0f, -1.0f });
+        OIIO_CHECK_ASSERT(
+            ImageBufAlgo::colorconvert(dst, csrc, "linear", "sRGB", true, "",
+                                       "", nullptr,
+                                       ROI(0, 4, 0, 4, 0, 1, 0, 3)));
+        for (int c = 0; c < 3; ++c)
+            OIIO_CHECK_EQUAL_THRESH(dst.getchannel(1, 1, 0, c),
+                                    full.getchannel(1, 1, 0, c), 1e-6f);
+        OIIO_CHECK_EQUAL(dst.getchannel(1, 1, 0, 3), -1.0f);
+    }
+
+    // resize honors a ROI that starts past channel 0
+    {
+        ImageBuf dst(ImageSpec(4, 4, ndst, TypeFloat));
+        ImageBufAlgo::fill(dst, { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f });
+        OIIO_CHECK_ASSERT(ImageBufAlgo::resize(dst, src, ImageBufAlgo::KWArgs(),
+                                               ROI(0, 4, 0, 4, 0, 1, 1, 2)));
+        OIIO_CHECK_EQUAL(dst.getchannel(1, 1, 0, 0), -1.0f);
+        OIIO_CHECK_NE(dst.getchannel(1, 1, 0, 1), -1.0f);
+    }
+
+    // A negative chbegin with an uninitialized dst behaves like 0
+    {
+        ImageBuf dst;
+        OIIO_CHECK_ASSERT(ImageBufAlgo::resize(dst, src, ImageBufAlgo::KWArgs(),
+                                               ROI(0, 4, 0, 4, 0, 1, -1, 2)));
+        OIIO_CHECK_EQUAL(dst.nchannels(), nsrc);
+        OIIO_CHECK_EQUAL_THRESH(dst.getchannel(1, 1, 0, 0),
+                                src.getchannel(1, 1, 0, 0), 1e-5f);
+        OIIO_CHECK_EQUAL_THRESH(dst.getchannel(1, 1, 0, 1),
+                                src.getchannel(1, 1, 0, 1), 1e-5f);
+    }
+
+    // fixNonFinite repairs only the channels src has
+    {
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        ImageBuf dst(ImageSpec(4, 4, ndst, TypeFloat));
+        ImageBufAlgo::fill(dst, { -1.0f, -1.0f, nan, nan, nan, nan });
+        OIIO_CHECK_ASSERT(
+            ImageBufAlgo::fixNonFinite(dst, src, ImageBufAlgo::NONFINITE_BLACK));
+        OIIO_CHECK_EQUAL(dst.getchannel(1, 1, 0, 0),
+                         src.getchannel(1, 1, 0, 0));
+        OIIO_CHECK_ASSERT(std::isnan(dst.getchannel(1, 1, 0, nsrc)));
+    }
+
+    // scale with the 1-channel operand first and an explicit ROI into an
+    // uninitialized dst computes all of the other operand's channels
+    {
+        ImageBuf dst;
+        OIIO_CHECK_ASSERT(ImageBufAlgo::scale(dst, one, src,
+                                              ImageBufAlgo::KWArgs(),
+                                              ROI(0, 4, 0, 4, 0, 1, 0, nsrc)));
+        OIIO_CHECK_EQUAL(dst.nchannels(), nsrc);
+        for (int c = 0; c < nsrc; ++c)
+            OIIO_CHECK_EQUAL(dst.getchannel(1, 1, 0, c),
+                             2.0f * src.getchannel(1, 1, 0, c));
+    }
+
+    // Deep copy into a dst with more channels: a sample count mismatch is
+    // an error that leaves dst alone, unless the dst pixel is empty;
+    // matching counts copy the shared channels, and an empty channel range
+    // does nothing.
+    {
+        ImageBuf rgba(ImageSpec(4, 4, 4, TypeFloat));
+        ImageBufAlgo::fill(rgba, { 0.25f, 0.5f, 0.75f, 0.5f });
+        ImageBuf deep = ImageBufAlgo::deepen(rgba);
+        int ndeep     = deep.nchannels();
+        ImageSpec dspec(4, 4, ndeep + 2, TypeFloat);
+        dspec.deep = true;
+        ImageBuf empty_dst(dspec);
+        OIIO_CHECK_ASSERT(ImageBufAlgo::copy(empty_dst, deep));
+        OIIO_CHECK_EQUAL(empty_dst.deep_samples(1, 1, 0), 1);
+        OIIO_CHECK_EQUAL(empty_dst.deep_value(1, 1, 0, 0, 0), 0.25f);
+
+        ImageBuf dst(dspec);
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 4; ++x)
+                dst.set_deep_samples(x, y, 0, 2);
+        OIIO_CHECK_ASSERT(!ImageBufAlgo::copy(dst, deep));
+        OIIO_CHECK_ASSERT(dst.has_error());
+        dst.geterror();
+        OIIO_CHECK_EQUAL(dst.deep_samples(1, 1, 0), 2);
+
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 4; ++x)
+                dst.set_deep_samples(x, y, 0, 1);
+        dst.set_deep_value(1, 1, 0, ndeep, 0, -1.0f);
+        ROI empty(0, 4, 0, 4, 0, 1, ndeep, ndeep + 2);
+        OIIO_CHECK_ASSERT(ImageBufAlgo::copy(dst, deep, TypeUnknown, empty));
+        OIIO_CHECK_EQUAL(dst.deep_value(1, 1, 0, 0, 0), 0.0f);
+        OIIO_CHECK_ASSERT(ImageBufAlgo::copy(dst, deep));
+        OIIO_CHECK_EQUAL(dst.deep_samples(1, 1, 0), 1);
+        OIIO_CHECK_EQUAL(dst.deep_value(1, 1, 0, 0, 0), 0.25f);
+        OIIO_CHECK_EQUAL(dst.deep_value(1, 1, 0, ndeep, 0), -1.0f);
+
+        // An uninitialized dst has nothing to lose, so a channel subset
+        // starting past 0 is fine
+        ImageBuf fresh;
+        OIIO_CHECK_ASSERT(ImageBufAlgo::copy(fresh, deep, TypeUnknown,
+                                             ROI(0, 4, 0, 4, 0, 1, 1, ndeep)));
+        OIIO_CHECK_EQUAL(fresh.deep_value(1, 1, 0, 1, 0), 0.5f);
+
+        // deep_merge copies into the empty dst it allocates, so a channel
+        // subset ROI works
+        ImageBuf merged;
+        OIIO_CHECK_ASSERT(
+            ImageBufAlgo::deep_merge(merged, deep, deep, true,
+                                     ROI(0, 4, 0, 4, 0, 1, 0, 3)));
+        OIIO_CHECK_EQUAL(merged.deep_value(1, 1, 0, 0, 0), 0.25f);
+
+        // ...but when that copy is refused, deep_merge leaves a populated
+        // dst alone rather than merging into it anyway
+        ImageBuf populated = ImageBufAlgo::deepen(rgba);
+        populated.set_deep_samples(1, 1, 0, 2);
+        populated.set_deep_value(1, 1, 0, 0, 1, -1.0f);
+        OIIO_CHECK_ASSERT(
+            !ImageBufAlgo::deep_merge(populated, deep, deep, false,
+                                      ROI(0, 4, 0, 4, 0, 1, 0, 3)));
+        OIIO_CHECK_ASSERT(populated.has_error());
+        populated.geterror();
+        OIIO_CHECK_EQUAL(populated.deep_samples(1, 1, 0), 2);
+        OIIO_CHECK_EQUAL(populated.deep_value(1, 1, 0, 0, 1), -1.0f);
+        // Same for fixNonFinite
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        populated.set_deep_value(1, 1, 0, 0, 1, nan);
+        OIIO_CHECK_ASSERT(
+            !ImageBufAlgo::fixNonFinite(populated, deep,
+                                        ImageBufAlgo::NONFINITE_BLACK, nullptr,
+                                        ROI(0, 4, 0, 4, 0, 1, 0, 3)));
+        OIIO_CHECK_ASSERT(populated.has_error());
+        populated.geterror();
+        OIIO_CHECK_ASSERT(std::isnan(populated.deep_value(1, 1, 0, 0, 1)));
+    }
+
+    // Very many channels: the mutual clamp must still use the source's
+    // channel count
+    {
+        const int nbig = 10000;
+        ImageBuf bigsrc(ImageSpec(1, 1, nbig, TypeFloat));
+        ImageBuf bigdst(ImageSpec(1, 1, nbig + 1, TypeFloat));
+        ImageBufAlgo::fill(bigsrc, std::vector<float>(nbig, 0.5f));
+        ImageBufAlgo::fill(bigdst, std::vector<float>(nbig + 1, -1.0f));
+        OIIO_CHECK_ASSERT(
+            ImageBufAlgo::clamp(bigdst, bigsrc, 0.0f, 1.0f, false,
+                                ROI(0, 1, 0, 1, 0, 1, 0, nbig + 1)));
+        OIIO_CHECK_EQUAL(bigdst.getchannel(0, 0, 0, nbig - 1), 0.5f);
+        OIIO_CHECK_EQUAL(bigdst.getchannel(0, 0, 0, nbig), -1.0f);
+    }
+
+    // A channel range wholly past the image's channels is empty, and must
+    // not size anything by the requested channel numbers
+    {
+        ImageBuf rgb(ImageSpec(4, 4, 3, TypeFloat));
+        ImageBufAlgo::fill(rgb, { 0.25f, 0.5f, 0.75f });
+        OIIO_CHECK_ASSERT(ImageBufAlgo::zero(rgb, ROI(0, 4, 0, 4, 0, 1,
+                                                      1000000000, 1000000001)));
+        OIIO_CHECK_EQUAL(rgb.getchannel(1, 1, 0, 2), 0.75f);
+    }
+
+    // copy into an uninitialized dst: no channels is an error, and a
+    // channel subset keeps only the matching channel descriptions
+    {
+        ImageSpec spec(4, 4, 4, TypeFloat);
+        spec.channelformats = { TypeHalf, TypeHalf, TypeHalf, TypeFloat };
+        ImageBuf rgba(spec);
+        ImageBuf none;
+        OIIO_CHECK_ASSERT(!ImageBufAlgo::copy(none, rgba, TypeUnknown,
+                                              ROI(0, 4, 0, 4, 0, 1, 0, 0)));
+        OIIO_CHECK_ASSERT(none.has_error());
+        none.geterror();
+        ImageBuf rgb;
+        OIIO_CHECK_ASSERT(ImageBufAlgo::copy(rgb, rgba, TypeUnknown,
+                                             ROI(0, 4, 0, 4, 0, 1, 0, 3)));
+        OIIO_CHECK_EQUAL(rgb.nchannels(), 3);
+        OIIO_CHECK_EQUAL(rgb.spec().channelnames.size(), 3);
+        OIIO_CHECK_EQUAL(rgb.spec().alpha_channel, -1);
+    }
+
+    // transpose honors a channel range not starting at 0, and ignores a
+    // negative chbegin
+    {
+        ImageBuf rgb(ImageSpec(4, 4, 3, TypeFloat));
+        ImageBufAlgo::fill(rgb, { 0.25f, 0.5f, 0.75f });
+        ImageBuf dst(ImageSpec(4, 4, 3, TypeFloat));
+        ImageBufAlgo::fill(dst, { -1.0f, -1.0f, -1.0f });
+        OIIO_CHECK_ASSERT(
+            ImageBufAlgo::transpose(dst, rgb, ROI(0, 4, 0, 4, 0, 1, 2, 3)));
+        OIIO_CHECK_EQUAL(dst.getchannel(1, 2, 0, 1), -1.0f);
+        OIIO_CHECK_EQUAL(dst.getchannel(1, 2, 0, 2), 0.75f);
+        ImageBuf fresh;
+        OIIO_CHECK_ASSERT(
+            ImageBufAlgo::transpose(fresh, rgb, ROI(0, 4, 0, 4, 0, 1, -1, 1)));
+        OIIO_CHECK_EQUAL(fresh.getchannel(1, 2, 0, 0), 0.25f);
+    }
+
+    // A sourceless op into an uninitialized dst with a channel range not
+    // starting at 0 fills the requested channels
+    {
+        ImageBuf fresh;
+        OIIO_CHECK_ASSERT(ImageBufAlgo::fill(fresh, { 0.25f, 0.5f, 0.75f },
+                                             ROI(0, 4, 0, 4, 0, 1, 2, 3)));
+        OIIO_CHECK_EQUAL(fresh.nchannels(), 3);
+        OIIO_CHECK_EQUAL(fresh.getchannel(1, 1, 0, 0), 0.0f);
+        OIIO_CHECK_EQUAL(fresh.getchannel(1, 1, 0, 2), 0.75f);
+    }
+
+    // st_warp rejects negative ST channel indices
+    {
+        ImageBuf rgb(ImageSpec(4, 4, 3, TypeFloat));
+        ImageBuf st(ImageSpec(4, 4, 2, TypeFloat));
+        ImageBuf dst;
+        OIIO_CHECK_ASSERT(
+            !ImageBufAlgo::st_warp(dst, rgb, st, "", 0.0f, -1, 1));
+        OIIO_CHECK_ASSERT(dst.has_error());
+        dst.geterror();
+    }
+}
+
+
+
+// Nearest resampling must pick the same source pixel as the mapping in the
+// OIIO docs, and must be black wherever the destination maps outside the
+// source data window. The crop case is what distinguishes a data window from
+// a full window, and is not exercised by an ordinary resize.
+void
+test_resample_correctness()
+{
+    std::cout << "test resample correctness\n";
+
+    // Source pixel (x,y) holds the value x + 10*y, so a resampled pixel
+    // identifies exactly which source pixel it came from.
+    const int srcsize = 4;
+    ImageBuf src(ImageSpec(srcsize, srcsize, 1, TypeFloat));
+    for (ImageBuf::Iterator<float> it(src); !it.done(); ++it)
+        it[0] = float(it.x() + 10 * it.y());
+
+    // Both a magnification and a reduction, checked against the mapping
+    // evaluated independently here.
+    for (int dstsize : { 8, 2 }) {
+        ImageBuf dst(ImageSpec(dstsize, dstsize, 1, TypeFloat));
+        OIIO_CHECK_ASSERT(ImageBufAlgo::resample(dst, src, false));
+        for (ImageBuf::ConstIterator<float> it(dst); !it.done(); ++it) {
+            int sx = int((it.x() + 0.5f) / dstsize * srcsize);
+            int sy = int((it.y() + 0.5f) / dstsize * srcsize);
+            OIIO_CHECK_EQUAL(it[0], float(sx + 10 * sy));
+        }
+    }
+
+    // A source whose data window is a 2x2 crop of a 4x4 full window. The
+    // destination covers the whole full window, so its outer ring must come
+    // out black rather than clamped or out of bounds.
+    ImageSpec cropspec(2, 2, 1, TypeFloat);
+    cropspec.x = cropspec.y = 1;
+    cropspec.full_x = cropspec.full_y = 0;
+    cropspec.full_width = cropspec.full_height = 4;
+    ImageBuf crop(cropspec);
+    for (ImageBuf::Iterator<float> it(crop); !it.done(); ++it)
+        it[0] = float(it.x() + 10 * it.y());
+
+    ImageBuf dst(ImageSpec(4, 4, 1, TypeFloat));
+    OIIO_CHECK_ASSERT(ImageBufAlgo::resample(dst, crop, false));
+    for (ImageBuf::ConstIterator<float> it(dst); !it.done(); ++it) {
+        bool inside = it.x() >= 1 && it.x() <= 2 && it.y() >= 1 && it.y() <= 2;
+        float expected = inside ? float(it.x() + 10 * it.y()) : 0.0f;
+        OIIO_CHECK_EQUAL(it[0], expected);
+    }
+
+    // Against the per-pixel path, for both sampling modes: uint8 because its
+    // rescaling to [0,1] is the conversion most easily got wrong, float
+    // because it is the one where a mapping error cannot hide in rounding.
+    // One reduction and one magnification is enough -- the mapping is the
+    // same arithmetic in both directions.
+    for (auto type : { TypeUInt8, TypeFloat }) {
+        float top[4]    = { 0.1f, 0.2f, 0.3f, 0.4f };
+        float bottom[4] = { 0.9f, 0.8f, 0.7f, 0.6f };
+        ImageBuf grad(ImageSpec(97, 61, 4, type));
+        ImageBufAlgo::fill(grad, cspan<float>(top), cspan<float>(bottom));
+        for (auto wh :
+             { std::pair<int, int>(53, 79), std::pair<int, int>(211, 43) })
+            for (bool interp : { false, true })
+                check_against_fallback(grad,
+                                       ImageSpec(wh.first, wh.second, 4, type),
+                                       interp);
+    }
+}
+
+
+
+void
+test_resample()
+{
+    std::cout << "test resample\n";
+
+    // Timing
+    Benchmarker bench;
+    bench.trials(ntrials);
+    bench.iterations(iterations);
+    bench.units(Benchmarker::Unit::us);
+
+    ImageSpec spec_hd_rgba_f(1920, 1080, 4, TypeFloat);
+    ImageSpec spec_hd_rgba_u8(1920, 1080, 4, TypeUInt8);
+    ImageBuf buf_hd_rgba_f(spec_hd_rgba_f);
+    ImageBuf buf_hd_rgba_u8(spec_hd_rgba_u8);
+    float red_rgba[] = { 1.0, 0.0, 0.0, 1.0 };
+    ImageBufAlgo::fill(buf_hd_rgba_f, red_rgba);
+    ImageBufAlgo::fill(buf_hd_rgba_u8, red_rgba);
+    ImageBuf smallf(ImageSpec(1024, 512, 4, TypeFloat));
+    ImageBuf smallu8(ImageSpec(1024, 512, 4, TypeUInt8));
+    bench("  IBA::resample HD->1024x512 rgba f->f    interp   ",
+          [&]() { ImageBufAlgo::resample(smallf, buf_hd_rgba_f, true); });
+    bench("  IBA::resample HD->1024x512 rgba f->u8   interp   ",
+          [&]() { ImageBufAlgo::resample(smallu8, buf_hd_rgba_f, true); });
+    bench("  IBA::resample HD->1024x512 rgba u8->u8  interp   ",
+          [&]() { ImageBufAlgo::resample(smallu8, buf_hd_rgba_u8, true); });
+    bench("  IBA::resample HD->1024x512 rgba f->f   no interp ",
+          [&]() { ImageBufAlgo::resample(smallf, buf_hd_rgba_f, false); });
+    bench("  IBA::resample HD->1024x512 rgba f->u8  no interp ",
+          [&]() { ImageBufAlgo::resample(smallu8, buf_hd_rgba_f, false); });
+    bench("  IBA::resample HD->1024x512 rgba u8->u8 no interp ",
+          [&]() { ImageBufAlgo::resample(smallu8, buf_hd_rgba_u8, false); });
+
+    // A nearest magnification: the reductions above cannot show the case
+    // where consecutive destination pixels read the same source pixel.
+    ImageBuf bigu8(ImageSpec(3840, 2160, 4, TypeUInt8));
+    bench("  IBA::resample HD->4K      rgba u8->u8 no interp ",
+          [&]() { ImageBufAlgo::resample(bigu8, buf_hd_rgba_u8, false); });
+}
+
+
+
+// Non-separable resize filters with different x and y tap radii. Each source
+// pixel holds its row number, and a sentinel follows the buffer so that any
+// read past its end shows up in the result.
+static void
+test_resize_nonseparable_radii()
+{
+    print("test resize non-separable filter, unequal x/y radii\n");
+    auto run = [](const char* filter, int w, int h, int w2, int h2) {
+        std::vector<float> mem(size_t(w) * h + 16, 1000.0f);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                mem[size_t(y) * w + x] = float(y);
+        ImageBuf src(ImageSpec(w, h, 1, TypeFloat), mem.data());
+        ImageBuf dst(ImageSpec(w2, h2, 1, TypeFloat));
+        OIIO_CHECK_ASSERT(
+            ImageBufAlgo::resize(dst, src, { { "filtername", filter } }));
+        return dst;
+    };
+
+    // Shrink only in x: every output row keeps its value.
+    ImageBuf disk = run("disk", 64, 16, 16, 16);
+    ImageBuf rl3  = run("radial-lanczos3", 64, 16, 16, 16);
+    for (int y = 0; y < 16; ++y)
+        OIIO_CHECK_EQUAL_THRESH(disk.getchannel(8, y, 0, 0), float(y), 1e-5f);
+    for (int y = 2; y < 14; ++y)
+        OIIO_CHECK_EQUAL_THRESH(rl3.getchannel(8, y, 0, 0), float(y), 1e-4f);
+
+    // Shrink only in y: output row y averages source rows 4y..4y+3.
+    disk = run("disk", 16, 64, 16, 16);
+    for (int y = 0; y < 16; ++y)
+        OIIO_CHECK_EQUAL_THRESH(disk.getchannel(8, y, 0, 0), 4.0f * y + 1.5f,
+                                1e-4f);
 }
 
 
@@ -709,6 +1814,40 @@ test_compare()
     OIIO_CHECK_EQUAL(comp.maxx, 9);
     OIIO_CHECK_EQUAL(comp.maxy, 0);
     OIIO_CHECK_EQUAL_THRESH(comp.meanerror, 0.0045f, 1.0e-8f);
+
+    // Non-finite values: a single NaN or Inf mismatch must fail, and every
+    // mismatched pixel must be counted.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    ImageBufAlgo::fill(A, cspan<float>(grey));
+    const float nanpix[CHANNELS] = { 0.5f, nan, 0.5f };
+    A.setpixel(3, 4, cspan<float>(nanpix));
+    comp = ImageBufAlgo::compare(A, B, failthresh, warnthresh);
+    OIIO_CHECK_EQUAL(comp.nfail, 1);
+    OIIO_CHECK_EQUAL(comp.nwarn, 1);
+    OIIO_CHECK_ASSERT(std::isinf(comp.maxerror));
+    OIIO_CHECK_EQUAL(comp.maxx, 3);
+    OIIO_CHECK_EQUAL(comp.maxy, 4);
+    OIIO_CHECK_EQUAL(comp.maxc, 1);
+    comp = ImageBufAlgo::compare(B, A, failthresh, warnthresh);
+    OIIO_CHECK_EQUAL(comp.nfail, 1);
+    const float infpix[CHANNELS] = { inf, 0.5f, 0.5f };
+    A.setpixel(5, 5, cspan<float>(infpix));
+    comp = ImageBufAlgo::compare(A, B, failthresh, warnthresh);
+    OIIO_CHECK_EQUAL(comp.nfail, 2);
+    OIIO_CHECK_EQUAL(comp.nwarn, 2);
+    OIIO_CHECK_ASSERT(std::isfinite(comp.meanerror));
+    // Matching NaN and same-signed Inf still compare equal
+    comp = ImageBufAlgo::compare(A, A, failthresh, warnthresh);
+    OIIO_CHECK_EQUAL(comp.nfail, 0);
+    OIIO_CHECK_EQUAL(comp.maxerror, 0.0f);
+    // But +Inf vs -Inf does not
+    ImageBuf C;
+    C.copy(A);
+    const float ninfpix[CHANNELS] = { -inf, 0.5f, 0.5f };
+    C.setpixel(5, 5, cspan<float>(ninfpix));
+    comp = ImageBufAlgo::compare(A, C, failthresh, warnthresh);
+    OIIO_CHECK_EQUAL(comp.nfail, 1);
 }
 
 
@@ -828,6 +1967,182 @@ test_computePixelStats()
         OIIO_CHECK_EQUAL(stats.infcount[c], 0);
         OIIO_CHECK_EQUAL(stats.finitecount[c], 4);
     }
+}
+
+
+
+// Return the correlation matrix of the first 3 channels of an image.
+static void
+channel_correlation(const ImageBuf& img, float corr[3][3])
+{
+    double sum[3] = { 0, 0, 0 };
+    double sum2[3][3];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            sum2[i][j] = 0.0;
+    int64_t n = 0;
+    for (ImageBuf::ConstIterator<float> p(img); !p.done(); ++p, ++n)
+        for (int i = 0; i < 3; ++i) {
+            sum[i] += p[i];
+            for (int j = 0; j < 3; ++j)
+                sum2[i][j] += double(p[i]) * double(p[j]);
+        }
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            sum2[i][j] = sum2[i][j] / n - (sum[i] / n) * (sum[j] / n);
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            corr[i][j] = float(sum2[i][j] / std::sqrt(sum2[i][i] * sum2[j][j]));
+}
+
+
+
+// Tests ImageBufAlgo::decorr_stretch()
+void
+test_decorr_stretch()
+{
+    std::cout << "test decorr_stretch\n";
+    // Three nearly indistinguishable channels: a strong shared signal, plus
+    // a tiny bit of independent variation in each one.
+    const int n = 64;
+    ImageBuf img(ImageSpec(n, n, 3, TypeDesc::FLOAT));
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+            float g        = float(x + y) / float(2 * n);
+            float pixel[3] = { g + 0.0005f * ((x * 7 + y * 3) % 11),
+                               0.9f * g + 0.1f + 0.0005f * ((x * 5 + y) % 7),
+                               1.1f * g - 0.05f
+                                   + 0.0005f * ((x + y * 13) % 5) };
+            img.setpixel(x, y, make_span(pixel));
+        }
+    float corr[3][3];
+    channel_correlation(img, corr);
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            OIIO_CHECK_ASSERT(corr[i][j] > 0.999f);  // very correlated indeed
+
+    ImageBuf result = ImageBufAlgo::decorr_stretch(img);
+    OIIO_CHECK_ASSERT(!result.has_error());
+
+    // The stretch should leave the mean and the standard deviation of each
+    // channel as they were...
+    auto before = ImageBufAlgo::computePixelStats(img);
+    auto after  = ImageBufAlgo::computePixelStats(result);
+    for (int c = 0; c < 3; ++c) {
+        OIIO_CHECK_EQUAL_THRESH(after.avg[c], before.avg[c], 1.0e-4f);
+        OIIO_CHECK_EQUAL_THRESH(after.stddev[c], before.stddev[c],
+                                1.0e-3f * before.stddev[c]);
+    }
+    // ... but the channels should no longer be correlated with each other.
+    channel_correlation(result, corr);
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            OIIO_CHECK_EQUAL_THRESH(corr[i][j], i == j ? 1.0f : 0.0f, 1.0e-3f);
+
+    // The scale option multiplies the standard deviation of every channel,
+    // and sigma and mean override them outright. Note that a lone option is
+    // spelled `{ ParamValue(name, value) }` rather than `{ { name, value } }`:
+    // the latter is also a candidate for constructing the `src` ImageBuf of
+    // the (dst, src, options) overload, which some compilers take.
+    result = ImageBufAlgo::decorr_stretch(img, { ParamValue("scale", 2.0f) });
+    after  = ImageBufAlgo::computePixelStats(result);
+    for (int c = 0; c < 3; ++c) {
+        OIIO_CHECK_EQUAL_THRESH(after.avg[c], before.avg[c], 1.0e-4f);
+        OIIO_CHECK_EQUAL_THRESH(after.stddev[c], 2.0f * before.stddev[c],
+                                1.0e-3f * before.stddev[c]);
+    }
+    result = ImageBufAlgo::decorr_stretch(img, { { "sigma", 0.25f },
+                                                 { "mean", 0.5f } });
+    after  = ImageBufAlgo::computePixelStats(result);
+    for (int c = 0; c < 3; ++c) {
+        OIIO_CHECK_EQUAL_THRESH(after.avg[c], 0.5f, 1.0e-5f);
+        OIIO_CHECK_EQUAL_THRESH(after.stddev[c], 0.25f, 1.0e-4f);
+    }
+
+    // The percentile contrast stretch should fill the [0,1] range and clip
+    // about the requested fraction of the pixels at each end. It also makes
+    // the result independent of scale, sigma, and mean.
+    const float pct = 2.0f;
+    result = ImageBufAlgo::decorr_stretch(img,
+                                          { ParamValue("percentile", pct) });
+    OIIO_CHECK_ASSERT(!result.has_error());
+    after               = ImageBufAlgo::computePixelStats(result);
+    imagesize_t npixels = imagesize_t(n) * n;
+    for (int c = 0; c < 3; ++c) {
+        OIIO_CHECK_EQUAL(after.min[c], 0.0f);
+        OIIO_CHECK_EQUAL(after.max[c], 1.0f);
+        // Within a bin's worth of the requested fraction at each end.
+        auto hist = ImageBufAlgo::histogram(result, c, 100, 0.0f, 1.0f);
+        OIIO_CHECK_ASSERT(hist[0] >= imagesize_t(0.01 * pct * npixels));
+        OIIO_CHECK_ASSERT(hist[0] <= imagesize_t(0.02 * pct * npixels));
+        OIIO_CHECK_ASSERT(hist[99] >= imagesize_t(0.01 * pct * npixels));
+        OIIO_CHECK_ASSERT(hist[99] <= imagesize_t(0.02 * pct * npixels));
+    }
+    ImageBuf other = ImageBufAlgo::decorr_stretch(img, { { "percentile", pct },
+                                                         { "scale", 3.0f },
+                                                         { "mean", 0.25f } });
+    auto cmp       = ImageBufAlgo::compare(result, other, 1.0e-4f, 1.0e-4f);
+    OIIO_CHECK_EQUAL(cmp.nfail, 0);
+
+    // Out of range percentile is an error.
+    result = ImageBufAlgo::decorr_stretch(img,
+                                          { ParamValue("percentile", 50.0f) });
+    OIIO_CHECK_ASSERT(result.has_error());
+    result.geterror();
+
+    // Correlation mode decorrelates just as thoroughly and preserves the
+    // same per-channel statistics, but mixes the channels differently,
+    // because it does not let the highest variance channel dominate.
+    result = ImageBufAlgo::decorr_stretch(img, { ParamValue("mode",
+                                                            "correlation") });
+    OIIO_CHECK_ASSERT(!result.has_error());
+    after = ImageBufAlgo::computePixelStats(result);
+    for (int c = 0; c < 3; ++c) {
+        OIIO_CHECK_EQUAL_THRESH(after.avg[c], before.avg[c], 1.0e-4f);
+        OIIO_CHECK_EQUAL_THRESH(after.stddev[c], before.stddev[c],
+                                1.0e-3f * before.stddev[c]);
+    }
+    channel_correlation(result, corr);
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            OIIO_CHECK_EQUAL_THRESH(corr[i][j], i == j ? 1.0f : 0.0f, 1.0e-3f);
+    other = ImageBufAlgo::decorr_stretch(img,
+                                         { ParamValue("mode", "covariance") });
+    cmp   = ImageBufAlgo::compare(result, other, 1.0e-4f, 1.0e-4f);
+    OIIO_CHECK_ASSERT(cmp.nfail > 0);  // the two modes really do differ
+
+    // An unknown mode is an error.
+    result = ImageBufAlgo::decorr_stretch(img, { ParamValue("mode", "bogus") });
+    OIIO_CHECK_ASSERT(result.has_error());
+    result.geterror();
+
+    // An image with no variation at all has no principal axes to stretch,
+    // and should come back unchanged rather than as NaNs.
+    ImageBuf flat(ImageSpec(4, 4, 3, TypeDesc::FLOAT));
+    float gray[3] = { 0.2f, 0.3f, 0.4f };
+    ImageBufAlgo::fill(flat, gray);
+    result = ImageBufAlgo::decorr_stretch(flat);
+    OIIO_CHECK_ASSERT(!result.has_error());
+    after = ImageBufAlgo::computePixelStats(result);
+    for (int c = 0; c < 3; ++c) {
+        OIIO_CHECK_EQUAL_THRESH(after.avg[c], gray[c], 1.0e-6f);
+        OIIO_CHECK_EQUAL(after.nancount[c], 0);
+    }
+
+    // Alpha is not part of the correlated set, and must pass through.
+    ImageBuf rgba(ImageSpec(n, n, 4, TypeDesc::FLOAT));
+    ImageBufAlgo::channel_append(
+        rgba, img, ImageBufAlgo::fill({ 0.75f }, ROI(0, n, 0, n, 0, 1, 0, 1)));
+    result = ImageBufAlgo::decorr_stretch(rgba);
+    OIIO_CHECK_ASSERT(!result.has_error());
+    after = ImageBufAlgo::computePixelStats(result);
+    OIIO_CHECK_EQUAL_THRESH(after.avg[3], 0.75f, 1.0e-6f);
+    OIIO_CHECK_EQUAL_THRESH(after.stddev[3], 0.0f, 1.0e-6f);
+
+    // Asking to stretch the alpha channel is an error.
+    result = ImageBufAlgo::decorr_stretch(rgba, { ParamValue("nchannels", 4) });
+    OIIO_CHECK_ASSERT(result.has_error());
+    std::cout << "  (expected error: " << result.geterror() << ")\n";
 }
 
 
@@ -1098,10 +2413,11 @@ test_opencv()
     // Make a gradient RGB image, convert to OpenCV cv::Mat, then convert
     // that back to ImageBuf, make sure the round trip has the same pixels
     // as the original image.
-    ImageBuf src
-        = ImageBufAlgo::fill({ 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f },
-                             { 0.0f, 0.0f, 1.0f }, { 1.0f, 1.0f, 1.0f },
-                             ROI(0, 64, 0, 64, 0, 1, 0, 3));
+    ImageBuf src = ImageBufAlgo::fill({ 1.0f, 0.0f, 0.0f },
+                                      { 0.0f, 1.0f, 0.0f },
+                                      { 0.0f, 0.0f, 1.0f },
+                                      { 1.0f, 1.0f, 1.0f },
+                                      ROI(0, 64, 0, 64, 0, 1, 0, 3));
     cv::Mat mat;
     ImageBufAlgo::to_OpenCV(mat, src);
     OIIO_CHECK_ASSERT(!mat.empty());
@@ -1143,13 +2459,15 @@ void
 test_color_management()
 {
     ColorConfig config;
-    auto processor = config.createColorProcessor("lin_srgb", "srgb");
+    auto processor = config.createColorProcessor("lin_rec709_scene",
+                                                 "srgb_rec709_scene");
     // These color spaces might not be found if the site running this test
     // has a weirdo OCIO config that doesn't contain those names. If we fail,
     // try again using the built-in config (OCIO 2.2+) and hope for the best.
     if (!processor)
         processor = ColorConfig("ocio://default")
-                        .createColorProcessor("lin_srgb", "srgb");
+                        .createColorProcessor("lin_rec709_scene",
+                                              "srgb_rec709_scene");
     OIIO_CHECK_ASSERT(processor);
 
     // Test the IBA::colorconvert version that works on a color at a time
@@ -1187,6 +2505,73 @@ test_yee()
     OIIO_CHECK_EQUAL(n, 1);
     OIIO_CHECK_EQUAL(cr.maxx, 0);
     OIIO_CHECK_EQUAL(cr.maxy, 0);
+}
+
+
+
+void
+test_FLIP()
+{
+    OIIO::print("Testing FLIP_diff comparison\n");
+
+    // FLIP_diff(A, A) should produce an all-zero error map.
+    ImageSpec spec(32, 32, 3, TypeDesc::FLOAT);
+    ImageBuf img(spec);
+    ImageBufAlgo::fill(img, { 0.3f, 0.5f, 0.7f });
+    ImageBuf result = ImageBufAlgo::FLIP_diff(img, img);
+    OIIO_CHECK_ASSERT(!result.has_error());
+    OIIO_CHECK_EQUAL(result.nchannels(), 1);
+    OIIO_CHECK_EQUAL_THRESH(result.spec().get_float_attribute("FLIP:maxerror"),
+                            0.0f, 1.0e-5f);
+
+    // FLIP_diff(black, white) should produce a nonzero error map in [0,1].
+    ImageBuf black(spec), white(spec);
+    ImageBufAlgo::fill(black, { 0.0f, 0.0f, 0.0f });
+    ImageBufAlgo::fill(white, { 1.0f, 1.0f, 1.0f });
+    ImageBuf bw = ImageBufAlgo::FLIP_diff(black, white);
+    OIIO_CHECK_ASSERT(!bw.has_error());
+    OIIO_CHECK_EQUAL(bw.nchannels(), 1);
+    // Max error should be positive and in range [0,1].
+    float maxerror  = bw.spec().get_float_attribute("FLIP:maxerror");
+    float meanerror = bw.spec().get_float_attribute("FLIP:meanerror");
+    OIIO_CHECK_EQUAL(maxerror, ImageBufAlgo::computePixelStats(bw).max[0]);
+    OIIO_CHECK_ASSERT(maxerror > 0.0);
+    OIIO_CHECK_ASSERT(meanerror > 0.0);
+    OIIO_CHECK_ASSERT(maxerror <= 1.0);
+
+    // Test FLIP_ppd helper.
+    float ppd = ImageBufAlgo::FLIP_ppd(0.7f, 3840.0f, 0.7f);
+    OIIO_CHECK_ASSERT(ppd > 60.0f && ppd < 80.0f);
+
+    // Benchmarking
+    Benchmarker bench;
+    bench.trials(ntrials);
+    bench.iterations(iterations);
+#if defined(NDEBUG) || !defined(OIIO_CI)
+    const int xres = 4096, yres = 2160;
+#else
+    // Only for debug builds that are part of OIIO's CI - reduce resolution to
+    // make it run faster
+    const int xres = 4096 / 2, yres = 2160 / 2;
+#endif
+    ImageSpec bigspec(xres, yres, 3, TypeFloat);
+    ImageBuf ramp  = ImageBufAlgo::fill({ 0.0f, 0.0f, 0.0f },
+                                        { 1.0f, 0.0f, 0.0f },
+                                        { 0.0f, 1.0f, 0.0f },
+                                        { 0.0f, 0.0f, 1.0f }, bigspec.roi());
+    ImageBuf noisy = ramp;
+    ImageBufAlgo::noise(noisy, "gaussian", 0.0, 0.001f);
+    ImageBuf flipresult(ImageSpec(xres, yres, 1, TypeFloat));
+    bench(Strutil::format("FLIP_diff() LDR {}", xres), [&]() {
+        auto buf OIIO_MAYBE_UNUSED = ImageBufAlgo::FLIP_diff(flipresult, noisy,
+                                                             ramp,
+                                                             { { "hdr", 0 } });
+    });
+    bench(Strutil::format("FLIP_diff() HDR {}", xres), [&]() {
+        auto buf OIIO_MAYBE_UNUSED = ImageBufAlgo::FLIP_diff(flipresult, noisy,
+                                                             ramp,
+                                                             { { "hdr", 1 } });
+    });
 }
 
 
@@ -1245,7 +2630,7 @@ test_simple_perpixel()
         // Test with lambda, including variable capture
         float bias = 0.0;  // Force capture of this variable
         result     = ImageBufAlgo::perpixel_op(src, [&](span<float> d,
-                                                    cspan<float> s) {
+                                                        cspan<float> s) {
             for (size_t c = 0, nc = size_t(d.size()); c < nc; ++c)
                 d[c] = s[nc - 1 - c] + bias;
             return true;
@@ -1281,11 +2666,20 @@ test_simple_perpixel()
         // Timing test: how much more expensive is the perpixel_op than the
         // fully optimized per-type version?
         Benchmarker bench;
+        bench.trials(ntrials);
+        bench.iterations(iterations);
         bench.units(Benchmarker::Unit::ms);
-        ImageBuf af(ImageSpec(2048, 2048, 4, TypeFloat));
-        ImageBuf bf(ImageSpec(2048, 2048, 4, TypeFloat));
-        ImageBuf au8(ImageSpec(2048, 2048, 4, TypeUInt8));
-        ImageBuf bu8(ImageSpec(2048, 2048, 4, TypeUInt8));
+#if defined(NDEBUG) || !defined(OIIO_CI)
+        const int rez = 2048;
+#else
+        // Only for debug builds that are part of OIIO's CI - reduce resolution to
+        // make it run faster
+        const int rez = 1024;
+#endif
+        ImageBuf af(ImageSpec(rez, rez, 4, TypeFloat));
+        ImageBuf bf(ImageSpec(rez, rez, 4, TypeFloat));
+        ImageBuf au8(ImageSpec(rez, rez, 4, TypeUInt8));
+        ImageBuf bu8(ImageSpec(rez, rez, 4, TypeUInt8));
         bench("  IBA::add() float",
               [&]() { ImageBuf r = ImageBufAlgo::add(af, bf); });
         bench("  IBA::add() u8",
@@ -1313,16 +2707,15 @@ test_simple_perpixel()
 
 
 template<class T>
-std::string
-mosaic(ImageBuf& dst, const ImageBuf& src, int x_offset, int y_offset,
-       const std::string& pattern, const float (&white_balance)[4],
-       int nthreads);
+std::string do_mosaic(ImageBuf& dst, const ImageBuf& src, int x_offset,
+                      int y_offset, const std::string& pattern,
+                      const float (&white_balance)[4], int nthreads);
 
 template<>
 std::string
-mosaic<float>(ImageBuf& dst, const ImageBuf& src, int x_offset, int y_offset,
-              const std::string& pattern, const float (&white_balance)[4],
-              int nthreads)
+do_mosaic<float>(ImageBuf& dst, const ImageBuf& src, int x_offset, int y_offset,
+                 const std::string& pattern, const float (&white_balance)[4],
+                 int nthreads)
 {
     return ImageBufAlgo::mosaic_float(dst, src, x_offset, y_offset, pattern,
                                       white_balance, nthreads);
@@ -1330,9 +2723,9 @@ mosaic<float>(ImageBuf& dst, const ImageBuf& src, int x_offset, int y_offset,
 
 template<>
 std::string
-mosaic<half>(ImageBuf& dst, const ImageBuf& src, int x_offset, int y_offset,
-             const std::string& pattern, const float (&white_balance)[4],
-             int nthreads)
+do_mosaic<half>(ImageBuf& dst, const ImageBuf& src, int x_offset, int y_offset,
+                const std::string& pattern, const float (&white_balance)[4],
+                int nthreads)
 {
     return ImageBufAlgo::mosaic_half(dst, src, x_offset, y_offset, pattern,
                                      white_balance, nthreads);
@@ -1340,9 +2733,9 @@ mosaic<half>(ImageBuf& dst, const ImageBuf& src, int x_offset, int y_offset,
 
 template<>
 std::string
-mosaic<uint16_t>(ImageBuf& dst, const ImageBuf& src, int x_offset, int y_offset,
-                 const std::string& pattern, const float (&white_balance)[4],
-                 int nthreads)
+do_mosaic<uint16_t>(ImageBuf& dst, const ImageBuf& src, int x_offset,
+                    int y_offset, const std::string& pattern,
+                    const float (&white_balance)[4], int nthreads)
 {
     return ImageBufAlgo::mosaic_uint16(dst, src, x_offset, y_offset, pattern,
                                        white_balance, nthreads);
@@ -1350,9 +2743,9 @@ mosaic<uint16_t>(ImageBuf& dst, const ImageBuf& src, int x_offset, int y_offset,
 
 template<>
 std::string
-mosaic<uint8_t>(ImageBuf& dst, const ImageBuf& src, int x_offset, int y_offset,
-                const std::string& pattern, const float (&white_balance)[4],
-                int nthreads)
+do_mosaic<uint8_t>(ImageBuf& dst, const ImageBuf& src, int x_offset,
+                   int y_offset, const std::string& pattern,
+                   const float (&white_balance)[4], int nthreads)
 {
     return ImageBufAlgo::mosaic_uint8(dst, src, x_offset, y_offset, pattern,
                                       white_balance, nthreads);
@@ -1391,9 +2784,10 @@ test_demosaic_algo(const ImageBuf& src_image, const ImageBuf& mosaiced_image,
     roi.xend -= inset;
     roi.yend -= inset;
 
-    ImageBufAlgo::CompareResults cr
-        = ImageBufAlgo::compare(src_image, demosaiced_image, threshold,
-                                threshold, roi);
+    ImageBufAlgo::CompareResults cr = ImageBufAlgo::compare(src_image,
+                                                            demosaiced_image,
+                                                            threshold,
+                                                            threshold, roi);
     OIIO_CHECK_FALSE(cr.error);
 
     if (write_images) {
@@ -1401,7 +2795,8 @@ test_demosaic_algo(const ImageBuf& src_image, const ImageBuf& mosaiced_image,
         std::string ext  = type.is_floating_point() ? "exr" : "png";
         std::string path = file_name + "_" + test_name + "." + ext;
         auto imageOutput = ImageOutput::create(ext);
-        imageOutput->open(path, demosaiced_image.spec());
+        bool ok          = imageOutput->open(path, demosaiced_image.spec());
+        OIIO_ASSERT(ok);
         demosaiced_image.write(imageOutput.get());
     }
 }
@@ -1419,8 +2814,8 @@ test_demosaic(const DemosaicTestConfig& config, const ImageBuf& src_image,
             ImageSpec dst_spec(src_spec.width, src_spec.height, 1, type);
             ImageBuf mosaiced_image(dst_spec);
 
-            std::string layout = mosaic<T>(mosaiced_image, src_image, x, y,
-                                           config.pattern, wb, 0);
+            std::string layout = do_mosaic<T>(mosaiced_image, src_image, x, y,
+                                              config.pattern, wb, 0);
 
             mosaiced_image.specmod().attribute("raw:FilterPattern", layout);
             mosaiced_image.specmod().attribute("raw:WhiteBalance",
@@ -1438,7 +2833,8 @@ test_demosaic(const DemosaicTestConfig& config, const ImageBuf& src_image,
                 std::string path = file_name + "_src." + ext;
 
                 auto imageOutput = ImageOutput::create(ext);
-                imageOutput->open(path, mosaiced_image.spec());
+                bool ok = imageOutput->open(path, mosaiced_image.spec());
+                OIIO_ASSERT(ok);
                 mosaiced_image.write(imageOutput.get());
             }
 
@@ -1529,7 +2925,8 @@ test_demosaic()
 
     if (write_files) {
         auto imageOutput = OIIO::ImageOutput::create("exr");
-        imageOutput->open("source.exr", src_image.spec());
+        bool ok          = imageOutput->open("source.exr", src_image.spec());
+        OIIO_ASSERT(ok);
         src_image.write(imageOutput.get());
     }
 
@@ -1551,6 +2948,17 @@ test_demosaic()
 }
 
 
+
+// clang-format off
+// Neat trick macro to prefix in front of the calls where we want to
+// run it in both hwy and non-hwy modes. It will loop over both settings.
+#define HWY_TEST                                    \
+    for (hwy_on = 0; hwy_on <= hwy_build; ++hwy_on) \
+        OIIO::attribute("enable_hwy", hwy_on), /* next command */
+// clang-format on
+
+
+
 int
 main(int argc, char** argv)
 {
@@ -1561,6 +2969,11 @@ main(int argc, char** argv)
     iterations /= 10;
     ntrials = 1;
 #endif
+#if !defined(NDEBUG)
+    // For debug+CI combination runs, reduce to truly one iteration.
+    if (Strutil::stoi(Sysutil::getenv("OpenImageIO_CI")) != 0)
+        iterations = 1;
+#endif
 
     getargs(argc, argv);
 
@@ -1569,21 +2982,33 @@ main(int argc, char** argv)
     test_copy();
     test_crop();
     test_paste();
+    test_paste_deep();
+    test_make_kernel();
     test_channel_append();
-    test_add();
-    test_sub();
-    test_mul();
-    test_mad();
+    HWY_TEST test_add();
+    HWY_TEST test_sub();
+    HWY_TEST test_mul();
+    HWY_TEST test_mad();
+    test_hwy_strided_roi_fallback();
     test_min();
     test_max();
     test_over(TypeFloat);
     test_over(TypeHalf);
+    test_over_rgbafloat_layouts();
     test_zover();
+    test_invalid_channel_designations();
+    test_resample_hwy_nearest();
+    test_resample_correctness();
+    test_resample_channel_bounds();
+    test_dst_more_channels_than_src();
+    test_resample();
+    test_resize_nonseparable_radii();
     test_compare();
     test_isConstantColor();
     test_isConstantChannel();
     test_isMonochrome();
     test_computePixelStats();
+    test_decorr_stretch();
     histogram_computation_test();
     test_maketx_from_imagebuf();
     test_IBAprep();
@@ -1591,6 +3016,7 @@ main(int argc, char** argv)
     test_opencv();
     test_color_management();
     test_yee();
+    test_FLIP();
     test_demosaic();
     test_simple_perpixel<float>();
     test_simple_perpixel<half>();
@@ -1598,7 +3024,9 @@ main(int argc, char** argv)
     benchmark_parallel_image(64, iterations * 64);
     benchmark_parallel_image(512, iterations * 16);
     benchmark_parallel_image(1024, iterations * 4);
+#if defined(NDEBUG) || !defined(OIIO_CI)
     benchmark_parallel_image(2048, iterations);
+#endif
 
     return unit_test_failures;
 }

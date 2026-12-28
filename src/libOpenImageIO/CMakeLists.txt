@@ -6,6 +6,15 @@ if (VERBOSE)
    message (STATUS "Create buildopts.h from buildopts.h.in")
 endif ()
 configure_file (buildopts.h.in "${CMAKE_BINARY_DIR}/include/buildopts.h" @ONLY)
+# Embed as a byte array: MSVC caps string literals at 16380 characters.
+file (READ "${CMAKE_CURRENT_SOURCE_DIR}/interop-identities-config.ocio" OIIO_INTEROP_CONFIG HEX)
+string (REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," OIIO_INTEROP_CONFIG "${OIIO_INTEROP_CONFIG}")
+# Break every 16 bytes: MSVC also caps one logical source line at 16384
+# characters. CMake's regex has no {n} repeat, so the 16 groups are spelled out.
+string (REGEX REPLACE "(0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,)" "\\1\n" OIIO_INTEROP_CONFIG "${OIIO_INTEROP_CONFIG}")
+set_property (DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+              "${CMAKE_CURRENT_SOURCE_DIR}/interop-identities-config.ocio")
+configure_file (interop_config.h.in "${CMAKE_BINARY_DIR}/include/interop_config.h" @ONLY)
 
 file (GLOB libOpenImageIO_hdrs ../include/OpenImageIO/*.h)
 
@@ -15,30 +24,15 @@ if (NOT USE_EXTERNAL_PUGIXML)
           ../include/OpenImageIO/detail/pugixml/pugixml.hpp
           ../include/OpenImageIO/detail/pugixml/pugixml.cpp
     )
-    if (CMAKE_COMPILER_IS_GNUCC AND NOT ${GCC_VERSION} VERSION_LESS 6.0)
+    if (CMAKE_COMPILER_IS_GNUCC)
         set_source_files_properties (formatspec.cpp xmp.cpp
                                      PROPERTIES COMPILE_FLAGS -Wno-error=placement-new)
     endif ()
 endif()
 
-# Make the build complete for newer ffmpeg versions (3.1.1+) that have
-# marked m_format_context->streams[i]->codec as deprecated.
-# FIXME -- at some point, come back and figure out how to fix for real
-# before the field disappears entirely.
-if (NOT MSVC)
-    set_source_files_properties (../ffmpeg.imageio/ffmpeginput.cpp
-                             PROPERTIES COMPILE_FLAGS "-Wno-deprecated-declarations")
-endif()
-
-if (CMAKE_COMPILER_IS_GNUCC AND ${GCC_VERSION} VERSION_GREATER_EQUAL 9.0)
+if (CMAKE_COMPILER_IS_GNUCC)
     set_source_files_properties (../libutil/SHA1.cpp
                                  PROPERTIES COMPILE_FLAGS -Wno-stringop-truncation)
-endif ()
-
-if (CMAKE_COMPILER_IS_GNUCC AND ${GCC_VERSION} VERSION_GREATER_EQUAL 6.0
-    AND ${GCC_VERSION} VERSION_LESS 7.0)
-    set_source_files_properties (../openvdb.imageio/openvdbinput.cpp
-                                 PROPERTIES COMPILE_FLAGS -Wno-error=strict-overflow)
 endif ()
 
 set (libOpenImageIO_srcs
@@ -57,7 +51,7 @@ set (libOpenImageIO_srcs
                           imagebufalgo_xform.cpp
                           imagebufalgo_demosaic.cpp
                           imagebufalgo_yee.cpp
-                          imagebufalgo_yee.cpp
+                          imagebufalgo_flip.cpp
                           deepdata.cpp exif.cpp exif-canon.cpp
                           formatspec.cpp
                           icc.cpp imagebuf.cpp
@@ -114,7 +108,7 @@ endif ()
 
 # Enable default use of OpenEXR core library for versions of the library
 # new enough to support DWA compression in exrcore.
-if (OPENEXR_VERSION VERSION_GREATER_EQUAL 3.1.10)
+if (OpenEXR_VERSION VERSION_GREATER_EQUAL 3.1.10)
     target_compile_definitions(OpenImageIO
                                PRIVATE OIIO_OPENEXR_CORE_DEFAULT=1)
     message (STATUS "OpenEXR core library will be used by default")
@@ -142,8 +136,6 @@ target_include_directories (OpenImageIO
                                 $<INSTALL_INTERFACE:include>
                             ${OPENIMAGEIO_IMATH_DEPENDENCY_VISIBILITY}
                                 ${OPENEXR_INCLUDES}
-                            PRIVATE
-                                ${ROBINMAP_INCLUDES}
                             )
 
 if (NOT BUILD_SHARED_LIBS)
@@ -160,19 +152,31 @@ target_link_libraries (OpenImageIO
         PUBLIC
             OpenImageIO_Util
             ${OPENIMAGEIO_IMATH_DEPENDENCY_VISIBILITY}
-            ${OPENIMAGEIO_IMATH_TARGETS}
+            Imath::Imath
         PRIVATE
-            ${OPENIMAGEIO_OPENEXR_TARGETS}
+            tsl::robin_map
+            OpenEXR::OpenEXR
             ${format_plugin_libs} # Add all the target link libraries from the plugins
             OpenColorIO::OpenColorIO
             $<TARGET_NAME_IF_EXISTS:OpenColorIO::OpenColorIOHeaders>
             $<TARGET_NAME_IF_EXISTS:pugixml::pugixml>
             $<TARGET_NAME_IF_EXISTS:TBB::tbb>
             $<TARGET_NAME_IF_EXISTS:Freetype::Freetype>
-            ${BZIP2_LIBRARIES}
+            $<TARGET_NAME_IF_EXISTS:BZip2::BZip2>
             ZLIB::ZLIB
             ${CMAKE_DL_LIBS}
         )
+
+# Google Highway (hwy) is an optional optimization dependency.
+set (_oiio_use_hwy 0)
+if (OIIO_USE_HWY AND TARGET hwy::hwy)
+    set (_oiio_use_hwy 1)
+    target_link_libraries (OpenImageIO PRIVATE hwy::hwy)
+    if (TARGET hwy::hwy_contrib)
+        target_link_libraries (OpenImageIO PRIVATE hwy::hwy_contrib)
+    endif ()
+endif ()
+target_compile_definitions (OpenImageIO PRIVATE OIIO_USE_HWY=${_oiio_use_hwy})
 
 if (WIN32)
     target_link_libraries (OpenImageIO PRIVATE psapi)
@@ -231,7 +235,7 @@ set_target_properties(OpenImageIO
                      )
 
 set (OpenImageIO_LINK_FLAGS "${VISIBILITY_MAP_COMMAND} ${EXTRA_DSO_LINK_ARGS}")
-if (UNIX AND NOT APPLE)
+if (UNIX AND NOT APPLE AND NOT (CMAKE_SYSTEM_NAME STREQUAL "SunOS"))
     # Hide symbols from any static dependent libraries embedded here.
     set (OpenImageIO_LINK_FLAGS "${OpenImageIO_LINK_FLAGS} -Wl,--exclude-libs,ALL")
 endif ()
@@ -258,11 +262,13 @@ if (OIIO_BUILD_TESTS AND BUILD_TESTING)
                           LINK_LIBRARIES OpenImageIO Imath::Imath
                           FOLDER "Unit Tests" NO_INSTALL)
     add_test (unit_image_span ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/image_span_test)
+    set_tests_properties (unit_image_span PROPERTIES COST 10)
 
     fancy_add_executable (NAME imagebuf_test SRC imagebuf_test.cpp
                           LINK_LIBRARIES OpenImageIO
                           FOLDER "Unit Tests" NO_INSTALL)
     add_test (unit_imagebuf ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/imagebuf_test)
+    set_tests_properties (unit_imagebuf PROPERTIES COST 30)
 
     fancy_add_executable (NAME imagecache_test SRC imagecache_test.cpp
                           LINK_LIBRARIES OpenImageIO
@@ -271,13 +277,15 @@ if (OIIO_BUILD_TESTS AND BUILD_TESTING)
 
     fancy_add_executable (NAME imagebufalgo_test SRC imagebufalgo_test.cpp
                           SYSTEM_INCLUDE_DIRS
-                                ${ROBINMAP_INCLUDES}
-                                ${OpenCV_INCLUDES}            
+                                ${OpenCV_INCLUDES}
                           LINK_LIBRARIES OpenImageIO
+                                         tsl::robin_map
                                          ${OpenCV_LIBRARIES}
-                                         ${OPENIMAGEIO_IMATH_TARGETS}
+                                         Imath::Imath
                           FOLDER "Unit Tests" NO_INSTALL)
+    target_compile_definitions (imagebufalgo_test PRIVATE OIIO_USE_HWY=${_oiio_use_hwy})
     add_test (unit_imagebufalgo ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/imagebufalgo_test)
+    set_tests_properties (unit_imagebufalgo PROPERTIES PROCESSORS 2 COST 60)
 
     fancy_add_executable (NAME imagespec_test SRC imagespec_test.cpp
                           LINK_LIBRARIES OpenImageIO
@@ -288,20 +296,21 @@ if (OIIO_BUILD_TESTS AND BUILD_TESTING)
                           LINK_LIBRARIES OpenImageIO
                           FOLDER "Unit Tests" NO_INSTALL)
     add_test (unit_imageinout ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/imageinout_test)
+    set_tests_properties (unit_imageinout PROPERTIES PROCESSORS 2 COST 30)
 
-    if (NOT DEFINED ENV{OpenImageIO_CI})
-        fancy_add_executable (NAME imagespeed_test SRC imagespeed_test.cpp
-                              LINK_LIBRARIES OpenImageIO
-                              FOLDER "Unit Tests" NO_INSTALL)
-        #add_test (imagespeed_test ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/imagespeed_test)
-    endif ()
+    fancy_add_executable (NAME imagespeed_test SRC imagespeed_test.cpp
+                          LINK_LIBRARIES OpenImageIO
+                          FOLDER "Unit Tests" NO_INSTALL)
+    #add_test (imagespeed_test ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/imagespeed_test)
 
     fancy_add_executable (NAME compute_test SRC compute_test.cpp
                           LINK_LIBRARIES OpenImageIO
                           FOLDER "Unit Tests" NO_INSTALL)
     add_test (unit_compute ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/compute_test)
 
-    if (WIN32)
+    if (WIN32 AND BUILD_SHARED_LIBS)
+        # The version resource lives in the DLLs, so there is nothing to check
+        # for a static library build.
         set (version_string "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${PROJECT_VERSION_PATCH}.0")
         add_test (NAME win32_versioning COMMAND powershell ${CMAKE_SOURCE_DIR}/testsuite/win32/version_check.ps1 "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/" ${version_string})
     endif ()

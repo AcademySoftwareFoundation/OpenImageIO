@@ -42,7 +42,7 @@ Reading ../oiio-images/psd/psd_123.psd
     IPTC:MetadataDate: "2011-08-22T22:14:43-04:00"
     IPTC:ModifyDate: "2011-08-22T22:14:43-04:00"
     IPTC:OriginalDocumentID: "xmp.did:047A91A22BCDE011A998CBE7B5CCEB92"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
     photoshop:LayerName: 1, 2, 3
@@ -91,7 +91,7 @@ Reading ../oiio-images/psd/psd_123.psd
     IPTC:MetadataDate: "2011-08-22T22:14:43-04:00"
     IPTC:ModifyDate: "2011-08-22T22:14:43-04:00"
     IPTC:OriginalDocumentID: "xmp.did:047A91A22BCDE011A998CBE7B5CCEB92"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "1"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
@@ -141,7 +141,7 @@ Reading ../oiio-images/psd/psd_123.psd
     IPTC:MetadataDate: "2011-08-22T22:14:43-04:00"
     IPTC:ModifyDate: "2011-08-22T22:14:43-04:00"
     IPTC:OriginalDocumentID: "xmp.did:047A91A22BCDE011A998CBE7B5CCEB92"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "2"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
@@ -191,7 +191,7 @@ Reading ../oiio-images/psd/psd_123.psd
     IPTC:MetadataDate: "2011-08-22T22:14:43-04:00"
     IPTC:ModifyDate: "2011-08-22T22:14:43-04:00"
     IPTC:OriginalDocumentID: "xmp.did:047A91A22BCDE011A998CBE7B5CCEB92"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "3"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
@@ -246,7 +246,7 @@ Reading ../oiio-images/psd/psd_123_nomaxcompat.psd
     IPTC:MetadataDate: "2011-08-29T12:10:28-04:00"
     IPTC:ModifyDate: "2011-08-29T12:10:28-04:00"
     IPTC:OriginalDocumentID: "xmp.did:047A91A22BCDE011A998CBE7B5CCEB92"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
     photoshop:LayerName: 1, 2, 3
@@ -296,7 +296,7 @@ Reading ../oiio-images/psd/psd_123_nomaxcompat.psd
     IPTC:MetadataDate: "2011-08-29T12:10:28-04:00"
     IPTC:ModifyDate: "2011-08-29T12:10:28-04:00"
     IPTC:OriginalDocumentID: "xmp.did:047A91A22BCDE011A998CBE7B5CCEB92"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "1"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
@@ -347,7 +347,7 @@ Reading ../oiio-images/psd/psd_123_nomaxcompat.psd
     IPTC:MetadataDate: "2011-08-29T12:10:28-04:00"
     IPTC:ModifyDate: "2011-08-29T12:10:28-04:00"
     IPTC:OriginalDocumentID: "xmp.did:047A91A22BCDE011A998CBE7B5CCEB92"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "2"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
@@ -398,7 +398,7 @@ Reading ../oiio-images/psd/psd_123_nomaxcompat.psd
     IPTC:MetadataDate: "2011-08-29T12:10:28-04:00"
     IPTC:ModifyDate: "2011-08-29T12:10:28-04:00"
     IPTC:OriginalDocumentID: "xmp.did:047A91A22BCDE011A998CBE7B5CCEB92"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "3"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
@@ -480,7 +480,7 @@ Reading ../oiio-images/psd/psd_bitmap.psd
     stRef:originalDocumentID: "E146B3E37A92795EE3EA6577040DE6D5"
 Reading ../oiio-images/psd/psd_indexed_trans.psd
 ../oiio-images/psd/psd_indexed_trans.psd :  320 x  240, 4 channel, uint8 psd
-    SHA-1: 5B548EAE1F69EC4B65D762F52D8C542CF18515D5
+    SHA-1: 3DEA3F342B61B6B2064310C06B2AE23692079EE7
     channel list: R, G, B, A
     Artist: "Daniel Wyatt"
     DateTime: "2007-01-18T15:49:21"
@@ -555,7 +555,7 @@ Reading ../oiio-images/psd/psd_indexed_trans.psd
     IPTC:MetadataDate: "2011-08-29T11:54:09-04:00"
     IPTC:ModifyDate: "2011-08-29T11:54:09-04:00"
     IPTC:OriginalDocumentID: "E146B3E37A92795EE3EA6577040DE6D5"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     photoshop:ColorMode: 2
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
     rdf:parseType: "Resource"
@@ -645,7 +645,7 @@ Reading ../oiio-images/psd/psd_rgb_8.psd
     IPTC:MetadataDate: "2011-08-25T17:40-04:00"
     IPTC:ModifyDate: "2011-08-25T17:40-04:00"
     IPTC:OriginalDocumentID: "E146B3E37A92795EE3EA6577040DE6D5"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
     rdf:parseType: "Resource"
@@ -735,7 +735,7 @@ Reading ../oiio-images/psd/psd_rgb_16.psd
     IPTC:MetadataDate: "2011-08-25T17:39:49-04:00"
     IPTC:ModifyDate: "2011-08-25T17:39:49-04:00"
     IPTC:OriginalDocumentID: "E146B3E37A92795EE3EA6577040DE6D5"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
     rdf:parseType: "Resource"
@@ -878,7 +878,7 @@ Reading ../oiio-images/psd/psd_rgba_8.psd
     IPTC:MetadataDate: "2011-08-25T17:39:28-04:00"
     IPTC:ModifyDate: "2011-08-25T17:39:28-04:00"
     IPTC:OriginalDocumentID: "xmp.did:037A91A22BCDE011A998CBE7B5CCEB92"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
     rdf:parseType: "Resource"
@@ -925,7 +925,7 @@ Reading ../oiio-images/psd/psd_rgba_8.psd
     IPTC:MetadataDate: "2011-08-25T17:39:28-04:00"
     IPTC:ModifyDate: "2011-08-25T17:39:28-04:00"
     IPTC:OriginalDocumentID: "xmp.did:037A91A22BCDE011A998CBE7B5CCEB92"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "Layer 1"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
@@ -1025,7 +1025,7 @@ Reading ../oiio-images/psd/psd_123.psd
     IPTC:MetadataDate: "2011-08-22T22:14:43-04:00"
     IPTC:ModifyDate: "2011-08-22T22:14:43-04:00"
     IPTC:OriginalDocumentID: "xmp.did:047A91A22BCDE011A998CBE7B5CCEB92"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:UnassociatedAlpha: 1
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
@@ -1075,7 +1075,7 @@ Reading ../oiio-images/psd/psd_123.psd
     IPTC:MetadataDate: "2011-08-22T22:14:43-04:00"
     IPTC:ModifyDate: "2011-08-22T22:14:43-04:00"
     IPTC:OriginalDocumentID: "xmp.did:047A91A22BCDE011A998CBE7B5CCEB92"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "1"
     oiio:UnassociatedAlpha: 1
     photoshop:ColorMode: 3
@@ -1126,7 +1126,7 @@ Reading ../oiio-images/psd/psd_123.psd
     IPTC:MetadataDate: "2011-08-22T22:14:43-04:00"
     IPTC:ModifyDate: "2011-08-22T22:14:43-04:00"
     IPTC:OriginalDocumentID: "xmp.did:047A91A22BCDE011A998CBE7B5CCEB92"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "2"
     oiio:UnassociatedAlpha: 1
     photoshop:ColorMode: 3
@@ -1177,7 +1177,7 @@ Reading ../oiio-images/psd/psd_123.psd
     IPTC:MetadataDate: "2011-08-22T22:14:43-04:00"
     IPTC:ModifyDate: "2011-08-22T22:14:43-04:00"
     IPTC:OriginalDocumentID: "xmp.did:047A91A22BCDE011A998CBE7B5CCEB92"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "3"
     oiio:UnassociatedAlpha: 1
     photoshop:ColorMode: 3
@@ -1230,7 +1230,7 @@ src/different-mask-size.psd :   30 x   90, 3 channel, uint8 psd
     IPTC:MetadataDate: "2017-01-10T17:55:32+09:00"
     IPTC:ModifyDate: "2017-01-10T17:55:32+09:00"
     IPTC:OriginalDocumentID: "xmp.did:e5390921-47bd-41b6-9237-d4903a41e966"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
     rdf:parseType: "Resource"
@@ -1277,7 +1277,7 @@ src/different-mask-size.psd :   30 x   90, 3 channel, uint8 psd
     IPTC:MetadataDate: "2017-01-10T17:55:32+09:00"
     IPTC:ModifyDate: "2017-01-10T17:55:32+09:00"
     IPTC:OriginalDocumentID: "xmp.did:e5390921-47bd-41b6-9237-d4903a41e966"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "Layer 0"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
@@ -1326,7 +1326,7 @@ src/different-mask-size.psd :   30 x   90, 3 channel, uint8 psd
     IPTC:MetadataDate: "2017-01-10T17:55:32+09:00"
     IPTC:ModifyDate: "2017-01-10T17:55:32+09:00"
     IPTC:OriginalDocumentID: "xmp.did:e5390921-47bd-41b6-9237-d4903a41e966"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "line1"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
@@ -1375,7 +1375,7 @@ src/different-mask-size.psd :   30 x   90, 3 channel, uint8 psd
     IPTC:MetadataDate: "2017-01-10T17:55:32+09:00"
     IPTC:ModifyDate: "2017-01-10T17:55:32+09:00"
     IPTC:OriginalDocumentID: "xmp.did:e5390921-47bd-41b6-9237-d4903a41e966"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "line2"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
@@ -1467,14 +1467,38 @@ src/layer-mask.psd   :   10 x   10, 4 channel, uint8 psd
     stEvt:instanceID: "xmp.iid:a64763c8-be7b-ff48-b857-0f1ee8e5da2b; xmp.iid:9847e4c5-ca7e-fa42-9c7f-5fe6373d31de; xmp.iid:ddf40b95-b12c-744e-a1a9-5e7724fe4ca9"
     stEvt:softwareAgent: "Adobe Photoshop CC 2017 (Windows)"
     stEvt:when: "2017-07-13T10:26:10+09:00; 2017-07-13T10:32:41+09:00; 2017-07-13T11:42:54+09:00"
-oiiotool ERROR: read : Failed to decode Exif data
-failed to open "src/crash-psd-exif-1632.psd": failed load_resources
-Full command line was:
-> oiiotool --info -v -a --hash src/crash-psd-exif-1632.psd
-oiiotool ERROR: read : Corrupt thumbnail: 262304w * 24bpp does not match 480 width bytes
-failed to open "src/crash-thumb-1626.psd": failed load_resources
-Full command line was:
-> oiiotool --info -v -a --hash src/crash-thumb-1626.psd
+Reading src/layer-mask-real-user-raw.psd
+src/layer-mask-real-user-raw.psd :   64 x   64, 3 channel, uint8 psd
+    3 subimages: 64x64 [u8,u8,u8], 32x32 [u8,u8,u8,u8], 16x16 [u8,u8,u8,u8]
+ subimage  0:   64 x   64, 3 channel, uint8 psd
+    SHA-1: E4AFCC9654B4D30A35D1457150A181252C8A25ED
+    channel list: R, G, B
+ subimage  1:   32 x   32, 4 channel, uint8 psd
+    SHA-1: 67F20050DCE553F3A5AA3A68888C31560B131AA0
+    channel list: R, G, B, A
+    pixel data origin: x=8, y=8
+    oiio:subimagename: "Layer 1"
+ subimage  2:   16 x   16, 4 channel, uint8 psd
+    SHA-1: 70D89B41FB32C61075236E45FD550204BE8C9E59
+    channel list: R, G, B, A
+    pixel data origin: x=40, y=40
+    oiio:subimagename: "Layer 2"
+Reading src/layer-mask-real-user-rle.psd
+src/layer-mask-real-user-rle.psd :   64 x   64, 3 channel, uint8 psd
+    3 subimages: 64x64 [u8,u8,u8], 32x32 [u8,u8,u8,u8], 16x16 [u8,u8,u8,u8]
+ subimage  0:   64 x   64, 3 channel, uint8 psd
+    SHA-1: E4AFCC9654B4D30A35D1457150A181252C8A25ED
+    channel list: R, G, B
+ subimage  1:   32 x   32, 4 channel, uint8 psd
+    SHA-1: 67F20050DCE553F3A5AA3A68888C31560B131AA0
+    channel list: R, G, B, A
+    pixel data origin: x=8, y=8
+    oiio:subimagename: "Layer 1"
+ subimage  2:   16 x   16, 4 channel, uint8 psd
+    SHA-1: 70D89B41FB32C61075236E45FD550204BE8C9E59
+    channel list: R, G, B, A
+    pixel data origin: x=40, y=40
+    oiio:subimagename: "Layer 2"
 Reading src/Layers_8bit_RGB.psd
 src/Layers_8bit_RGB.psd :   48 x   27, 3 channel, uint8 psd
     4 subimages: 48x27 [u8,u8,u8], 48x27 [u8,u8,u8,u8], 48x27 [u8,u8,u8,u8], 48x27 [u8,u8,u8,u8]
@@ -1522,7 +1546,7 @@ src/Layers_8bit_RGB.psd :   48 x   27, 3 channel, uint8 psd
     IPTC:MetadataDate: "2024-04-01T19:35:40+02:00"
     IPTC:ModifyDate: "2024-04-01T19:35:40+02:00"
     IPTC:OriginalDocumentID: "xmp.did:68fcb000-4377-c148-974d-bdd193ca024d"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
     rdf:parseType: "Resource"
@@ -1573,7 +1597,7 @@ src/Layers_8bit_RGB.psd :   48 x   27, 3 channel, uint8 psd
     IPTC:MetadataDate: "2024-04-01T19:35:40+02:00"
     IPTC:ModifyDate: "2024-04-01T19:35:40+02:00"
     IPTC:OriginalDocumentID: "xmp.did:68fcb000-4377-c148-974d-bdd193ca024d"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "Blue_Lagoon"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
@@ -1625,7 +1649,7 @@ src/Layers_8bit_RGB.psd :   48 x   27, 3 channel, uint8 psd
     IPTC:MetadataDate: "2024-04-01T19:35:40+02:00"
     IPTC:ModifyDate: "2024-04-01T19:35:40+02:00"
     IPTC:OriginalDocumentID: "xmp.did:68fcb000-4377-c148-974d-bdd193ca024d"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "Layer"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
@@ -1677,7 +1701,7 @@ src/Layers_8bit_RGB.psd :   48 x   27, 3 channel, uint8 psd
     IPTC:MetadataDate: "2024-04-01T19:35:40+02:00"
     IPTC:ModifyDate: "2024-04-01T19:35:40+02:00"
     IPTC:OriginalDocumentID: "xmp.did:68fcb000-4377-c148-974d-bdd193ca024d"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "Layer2"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
@@ -1735,7 +1759,7 @@ src/Layers_16bit_RGB.psd :   48 x   27, 3 channel, uint16 psd
     IPTC:MetadataDate: "2024-04-01T19:35:30+02:00"
     IPTC:ModifyDate: "2024-04-01T19:35:30+02:00"
     IPTC:OriginalDocumentID: "xmp.did:68fcb000-4377-c148-974d-bdd193ca024d"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
     rdf:parseType: "Resource"
@@ -1786,7 +1810,7 @@ src/Layers_16bit_RGB.psd :   48 x   27, 3 channel, uint16 psd
     IPTC:MetadataDate: "2024-04-01T19:35:30+02:00"
     IPTC:ModifyDate: "2024-04-01T19:35:30+02:00"
     IPTC:OriginalDocumentID: "xmp.did:68fcb000-4377-c148-974d-bdd193ca024d"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "Blue_Lagoon"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
@@ -1838,7 +1862,7 @@ src/Layers_16bit_RGB.psd :   48 x   27, 3 channel, uint16 psd
     IPTC:MetadataDate: "2024-04-01T19:35:30+02:00"
     IPTC:ModifyDate: "2024-04-01T19:35:30+02:00"
     IPTC:OriginalDocumentID: "xmp.did:68fcb000-4377-c148-974d-bdd193ca024d"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "Layer"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
@@ -1890,7 +1914,7 @@ src/Layers_16bit_RGB.psd :   48 x   27, 3 channel, uint16 psd
     IPTC:MetadataDate: "2024-04-01T19:35:30+02:00"
     IPTC:ModifyDate: "2024-04-01T19:35:30+02:00"
     IPTC:OriginalDocumentID: "xmp.did:68fcb000-4377-c148-974d-bdd193ca024d"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
     oiio:subimagename: "Layer2"
     photoshop:ColorMode: 3
     photoshop:ICCProfile: "sRGB IEC61966-2.1"
@@ -2098,3 +2122,71 @@ src/Layers_32bit_RGB.psd :   48 x   27, 3 channel, float psd
     stEvt:instanceID: "xmp.iid:68fcb000-4377-c148-974d-bdd193ca024d; xmp.iid:cbd904c5-53b4-0d4e-9ff8-37ac35429f46"
     stEvt:softwareAgent: "Adobe Photoshop 23.3 (Windows)"
     stEvt:when: "2024-04-01T19:35:16+02:00"
+oiiotool ERROR: read : Could not decode Exif
+failed to open "src/crash-psd-exif-1632.psd": failed load_resources
+Full command line was:
+> oiiotool --info -v -a --hash src/crash-psd-exif-1632.psd
+oiiotool ERROR: read : Corrupt thumbnail: 262304w * 24bpp does not match 480 width bytes
+failed to open "src/crash-thumb-1626.psd": failed load_resources
+Full command line was:
+> oiiotool --info -v -a --hash src/crash-thumb-1626.psd
+oiiotool ERROR: read : failed to open "src/crash-005c.psd": failed load_layers
+Full command line was:
+> oiiotool --info -v -a --hash src/crash-005c.psd
+oiiotool ERROR: read : [Image Data Section] channel count 3 is too few for color mode 3
+failed to open "src/crash-8a15.psd": failed load_image_data
+Full command line was:
+> oiiotool --info -v -a --hash src/crash-8a15.psd
+oiiotool ERROR: read : [Layer Record] invalid image width 16777264
+failed to open "../oiio-images/psd/corrupt_20260312a.psd": failed load_global_additional
+Full command line was:
+> oiiotool --info -v -a --hash ../oiio-images/psd/corrupt_20260312a.psd
+oiiotool ERROR: read : [Layer Record] invalid image height 1493172215
+failed to open "src/crash-layerres.psd": failed load_layers
+Full command line was:
+> oiiotool --info -v -a --hash src/crash-layerres.psd
+oiiotool ERROR: read : Read error: hit end of file in psd reader
+failed to open "src/crash-eofstring.psd": failed load_resources
+Full command line was:
+> oiiotool --info -v -a --hash src/crash-eofstring.psd
+Reading src/crash-rowbounds-f999.psd
+oiiotool ERROR: -info : SHA-1: Corrupt PSD channel data for row 0
+Full command line was:
+> oiiotool --info -v -a --hash src/crash-rowbounds-f999.psd
+src/crash-rowbounds-f999.psd :   10 x  111, 3 channel, uint8 psd
+    channel list: R, G, B
+oiiotool ERROR: read : "src/crash-bomb-30000.psd": psd header claims a 2574 MB image from a 40 byte file; probably a corrupt or malicious header
+Full command line was:
+> oiiotool --info -v -a --hash src/crash-bomb-30000.psd
+oiiotool ERROR: read : [Image Resource] [Thumbnail] data length 4294966414 exceeds remaining file size
+failed to open "src/crash-thumb-oom.psd": failed load_resources
+Full command line was:
+> oiiotool --info -v -a --hash src/crash-thumb-oom.psd
+oiiotool ERROR: read : [Layer Channel] data length 4294967280 exceeds remaining file size
+failed to open "src/crash-chanlen.psd": failed load_layers
+Full command line was:
+> oiiotool --info -v -a --hash src/crash-chanlen.psd
+oiiotool ERROR: read : [Layer Channel] data length 9223372036854775808 exceeds remaining file size
+failed to open "src/crash-chanlen-psb.psb": failed load_layers
+Full command line was:
+> oiiotool --info -v -a --hash src/crash-chanlen-psb.psb
+oiiotool ERROR: read : [Global Additional Layer Info] unexpected second layer info section
+failed to open "src/crash-dup-layerinfo.psd": failed load_global_additional
+Full command line was:
+> oiiotool --info -v -a --hash src/crash-dup-layerinfo.psd
+oiiotool ERROR: read : "src/crash-layer-origin.psd": Layer data window origin+size is out of range: origin (0, 2147483647), size 8x8. Possible corrupt input?
+Full command line was:
+> oiiotool --info -v -a --hash src/crash-layer-origin.psd
+oiiotool ERROR: read : "src/crash-missing-chan.psd": [Layer Record] Layer is missing channel id 1
+Full command line was:
+> oiiotool --info -v -a --hash src/crash-missing-chan.psd
+oiiotool ERROR: read : RLE row lengths (4042894331 bytes) exceed available data (1976 bytes)
+failed to open "src/crash-rlelen-psb.psb": failed load_image_data
+Full command line was:
+> oiiotool --info -v -a --hash src/crash-rlelen-psb.psb
+src/multichannel-bg.psd :    2 x    1, 8 channel, uint8 psd
+    Pixel (0, 0): 73 73 73 128 200 200 200 200 (0.28627452 0.28627452 0.28627452 0.5019608 0.7843138 0.7843138 0.7843138 0.7843138)
+    Pixel (1, 0): 73 73 73 128 200 200 200 200 (0.28627452 0.28627452 0.28627452 0.5019608 0.7843138 0.7843138 0.7843138 0.7843138)
+src/multichannel-bg.psd :    2 x    1, 8 channel, uint8 psd
+    Pixel (0, 0): 145 145 145 128 255 255 255 255 (0.5686275 0.5686275 0.5686275 0.5019608 1 1 1 1)
+    Pixel (1, 0): 145 145 145 128 255 255 255 255 (0.5686275 0.5686275 0.5686275 0.5019608 1 1 1 1)

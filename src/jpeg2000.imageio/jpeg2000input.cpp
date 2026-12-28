@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
-#include <cstdarg>
+#include <algorithm>
 #include <cstdio>
 #include <vector>
 
@@ -18,9 +18,13 @@
 #ifdef USE_OPENJPH
 #    include <openjph/ojph_codestream.h>
 #    include <openjph/ojph_file.h>
+OIIO_PRAGMA_WARNING_PUSH
+OIIO_GCC_PRAGMA(GCC diagnostic ignored "-Wdelete-incomplete")
 #    include <openjph/ojph_mem.h>
+OIIO_PRAGMA_WARNING_POP
 #    include <openjph/ojph_message.h>
 #    include <openjph/ojph_params.h>
+#    include <openjph/ojph_version.h>
 #endif
 
 #ifndef OIIO_OPJ_VERSION
@@ -80,6 +84,45 @@ j2k_associateAlpha(T* data, int size, int channels, int alpha_channel,
 
 
 
+#ifdef USE_OPENJPH
+// A wrapper for ojph::infile_base to use OIIO's IOProxy
+class jph_infile : public ojph::infile_base {
+private:
+    Filesystem::IOProxy* ioproxy;
+
+public:
+    jph_infile(Filesystem::IOProxy* iop) { ioproxy = iop; }
+    ~jph_infile()
+    {
+        // if (ioproxy != NULL)
+        //   ioproxy->close();
+    }
+
+    //read reads size bytes, returns the number of bytes read
+    size_t read(void* ptr, size_t size) { return ioproxy->read(ptr, size); }
+    //seek returns 0 on success
+    int seek(ojph::si64 offset, enum infile_base::seek origin)
+    {
+        return ioproxy->seek(offset, origin);
+    }
+    ojph::si64 tell() { return ioproxy->tell(); };
+    bool eof()
+    {
+        int64_t pos = ioproxy->tell();
+        if (pos < 0)
+            return false;  // Error condition, not EOF
+        return pos == static_cast<int64_t>(ioproxy->size());
+    }
+    void close()
+    {
+        ioproxy->close();
+        ioproxy = NULL;
+    };
+};
+#endif
+
+
+
 class Jpeg2000Input final : public ImageInput {
 public:
     Jpeg2000Input() { init(); }
@@ -122,7 +165,7 @@ private:
         }
     }
 
-    template<typename T> void read_scanline(int y, int z, void* data);
+    template<typename T> void copy_scanline(int y, int z, void* data);
 
     uint16_t baseTypeConvertU10ToU16(int src)
     {
@@ -198,6 +241,7 @@ private:                               // OJPH code
     std::vector<unsigned char> m_buf;  // Buffer the image pixels
     int buffer_bpp;                    // Bytes per pixel in the buffer
     ojph::codestream codestream;       // The HTJ2K codestream
+    std::unique_ptr<jph_infile> m_jphinfile;
 #endif
 };
 
@@ -232,6 +276,9 @@ Jpeg2000Input::init(void)
     m_codec                   = NULL;
     m_stream                  = NULL;
     m_keep_unassociated_alpha = false;
+#ifdef USE_OPENJPH
+    m_jphinfile.reset();
+#endif
     ioproxy_clear();
 }
 
@@ -252,36 +299,6 @@ Jpeg2000Input::valid_file(Filesystem::IOProxy* ioproxy) const
 }
 
 #ifdef USE_OPENJPH
-// A wrapper for ojph::infile_base to use OIIO's IOProxy
-class jph_infile : public ojph::infile_base {
-private:
-    Filesystem::IOProxy* ioproxy;
-
-public:
-    jph_infile(Filesystem::IOProxy* iop) { ioproxy = iop; }
-    ~jph_infile()
-    {
-        // if (ioproxy != NULL)
-        //   ioproxy->close();
-    }
-
-    //read reads size bytes, returns the number of bytes read
-    size_t read(void* ptr, size_t size) { return ioproxy->read(ptr, size); }
-    //seek returns 0 on success
-    int seek(ojph::si64 offset, enum infile_base::seek origin)
-    {
-        return ioproxy->seek(offset, origin);
-    }
-    ojph::si64 tell() { return ioproxy->tell(); };
-    bool eof() { return ioproxy->tell() == ioproxy->size(); }
-    void close()
-    {
-        ioproxy->close();
-        ioproxy = NULL;
-    };
-};
-
-
 
 // Convert a 32-bit signed integer to a 16-bit signed integer, with special
 // handling for special numbers (NaN, Infinity, etc.) if requested.
@@ -315,15 +332,153 @@ convert_si32_to_si16(const ojph::si32 si32_value,
 
 
 
+// Bounds, from the SIZ/COD/COC markers, on the memory OpenJPH's
+// codestream::create() allocates for a tile and block layout, none of which
+// depends on the file size.
+//
+// `min_bytes` is the least a valid file with this layout can hold: every tile
+// needs at least a 14-byte SOT+SOD, and every precinct of each component and
+// resolution at least a 1-byte packet. The precincts are counted over the
+// whole image with plain dyadic decomposition, so this never errs high.
+//
+// `cb_bytes` estimates the sample buffer OpenJPH allocates for each codeblock
+// column of every subband (rows padded to 16 samples of up to 64 bits),
+// whatever the band's height, so even a valid file can make it huge, e.g.
+// with a single long row and tall, narrow codeblocks. It uses the full tile
+// size for every band, so it errs high, even with DFS.
+//
+// Needs the per-component (COC) getters from OpenJPH 0.31; older versions
+// skip the check.
+static void
+ojph_layout_bounds(ojph::codestream& codestream, uint64_t& min_bytes,
+                   uint64_t& cb_bytes)
+{
+    min_bytes = cb_bytes = 0;
+#    if OPENJPH_VERSION_MAJOR > 0 || OPENJPH_VERSION_MINOR >= 31
+    ojph::param_siz siz = codestream.access_siz();
+    ojph::param_cod cod = codestream.access_cod();
+    ojph::point extent  = siz.get_image_extent();
+    ojph::point offset  = siz.get_image_offset();
+    ojph::point toffset = siz.get_tile_offset();
+    ojph::size tsize    = siz.get_tile_size();
+    if (!tsize.w || !tsize.h || extent.x <= offset.x || extent.y <= offset.y
+        || extent.x <= toffset.x || extent.y <= toffset.y)
+        return;
+    auto ceil_div = [](uint64_t n, uint64_t d) { return (n + d - 1) / d; };
+    // Most blocks of size 2^lg that n > 0 samples can straddle
+    auto straddle = [](uint64_t n, int lg) {
+        return ((n + (uint64_t(1) << lg) - 2) >> lg) + 1;
+    };
+    auto add = [](uint64_t& total, uint64_t bytes) {
+        total += std::min(bytes, UINT64_MAX - total);
+    };
+    uint64_t ntiles   = clamped_mult64(ceil_div(extent.x - toffset.x, tsize.w),
+                                       ceil_div(extent.y - toffset.y, tsize.h));
+    uint64_t tw       = std::min(tsize.w, extent.x - offset.x);
+    min_bytes         = clamped_mult64(ntiles, 14);
+    uint64_t per_tile = 0;
+    for (uint32_t c = 0, n = siz.get_num_components(); c < n; ++c) {
+        ojph::point ds   = siz.get_downsampling(c);
+        uint64_t dsx     = std::max(ds.x, 1u);
+        uint64_t dsy     = std::max(ds.y, 1u);
+        int levels       = int(cod.get_num_decompositions(c));
+        ojph::size logcb = cod.get_log_block_dims(c);
+        for (int r = 0; r <= levels; ++r) {
+            ojph::size logpp = cod.get_log_precinct_size(c, r);
+            // Resolution r of the image spans [ceil(offset / s),
+            // ceil(extent / s)), where s = downsampling * 2^(levels - r).
+            uint64_t sx = dsx << (levels - r);
+            uint64_t sy = dsy << (levels - r);
+            uint64_t rw = ceil_div(extent.x, sx) - ceil_div(offset.x, sx);
+            uint64_t rh = ceil_div(extent.y, sy) - ceil_div(offset.y, sy);
+            add(min_bytes,
+                clamped_mult64(ceil_div(rw, uint64_t(1) << logpp.w),
+                               ceil_div(rh, uint64_t(1) << logpp.h)));
+            // Codeblocks of bands of r > 0 are capped at half a precinct.
+            uint32_t off = r > 0;
+            int xcb      = int(logpp.w >= off ? std::min(logcb.w, logpp.w - off)
+                                              : logcb.w);
+            int ycb      = int(logpp.h >= off ? std::min(logcb.h, logpp.h - off)
+                                              : logcb.h);
+            uint64_t stride = ((uint64_t(1) << xcb) + 15) & ~uint64_t(15);
+            uint64_t cols   = straddle(ceil_div(tw, dsx), xcb);
+            add(per_tile,
+                clamped_mult64(r ? 3 : 1,
+                               clamped_mult64(cols, (stride * 8) << ycb)));
+        }
+    }
+    cb_bytes = clamped_mult64(ntiles, per_tile);
+#    endif
+}
+
+
+
 bool
 Jpeg2000Input::ojph_read_header()
 {
     ojph::param_siz siz = codestream.access_siz();
     int ch              = siz.get_num_components();
-    const int w         = siz.get_recon_width(0);
-    const int h         = siz.get_recon_height(0);
-    TypeDesc dtype;
+    const int w    = int(siz.get_image_extent().x - siz.get_image_offset().x);
+    const int h    = int(siz.get_image_extent().y - siz.get_image_offset().y);
+    TypeDesc dtype = TypeDesc::UINT8;
 
+    if (ch < 1) {
+        errorfmt("No components in HTJ2K codestream");
+        close();
+        return false;
+    }
+    // A component may be empty even when the image is not, and OpenJPH would
+    // spin pulling past it. With a color transform, OpenJPH decodes in
+    // interleaved order, which needs every component to be the same size.
+    for (uint32_t c = 0, n = uint32_t(ch); c < n; ++c) {
+        if (!siz.get_recon_width(c) || !siz.get_recon_height(c)) {
+            errorfmt("HTJ2K component {} is empty", c);
+            close();
+            return false;
+        }
+        if (!codestream.is_planar()
+            && (siz.get_downsampling(c).x != siz.get_downsampling(0).x
+                || siz.get_downsampling(c).y != siz.get_downsampling(0).y)) {
+            errorfmt("HTJ2K color transform with unequal component "
+                     "subsampling is not supported");
+            close();
+            return false;
+        }
+    }
+#    if OPENJPH_VERSION_MAJOR == 0 && OPENJPH_VERSION_MINOR < 27
+    // OpenJPH before 0.27 crashes pulling a tile-component with no columns,
+    // as happens where tiles are narrower than a component's horizontal
+    // subsampling. (Tile rows with no samples are skipped by every version.)
+    // Tiles at least as wide as the subsampling can only be empty at the
+    // edges, so check those. Narrower tiles hold at most one column each, so
+    // all are nonempty only if there are as many sample columns as tiles.
+    auto tiles_nonempty = [](uint64_t off, uint64_t ext, uint64_t toff,
+                             uint64_t tsz, uint64_t ds) {
+        if (!tsz || ext <= off || ext <= toff)
+            return false;
+        auto samples = [ds](uint64_t a, uint64_t b) {
+            return (b + ds - 1) / ds - (a + ds - 1) / ds;
+        };
+        uint64_t ntiles = (ext - toff + tsz - 1) / tsz;
+        uint64_t first  = std::max(off, toff);
+        uint64_t last   = toff + (ntiles - 1) * tsz;
+        if (tsz < ds)
+            return samples(first, ext) == ntiles;
+        return samples(first, std::min(ext, toff + tsz))
+               && samples(std::max(off, last), ext);
+    };
+    for (uint32_t c = 0, n = uint32_t(ch); c < n; ++c) {
+        if (!tiles_nonempty(siz.get_image_offset().x, siz.get_image_extent().x,
+                            siz.get_tile_offset().x, siz.get_tile_size().w,
+                            std::max(siz.get_downsampling(c).x, 1u))) {
+            errorfmt("HTJ2K component {} has no samples in some tile, which "
+                     "OpenJPH before 0.27 cannot decode",
+                     c);
+            close();
+            return false;
+        }
+    }
+#    endif
     if (ch > 4)
         ch = 4;  // Only do the first 4 channels.
     m_bpp.resize(ch);
@@ -331,14 +486,14 @@ Jpeg2000Input::ojph_read_header()
     for (int c = 0; c < ch; c++) {
         switch (siz.get_bit_depth(c)) {
         case 8:
-            dtype    = TypeDesc::UCHAR;
+            dtype    = TypeDesc::UINT8;
             m_bpp[c] = 1;
             break;
         case 10:
         case 12:
         case 16:
             m_bpp[c] = 2;
-            dtype    = TypeDesc::USHORT;
+            dtype    = TypeDesc::UINT16;
             break;
         case 32:
             m_bpp[c] = 4;
@@ -358,9 +513,35 @@ Jpeg2000Input::ojph_read_header()
     }
 
     m_spec = ImageSpec(w, h, ch, dtype);
+
+    // The dimensions come straight from the SIZ marker, and ojph_read_image()
+    // allocates the whole image up front, so the size has to be vetted here --
+    // the guards on the OpenJPEG path below do not run for HTJ2K files.
+    // OpenJPH's own working memory can also dwarf the pixels, so vet that.
+    const uint64_t filesize = ioproxy() ? ioproxy()->size() : 0;
+    if (!check_open(m_spec, { 0, std::numeric_limits<int>::max(), 0,
+                              std::numeric_limits<int>::max(), 0, 1, 0, 4 })
+        || !check_compression_ratio(m_spec, filesize)) {
+        close();
+        return false;
+    }
+    uint64_t min_bytes, cb_bytes;
+    ojph_layout_bounds(codestream, min_bytes, cb_bytes);
+    if (filesize && min_bytes > filesize) {
+        errorfmt(
+            "{} header's tile and precinct layout needs at least {} bytes, but the file is only {} bytes; probably a corrupt or malicious header",
+            format_name(), min_bytes, filesize);
+        close();
+        return false;
+    }
+    if (!check_compression_ratio(cb_bytes, filesize)) {
+        close();
+        return false;
+    }
+
     m_spec.default_channel_names();
     m_spec.attribute("oiio:BitsPerSample", siz.get_bit_depth(0));
-    m_spec.set_colorspace("sRGB");
+    m_spec.set_colorspace("srgb_rec709_scene");
 
     return true;
 }
@@ -376,63 +557,99 @@ Jpeg2000Input::ojph_read_image()
     int ch              = m_spec.nchannels;
     ojph::param_siz siz = codestream.access_siz();
 
-    const int bufsize = w * h * ch * buffer_bpp;
-    m_buf.resize(bufsize);
-    codestream.create();
+    const size_t bufsize
+        = clamped_mult64(clamped_mult64(uint64_t(w), uint64_t(h)),
+                         clamped_mult64(uint64_t(ch), uint64_t(buffer_bpp)));
+    std::vector<int> colmap;
+    try {
+        m_buf.resize(bufsize);
+        colmap.resize(size_t(w) * ch);
+        codestream.create();
+    } catch (const std::exception& e) {
+        errorfmt("openjph exception {}", e.what());
+        return false;
+    }
 
     int file_bit_depth = siz.get_bit_depth(0);  // Assuming RGBA are the same.
+
+    // Each component is pulled at its own (possibly subsampled) size, and
+    // each sample is replicated over the full-resolution pixels it covers.
+    const int64_t x0 = siz.get_image_offset().x;
+    const int64_t y0 = siz.get_image_offset().y;
+    for (int c = 0; c < ch; ++c) {
+        const int64_t dx  = std::max(siz.get_downsampling(c).x, 1u);
+        const int64_t cx0 = (x0 + dx - 1) / dx;
+        const int cw      = int(siz.get_recon_width(c));
+        for (int x = 0; x < w; ++x)
+            colmap[size_t(c) * w + x] = int(
+                std::clamp<int64_t>((x0 + x) / dx - cx0, 0, cw - 1));
+    }
+
+    auto pull = [&](int c) -> const ojph::line_buf* {
+        ojph::ui32 comp_num  = 0;
+        ojph::line_buf* line = nullptr;
+        try {
+            line = codestream.pull(comp_num);
+        } catch (const std::exception& e) {
+            errorfmt("openjph exception {}", e.what());
+        }
+        if (!line || !line->i32 || int(comp_num) != c
+            || (c < ch && line->size < siz.get_recon_width(c))) {
+            if (!has_error())
+                errorfmt("Could not pull HTJ2K scanline");
+            return nullptr;
+        }
+        return line;
+    };
+
+    // Store row r of component c into every image row it covers.
+    auto store = [&](int c, int r, const ojph::line_buf* line) {
+        const int64_t dy     = std::max(siz.get_downsampling(c).y, 1u);
+        const int64_t cy0    = (y0 + dy - 1) / dy;
+        const int chh        = int(siz.get_recon_height(c));
+        int64_t ybegin       = r == 0 ? 0 : (cy0 + r) * dy - y0;
+        int64_t yend         = r == chh - 1 ? h : (cy0 + r + 1) * dy - y0;
+        ybegin               = std::clamp<int64_t>(ybegin, 0, h);
+        yend                 = std::clamp<int64_t>(yend, ybegin, h);
+        const ojph::si32* sp = line->i32;
+        const int* cmap      = &colmap[size_t(c) * w];
+        for (int64_t i = ybegin; i < yend; ++i) {
+            const size_t pix = size_t(i) * w * ch + c;
+            if (m_spec.format == TypeDesc::UINT8) {
+                unsigned char* dout = &m_buf[pix];
+                for (int j = 0; j < w; ++j, dout += ch)
+                    *dout = sp[cmap[j]];
+            } else if (m_spec.format == TypeDesc::UINT16) {
+                unsigned short* dout = (unsigned short*)&m_buf[0] + pix;
+                for (int j = 0; j < w; ++j, dout += ch)
+                    *dout = bit_range_convert(sp[cmap[j]], file_bit_depth,
+                                              buffer_bpp * 8);
+            }
+        }
+    };
 
     // We are going to read the whole image into the buffer, since with openjph
     // its hard to easily grab part of the image.
     if (codestream.is_planar()) {
-        for (ojph::ui32 c = 0; c < ch; ++c)
-
-            for (ojph::ui32 i = 0; i < h; ++i) {
-                ojph::ui32 comp_num;
-                ojph::line_buf* line = codestream.pull(comp_num);
-                const ojph::si32* sp = line->i32;
-                assert(comp_num == c);
-                if (m_spec.format == TypeDesc::UCHAR) {
-                    unsigned char* dout = &m_buf[i * w * ch];
-                    dout += c;
-                    for (ojph::ui32 j = w; j > 0; j--, dout += ch) {
-                        *dout = *sp++;
-                    }
-                }
-                if (m_spec.format == TypeDesc::USHORT) {
-                    unsigned short* dout
-                        = (unsigned short*)&m_buf[buffer_bpp * (i * w * ch)];
-                    dout += c;
-                    for (ojph::ui32 j = w; j > 0; j--, dout += ch) {
-                        *dout = bit_range_convert(*sp++, file_bit_depth,
-                                                  buffer_bpp * 8);
-                    }
-                }
+        for (int c = 0; c < ch; ++c) {
+            for (int r = 0, chh = siz.get_recon_height(c); r < chh; ++r) {
+                const ojph::line_buf* line = pull(c);
+                if (!line)
+                    return false;
+                store(c, r, line);
             }
-
+        }
     } else {
-        for (ojph::ui32 i = 0; i < h; ++i) {
-            for (ojph::ui32 c = 0; c < ch; ++c) {
-                ojph::ui32 comp_num;
-                ojph::line_buf* line = codestream.pull(comp_num);
-                const ojph::si32* sp = line->i32;
-                assert(comp_num == c);
-                if (m_spec.format == TypeDesc::UCHAR) {
-                    unsigned char* dout = &m_buf[i * w * ch];
-                    dout += c;
-                    for (ojph::ui32 j = w; j > 0; j--, dout += ch) {
-                        *dout = *sp++;
-                    }
-                }
-                if (m_spec.format == TypeDesc::USHORT) {
-                    unsigned short* dout
-                        = (unsigned short*)&m_buf[buffer_bpp * (i * w * ch)];
-                    dout += c;
-                    for (ojph::ui32 j = w; j > 0; j--, dout += ch) {
-                        *dout = bit_range_convert(*sp++, file_bit_depth,
-                                                  buffer_bpp * 8);
-                    }
-                }
+        // Interleaved order delivers a row of every component in turn, which
+        // ojph_read_header() ensured all have the same size.
+        const int ncomps = siz.get_num_components();
+        for (int r = 0, chh = siz.get_recon_height(0); r < chh; ++r) {
+            for (int c = 0; c < ncomps; ++c) {
+                const ojph::line_buf* line = pull(c);
+                if (!line)
+                    return false;
+                if (c < ch)
+                    store(c, r, line);
             }
         }
     }
@@ -443,28 +660,40 @@ Jpeg2000Input::ojph_read_image()
 
 
 
-class Oiio_Reader_Error_handler : public ojph::message_error {
-    // This is a special error handler, since in this case, if we get the error-code for not a J2K file, we dont
-    // want to print out anything. If not, we fall through to the regular error handler.
-    ojph::message_error* default_error;
-
+// Custom OpenJPH error handler. OpenJPH requires the handler to throw; we
+// turn every reported error into a std::runtime_error that open() catches so
+// it can fall through to the OpenJPEG code path. The message text is not
+// forwarded: relaying a va_list through another C-varargs call is undefined
+// behavior, and OpenJPH's error stream is disabled process-wide anyway.
+class Oiio_Reader_Error_handler final : public ojph::message_error {
 public:
-    Oiio_Reader_Error_handler(ojph::message_error* error)
+    void operator()(int error_code, const char* file_name, int line_num,
+                    const char* /*fmt*/, ...) override
     {
-        default_error = error;
-    }
-    virtual void operator()(int error_code, const char* file_name, int line_num,
-                            const char* fmt, ...)
-    {
-        if (error_code == 0x00050044) {
-            throw std::runtime_error("ojph error: not HTJ2K file");
-        }
-        va_list args;
-        va_start(args, fmt);
-        default_error[0](error_code, file_name, line_num, fmt, args);
-        va_end(args);
+        throw std::runtime_error(
+            Strutil::format("ojph error 0x{:08X} at {}:{}", error_code,
+                            file_name ? file_name : "", line_num));
     }
 };
+
+
+// OpenJPH's error handling is process-global: set_error_stream and
+// configure_error write plain globals that every OpenJPH call reads. The
+// handler must therefore outlive every OpenJPH call in the process --
+// including scanline decodes that run long after open() returns -- and the
+// globals must not be written while another thread is decoding. Install once,
+// from a thread-safe static initializer, and never restore.
+static void
+ojph_install_error_handler()
+{
+    static const bool installed = []() {
+        static Oiio_Reader_Error_handler handler;
+        ojph::set_error_stream(nullptr);
+        ojph::configure_error(&handler);
+        return true;
+    }();
+    (void)installed;
+}
 
 #endif  // USE_OPENJPH
 
@@ -477,21 +706,17 @@ Jpeg2000Input::open(const std::string& name, ImageSpec& p_spec)
         return false;
 
 #ifdef USE_OPENJPH
-    jph_infile* jphinfile              = new jph_infile(ioproxy());
-    ojph_reader                        = true;
-    ojph::message_error* default_error = ojph::get_error();
+    m_jphinfile.reset(new jph_infile(ioproxy()));
+    ojph_reader = true;
+    ojph_install_error_handler();
 
     try {
-        Oiio_Reader_Error_handler error_handler(default_error);
-        ojph::configure_error(&error_handler);
-        codestream.read_headers(jphinfile);
+        codestream.read_headers(m_jphinfile.get());
         return ojph_read_header();
     } catch (const std::runtime_error& e) {
-        ojph::configure_error(default_error);
         ojph_reader = false;
+        m_jphinfile.reset();
     }
-    delete jphinfile;
-
 #endif  // USE_OPENJPH
 
     ioseek(0);
@@ -537,24 +762,66 @@ Jpeg2000Input::open(const std::string& name, ImageSpec& p_spec)
         || has_error()) {
         if (!has_error())
             errorfmt("Could not read Jpeg2000 header");
-    }
-    if (!has_error()) {
-        if (!opj_decode(m_codec, m_stream, m_image)) {
-            if (!has_error())
-                errorfmt("Could not decode Jpeg2000 data");
-        }
-    }
-
-    destroy_decompressor();
-    destroy_stream();
-
-    if (has_error()) {
         close();
         return false;
     }
-    OIIO_ASSERT(m_image != nullptr);
 
-    // we support only one, three or four components in image
+    // Check the header-claimed size before the expensive opj_decode. Channel
+    // count can still grow during decode (palette expansion), but that only
+    // makes the image larger, so this is a safe lower-bound estimate.
+    {
+        int w = (m_image->x1 > m_image->x0) ? int(m_image->x1 - m_image->x0)
+                                            : 0;
+        int h = (m_image->y1 > m_image->y0) ? int(m_image->y1 - m_image->y0)
+                                            : 0;
+        uint32_t prov_prec = 0;
+        for (uint32_t c = 0; c < m_image->numcomps; ++c)
+            prov_prec = std::max(prov_prec, m_image->comps[c].prec);
+        ImageSpec provspec(w, h, int(m_image->numcomps),
+                           prov_prec <= 8 ? TypeDesc::UINT8 : TypeDesc::UINT16);
+        provspec.full_width  = m_image->x1;
+        provspec.full_height = m_image->y1;
+        if (!check_open(provspec,
+                        { 0, std::numeric_limits<int>::max(), 0,
+                          std::numeric_limits<int>::max(), 0, 1, 0, 16384 })) {
+            close();
+            return false;
+        }
+
+        // Guard against decompression bombs / corrupt headers: a tiny
+        // codestream claiming a multi-gigabyte image, which opj_decode
+        // would then hang and allocate gigabytes trying to produce.
+        imagesize_t filesize = ioproxy() ? ioproxy()->size() : 0;
+        if (!check_compression_ratio(provspec, filesize)) {
+            close();
+            return false;
+        }
+
+        // Every tile needs at least one tile-part (a 14-byte SOT+SOD).
+        if (opj_codestream_info_v2_t* cinfo = opj_get_cstr_info(m_codec)) {
+            uint64_t min_bytes = uint64_t(cinfo->tw) * uint64_t(cinfo->th) * 14;
+            opj_destroy_cstr_info(&cinfo);
+            if (filesize && min_bytes > filesize) {
+                errorfmt(
+                    "{} header's tile layout needs at least {} bytes, but the file is only {} bytes; probably a corrupt or malicious header",
+                    format_name(), min_bytes, filesize);
+                close();
+                return false;
+            }
+        }
+    }
+
+    if (!opj_decode(m_codec, m_stream, m_image) || has_error()) {
+        if (!has_error())
+            errorfmt("Could not decode Jpeg2000 data");
+        close();
+        return false;
+    }
+    destroy_decompressor();
+    destroy_stream();
+
+    // we support only one, three or four components in image (final only
+    // after decode, since palette expansion can change it)
     const int channelCount = m_image->numcomps;
     if (channelCount != 1 && channelCount != 3 && channelCount != 4) {
         errorfmt(
@@ -563,11 +830,33 @@ Jpeg2000Input::open(const std::string& name, ImageSpec& p_spec)
         return false;
     }
 
+    // The JPEG2000 canvas (x0,y0)-(x1,y1) is the authoritative image size.
+    // Each component samples that canvas at its own subsampling factor.
+    const unsigned int canvas_w = (m_image->x1 > m_image->x0)
+                                      ? m_image->x1 - m_image->x0
+                                      : 0;
+    const unsigned int canvas_h = (m_image->y1 > m_image->y0)
+                                      ? m_image->y1 - m_image->y0
+                                      : 0;
     for (int c = 0; c < channelCount; ++c) {
         const opj_image_comp_t& comp(m_image->comps[c]);
         if (!comp.data) {
             errorfmt("Could not read Jpeg2000 component, no channel data {}",
                      c);
+            close();
+            return false;
+        }
+        // Reject corrupt files whose component geometry is inconsistent with
+        // the image canvas. A subsampling factor must be nonzero and cannot
+        // exceed the canvas (a step larger than the whole image is not a real
+        // image); such values otherwise inflate the derived ImageSpec far
+        // beyond the actual canvas and lead to out-of-bounds reads of the
+        // decoded component data.
+        if (comp.dx == 0 || comp.dy == 0 || comp.dx > canvas_w
+            || comp.dy > canvas_h) {
+            errorfmt(
+                "Invalid Jpeg2000 component {} subsampling {}x{} for {}x{} image",
+                c, comp.dx, comp.dy, canvas_w, canvas_h);
             close();
             return false;
         }
@@ -577,7 +866,6 @@ Jpeg2000Input::open(const std::string& name, ImageSpec& p_spec)
     ROI datawindow;
     m_bpp.clear();
     m_bpp.reserve(channelCount);
-    std::vector<TypeDesc> chantypes(channelCount, TypeDesc::UINT8);
     for (int i = 0; i < channelCount; i++) {
         const opj_image_comp_t& comp(m_image->comps[i]);
         m_bpp.push_back(comp.prec);
@@ -585,17 +873,7 @@ Jpeg2000Input::open(const std::string& name, ImageSpec& p_spec)
         ROI roichan(comp.x0, comp.x0 + comp.w * comp.dx, comp.y0,
                     comp.y0 + comp.h * comp.dy);
         datawindow = roi_union(datawindow, roichan);
-        // std::cout << "  chan " << i << "\n";
-        // std::cout << "     dx=" << comp.dx << " dy=" << comp.dy
-        //           << " x0=" << comp.x0 << " y0=" << comp.y0
-        //           << " w=" << comp.w << " h=" << comp.h
-        //           << " prec=" << comp.prec << " bpp=" << comp.bpp << "\n";
-        // std::cout << "     sgnd=" << comp.sgnd << " resno_decoded=" << comp.resno_decoded << " factor=" << comp.factor << "\n";
-        // std::cout << "     roichan=" << roichan << "\n";
     }
-    // std::cout << "overall x0=" << m_image->x0 << " y0=" << m_image->y0
-    //           << " x1=" << m_image->x1 << " y1=" << m_image->y1 << "\n";
-    // std::cout << "color_space=" << m_image->color_space << "\n";
     TypeDesc format = (maxPrecision <= 8) ? TypeDesc::UINT8 : TypeDesc::UINT16;
     m_spec   = ImageSpec(datawindow.width(), datawindow.height(), channelCount,
                          format);
@@ -606,8 +884,16 @@ Jpeg2000Input::open(const std::string& name, ImageSpec& p_spec)
     m_spec.full_width  = m_image->x1;
     m_spec.full_height = m_image->y1;
 
+    // Validation of resolution, now authoritative with the final channel count
+    if (!check_open(m_spec,
+                    { 0, std::numeric_limits<int>::max(), 0,
+                      std::numeric_limits<int>::max(), 0, 1, 0, 16384 })) {
+        close();
+        return false;
+    }
+
     m_spec.attribute("oiio:BitsPerSample", maxPrecision);
-    m_spec.set_colorspace("sRGB");
+    m_spec.set_colorspace("srgb_rec709_scene");
 
     if (m_image->icc_profile_len && m_image->icc_profile_buf) {
         m_spec.attribute("ICCProfile",
@@ -621,6 +907,7 @@ Jpeg2000Input::open(const std::string& name, ImageSpec& p_spec)
         if (!ok && OIIO::get_int_attribute("imageinput:strict")) {
             errorfmt("Possible corrupt file, could not decode ICC profile: {}\n",
                      errormsg);
+            close();
             return false;
         }
     }
@@ -651,21 +938,31 @@ Jpeg2000Input::read_native_scanline(int subimage, int miplevel, int y, int z,
     lock_guard lock(*this);
     if (!seek_subimage(subimage, miplevel))
         return false;
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height)
+        return false;  // out of range scanline
 
 #ifdef USE_OPENJPH
     if (ojph_reader) {
-        if (!ojph_image_read)
-            ojph_read_image();
-        unsigned char* start
-            = &m_buf[buffer_bpp * (y * m_spec.width * m_spec.nchannels)];
-        memcpy(data, start, buffer_bpp * m_spec.width * m_spec.nchannels);
+        if (!ojph_image_read && !ojph_read_image())
+            return false;
+        // The whole image is buffered up front, so a failed or short decode
+        // must not be copied out of regardless.
+        const int64_t scanline_size = int64_t(buffer_bpp) * m_spec.width
+                                      * m_spec.nchannels;
+        const int64_t offset        = scanline_size * y;
+        if (y < 0 || offset < 0
+            || offset + scanline_size > int64_t(m_buf.size())) {
+            errorfmt("Scanline {} is outside the decoded HTJ2K image", y);
+            return false;
+        }
+        memcpy(data, &m_buf[offset], scanline_size);
     } else {
 #endif  // USE_OPENJPH
 
         if (m_spec.format == TypeDesc::UINT8)
-            read_scanline<uint8_t>(y, z, data);
+            copy_scanline<uint8_t>(y, z, data);
         else
-            read_scanline<uint16_t>(y, z, data);
+            copy_scanline<uint16_t>(y, z, data);
 #ifdef USE_OPENJPH
     }
 #endif
@@ -750,7 +1047,7 @@ Jpeg2000Input::destroy_decompressor()
 
 template<typename T>
 void
-Jpeg2000Input::read_scanline(int y, int /*z*/, void* data)
+Jpeg2000Input::copy_scanline(int y, int /*z*/, void* data)
 {
     T* scanline = static_cast<T*>(data);
     int nc      = m_spec.nchannels;
@@ -758,15 +1055,25 @@ Jpeg2000Input::read_scanline(int y, int /*z*/, void* data)
     int bits = sizeof(T) * 8;
     for (int c = 0; c < nc; ++c) {
         const opj_image_comp_t& comp(m_image->comps[c]);
-        int chan_ybegin = comp.y0, chan_yend = comp.y0 + comp.h * comp.dy;
-        int chan_xend = comp.w * comp.dx;
-        int yoff      = (y - comp.y0) / comp.dy;
+        // The decoded component data is a comp.w x comp.h array of samples,
+        // possibly subsampled by comp.dx/comp.dy relative to the full image.
+        // A malformed file can have component geometry that doesn't match the
+        // image spec, so bounds-check every access against the actual array
+        // rather than trusting the dimensions to line up.
+        if (!comp.data || comp.dx == 0 || comp.dy == 0) {
+            for (int x = 0; x < m_spec.width; ++x)
+                scanline[x * nc + c] = T(0);
+            continue;
+        }
+        int comp_row = (y - int(comp.y0)) / int(comp.dy);
         for (int x = 0; x < m_spec.width; ++x) {
-            if (yoff < chan_ybegin || yoff >= chan_yend || x > chan_xend) {
+            int comp_col = x / int(comp.dx);
+            if (comp_row < 0 || comp_row >= int(comp.h) || comp_col < 0
+                || comp_col >= int(comp.w)) {
                 // Outside the window of this channel
                 scanline[x * nc + c] = T(0);
             } else {
-                unsigned int val = comp.data[yoff * comp.w + x / comp.dx];
+                unsigned int val = comp.data[comp_row * comp.w + comp_col];
                 if (comp.sgnd)
                     val += (1 << (bits / 2 - 1));
                 scanline[x * nc + c] = (T)bit_range_convert(val, comp.prec,
@@ -774,7 +1081,7 @@ Jpeg2000Input::read_scanline(int y, int /*z*/, void* data)
             }
         }
     }
-    if (m_image->color_space == OPJ_CLRSPC_SYCC)
+    if (m_image->color_space == OPJ_CLRSPC_SYCC && nc >= 3)
         yuv_to_rgb(scanline);
 }
 

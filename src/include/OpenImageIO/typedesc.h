@@ -21,10 +21,14 @@
 #include <cstddef>
 #include <iostream>
 #include <limits>
+#include <string>
+#include <string_view>
+#include <type_traits>
 
 #include <OpenImageIO/dassert.h>
 #include <OpenImageIO/export.h>
 #include <OpenImageIO/oiioversion.h>
+#include <OpenImageIO/span.h>
 #include <OpenImageIO/string_view.h>
 #include <OpenImageIO/strutil.h>
 
@@ -34,7 +38,7 @@
 
 
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
 
 /////////////////////////////////////////////////////////////////////////////
 /// A TypeDesc describes simple data types.
@@ -338,6 +342,20 @@ struct OIIO_UTIL_API TypeDesc {
     static BASETYPE basetype_merge(TypeDesc a, TypeDesc b, TypeDesc c) {
         return basetype_merge(basetype_merge(a, b), c);
     }
+    /// Merge the basetype of a contiguous span of TypeDesc's
+    static BASETYPE basetype_merge(cspan<TypeDesc> types) {
+        TypeDesc merged_type;
+        for (auto t : types)
+            merged_type = basetype_merge(merged_type, t);
+        return BASETYPE(merged_type.basetype);
+    }
+    /// Are all of the types in a contiguous span exactly the same?
+    static bool all_types_equal(cspan<TypeDesc> types) {
+        bool r = true;
+        for (size_t i = 1, e = types.size(); i < e; ++i)
+            r &= (types[i] == types[0]);
+        return r;
+    }
 };
 
 // Validate that TypeDesc can be used directly as POD in a C interface.
@@ -385,6 +403,7 @@ inline constexpr TypeDesc TypeHalf (TypeDesc::HALF);
 inline constexpr TypeDesc TypeTimeCode (TypeDesc::UINT, TypeDesc::SCALAR, TypeDesc::TIMECODE, 2);
 inline constexpr TypeDesc TypeKeyCode (TypeDesc::INT, TypeDesc::SCALAR, TypeDesc::KEYCODE, 7);
 inline constexpr TypeDesc TypeRational(TypeDesc::INT, TypeDesc::VEC2, TypeDesc::RATIONAL);
+inline constexpr TypeDesc TypeURational(TypeDesc::UINT, TypeDesc::VEC2, TypeDesc::RATIONAL);
 inline constexpr TypeDesc TypePointer(TypeDesc::PTR);
 inline constexpr TypeDesc TypeUstringhash(TypeDesc::USTRINGHASH);
 
@@ -409,7 +428,7 @@ template<> struct BaseTypeFromC<uint64_t> { static constexpr TypeDesc::BASETYPE 
 template<> struct BaseTypeFromC<const uint64_t> { static constexpr TypeDesc::BASETYPE value = TypeDesc::UINT64; };
 template<> struct BaseTypeFromC<int64_t> { static constexpr TypeDesc::BASETYPE value = TypeDesc::INT64; };
 template<> struct BaseTypeFromC<const int64_t> { static constexpr TypeDesc::BASETYPE value = TypeDesc::INT64; };
-#if defined(__GNUC__) && __WORDSIZE == 64 && !(defined(__APPLE__) && defined(__MACH__))
+#if defined(__GNUC__) && (ULONG_MAX == 0xffffffffffffffff) && !(defined(__APPLE__) && defined(__MACH__)) && !defined(__OpenBSD__) || defined(__NetBSD__)
 // Some platforms consider int64_t and long long to be different types, even
 // though they are actually the same size.
 static_assert(!std::is_same_v<unsigned long long, uint64_t>);
@@ -430,11 +449,11 @@ template<> struct BaseTypeFromC<const double> { static constexpr TypeDesc::BASET
 template<> struct BaseTypeFromC<char*> { static constexpr TypeDesc::BASETYPE value = TypeDesc::STRING; };
 template<> struct BaseTypeFromC<const char*> { static constexpr TypeDesc::BASETYPE value = TypeDesc::STRING; };
 template<> struct BaseTypeFromC<const char* const> { static constexpr TypeDesc::BASETYPE value = TypeDesc::STRING; };
+template<> struct BaseTypeFromC<char* const> { static constexpr TypeDesc::BASETYPE value = TypeDesc::STRING; };
 template<> struct BaseTypeFromC<std::string> { static constexpr TypeDesc::BASETYPE value = TypeDesc::STRING; };
 template<> struct BaseTypeFromC<const std::string> { static constexpr TypeDesc::BASETYPE value = TypeDesc::STRING; };
 template<> struct BaseTypeFromC<string_view> { static constexpr TypeDesc::BASETYPE value = TypeDesc::STRING; };
 template<> struct BaseTypeFromC<const string_view> { static constexpr TypeDesc::BASETYPE value = TypeDesc::STRING; };
-class ustring;
 template<> struct BaseTypeFromC<ustring> { static constexpr TypeDesc::BASETYPE value = TypeDesc::STRING; };
 template<> struct BaseTypeFromC<const ustring> { static constexpr TypeDesc::BASETYPE value = TypeDesc::STRING; };
 template<size_t S> struct BaseTypeFromC<char[S]> { static constexpr TypeDesc::BASETYPE value = TypeDesc::STRING; };
@@ -442,6 +461,21 @@ template<size_t S> struct BaseTypeFromC<const char[S]> { static constexpr TypeDe
 template<typename P> struct BaseTypeFromC<P*> { static constexpr TypeDesc::BASETYPE value = TypeDesc::PTR; };
 template<typename P> struct BaseTypeFromC<const P*> { static constexpr TypeDesc::BASETYPE value = TypeDesc::PTR; };
 template<typename P> struct BaseTypeFromC<const P* const> { static constexpr TypeDesc::BASETYPE value = TypeDesc::PTR; };
+template<typename P> struct BaseTypeFromC<P* const> { static constexpr TypeDesc::BASETYPE value = TypeDesc::PTR; };
+
+namespace pvt {
+// Typed spans of string data must hold `char*` or `ustring` (which has the
+// same representation), but BaseTypeFromC also maps `std::string` and
+// `string_view` to STRING, so reject those explicitly.
+template<typename T> constexpr void check_attrib_span_string_type()
+{
+    using U = std::remove_cv_t<T>;
+    static_assert(!std::is_same_v<U, std::string>
+                      && !std::is_same_v<U, string_view>
+                      && !std::is_same_v<U, std::string_view>,
+                  "spans of string data must hold char* or ustring");
+}
+}  // namespace pvt
 
 /// `BaseTypeFromC_v<T>` is shorthand for `BaseTypeFromC<T>::value()`.
 template<typename T>
@@ -496,8 +530,6 @@ template<> struct TypeDescFromC<Imath::Box3i> { static const constexpr TypeDesc 
 /// `TypeDescFromC_v<T>` is shorthand for `TypeDescFromC<T>::value()`.
 template<typename T>
 constexpr TypeDesc TypeDescFromC_v = TypeDescFromC<std::remove_cv_t<T>>::value();
-
-class ustringhash;  // forward declaration
 
 
 
@@ -594,27 +626,102 @@ tostring(TypeDesc type, const void* data, const tostring_formatting& fmt = {});
 /// * If dsttype is int32 or uint32: other integer types will do their best
 ///   (caveat emptor if you mix signed/unsigned). Also a source string will
 ///   convert to int if and only if its characters form a valid integer.
-/// * If dsttype is float: inteegers and other float types will do
+/// * If dsttype is float: integers and other float types will do
 ///   their best conversion; strings will convert if and only if their
 ///   characters form a valid float number.
 OIIO_UTIL_API bool
 convert_type(TypeDesc srctype, const void* src,
              TypeDesc dsttype, void* dst, int n = 1);
 
+/// A version of `convert_type()` taking spans of bytes for the source and
+/// destination. The conversion rules are the same as for the pointer-based
+/// version above. It returns false, without writing to `dst`, if `src` is
+/// smaller than `n` values of `srctype` or `dst` is smaller than `n` values
+/// of `dsttype`.
+OIIO_UTIL_API bool
+convert_type(TypeDesc srctype, cspan<std::byte> src,
+             TypeDesc dsttype, span<std::byte> dst, int n = 1);
 
+/// A convenience version of `convert_type()` taking typed spans for the
+/// source and destination. The element types `S` and `D` must match the
+/// basetypes of `srctype` and `dsttype`.
+template<typename S, typename D>
+inline bool
+convert_type(TypeDesc srctype, cspan<S> src,
+             TypeDesc dsttype, span<D> dst, int n = 1)
+{
+    pvt::check_attrib_span_string_type<S>();
+    pvt::check_attrib_span_string_type<D>();
+    OIIO_DASSERT(BaseTypeFromC_v<S> == srctype.basetype
+                 && BaseTypeFromC_v<D> == dsttype.basetype);
+    return convert_type(srctype, as_bytes(src), dsttype,
+                        as_writable_bytes(dst), n);
+}
+
+
+OIIO_NAMESPACE_3_1_END
+
+
+// Compatibility
+OIIO_NAMESPACE_BEGIN
+#ifndef OIIO_DOXYGEN
+using v3_1::tostring_formatting;
+using v3_1::tostring;
+using v3_1::convert_type;
+using v3_1::BaseTypeFromC;
+using v3_1::BaseTypeFromC_v;
+using v3_1::TypeDescFromC;
+using v3_1::TypeDescFromC_v;
+using v3_1::CType;
+
+using v3_1::TypeUnknown;
+using v3_1::TypeFloat;
+using v3_1::TypeColor;
+using v3_1::TypePoint;
+using v3_1::TypeVector;
+using v3_1::TypeNormal;
+using v3_1::TypeMatrix33;
+using v3_1::TypeMatrix44;
+using v3_1::TypeMatrix;
+using v3_1::TypeFloat2;
+using v3_1::TypeVector2;
+using v3_1::TypeFloat4;
+using v3_1::TypeVector4;
+using v3_1::TypeString;
+using v3_1::TypeInt;
+using v3_1::TypeUInt;
+using v3_1::TypeInt32;
+using v3_1::TypeUInt32;
+using v3_1::TypeInt16;
+using v3_1::TypeUInt16;
+using v3_1::TypeInt8;
+using v3_1::TypeUInt8;
+using v3_1::TypeInt64;
+using v3_1::TypeUInt64;
+using v3_1::TypeVector2i;
+using v3_1::TypeVector3i;
+using v3_1::TypeBox2;
+using v3_1::TypeBox3;
+using v3_1::TypeBox2i;
+using v3_1::TypeBox3i;
+using v3_1::TypeHalf;
+using v3_1::TypeTimeCode;
+using v3_1::TypeKeyCode;
+using v3_1::TypeRational;
+using v3_1::TypeURational;
+using v3_1::TypePointer;
+using v3_1::TypeUstringhash;
+#endif
 OIIO_NAMESPACE_END
 
 
 
 // Supply a fmtlib compatible custom formatter for TypeDesc.
 #if FMT_VERSION >= 100000
-FMT_BEGIN_NAMESPACE
-template<> struct formatter<OIIO::TypeDesc> : ostream_formatter {};
-FMT_END_NAMESPACE
+template<> struct fmt::formatter<OIIO::TypeDesc> : ostream_formatter {};
 #else
-FMT_BEGIN_NAMESPACE
 template <>
-struct formatter<OIIO::TypeDesc> {
+struct fmt::formatter<OIIO::TypeDesc> {
     // Parses format specification
     // C++14: constexpr auto parse(format_parse_context& ctx) const {
     auto parse(format_parse_context &ctx) -> decltype(ctx.begin()) // c++11
@@ -633,12 +740,11 @@ struct formatter<OIIO::TypeDesc> {
     }
 
     template <typename FormatContext>
-    auto format(const OIIO::TypeDesc& t, FormatContext& ctx) OIIO_FMT_CUSTOM_FORMATTER_CONST
+    auto format(const OIIO::TypeDesc& t, FormatContext& ctx) const
     {
         // C++14:   auto format(const OIIO::TypeDesc& p, FormatContext& ctx) const {
         // ctx.out() is an output iterator to write to.
         return format_to(ctx.out(), "{}", t.c_str());
     }
 };
-FMT_END_NAMESPACE
 #endif

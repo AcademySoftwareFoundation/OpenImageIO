@@ -26,14 +26,10 @@ public:
               OpenMode mode) override;
     bool write_scanline(int y, int z, TypeDesc format, const void* data,
                         stride_t xstride) override;
-    bool write_tile(int x, int y, int z, TypeDesc format, const void* data,
-                    stride_t xstride, stride_t ystride,
-                    stride_t zstride) override;
     bool close() override;
 
 private:
     std::vector<unsigned char> scratch;
-    std::vector<unsigned char> m_tilebuffer;
 
     void init(void) { ioproxy_clear(); }
 
@@ -204,7 +200,7 @@ bool
 HdrOutput::open(const std::string& name, const ImageSpec& newspec,
                 OpenMode mode)
 {
-    if (!check_open(mode, newspec, { 0, 1 << 20, 0, 1 << 20, 0, 1, 0, 3 },
+    if (!check_open(mode, newspec, { 0, 1 << 30, 0, 1 << 30, 0, 1, 0, 3 },
                     uint64_t(OpenChecks::Disallow1or2Channel)))
         return false;
 
@@ -226,33 +222,21 @@ HdrOutput::open(const std::string& name, const ImageSpec& newspec,
     if (!iowritefmt("-Y {} +X {}\n", m_spec.height, m_spec.width))
         return false;
 
-    // If user asked for tiles -- which this format doesn't support, emulate
-    // it by buffering the whole image.
-    if (m_spec.tile_width && m_spec.tile_height)
-        m_tilebuffer.resize(m_spec.image_bytes());
-
     return true;
 }
 
 
 
 bool
-HdrOutput::write_scanline(int /*y*/, int /*z*/, TypeDesc format,
-                          const void* data, stride_t xstride)
+HdrOutput::write_scanline(int y, int /*z*/, TypeDesc format, const void* data,
+                          stride_t xstride)
 {
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Attempt to write out-of-range scanline {}", y);
+        return false;
+    }
     data = to_native_scanline(format, data, xstride, scratch);
     return RGBE_WritePixels_RLE((float*)data, m_spec.width, 1);
-}
-
-
-
-bool
-HdrOutput::write_tile(int x, int y, int z, TypeDesc format, const void* data,
-                      stride_t xstride, stride_t ystride, stride_t zstride)
-{
-    // Emulate tiles by buffering the whole image
-    return copy_tile_to_image_buffer(x, y, z, format, data, xstride, ystride,
-                                     zstride, &m_tilebuffer[0]);
 }
 
 
@@ -265,18 +249,9 @@ HdrOutput::close()
         return true;
     }
 
-    bool ok = true;
-    if (m_spec.tile_width) {
-        // We've been emulating tiles; now dump as scanlines.
-        OIIO_ASSERT(m_tilebuffer.size());
-        ok &= write_scanlines(m_spec.y, m_spec.y + m_spec.height, 0,
-                              m_spec.format, &m_tilebuffer[0]);
-        std::vector<unsigned char>().swap(m_tilebuffer);
-    }
-
     init();
 
-    return ok;
+    return true;
 }
 
 OIIO_PLUGIN_NAMESPACE_END

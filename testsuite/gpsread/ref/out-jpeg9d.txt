@@ -7,6 +7,9 @@ Reading ../oiio-images/tahoe-gps.jpg
     Orientation: 1 (normal)
     ResolutionUnit: "none"
     Software: "title;va"
+    thumbnail_height: 240
+    thumbnail_nchannels: 3
+    thumbnail_width: 320
     XResolution: 72
     YResolution: 72
     Exif:ColorSpace: 1
@@ -29,7 +32,7 @@ Reading ../oiio-images/tahoe-gps.jpg
     GPS:TimeStamp: 17, 56, 33
     GPS:VersionID: 2, 2, 0, 0
     jpeg:subsampling: "4:2:0"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"
 Reading tahoe-gps.jpg
 tahoe-gps.jpg        : 2048 x 1536, 3 channel, uint8 jpeg
     SHA-1: A74C7DF2B01825DCB6881407AE77C11DC56AB741
@@ -58,4 +61,4 @@ tahoe-gps.jpg        : 2048 x 1536, 3 channel, uint8 jpeg
     GPS:TimeStamp: 17, 56, 33
     GPS:VersionID: 2, 2, 0, 0
     jpeg:subsampling: "4:2:0"
-    oiio:ColorSpace: "sRGB"
+    oiio:ColorSpace: "srgb_rec709_scene"

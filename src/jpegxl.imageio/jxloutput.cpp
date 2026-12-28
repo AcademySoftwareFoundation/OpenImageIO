@@ -103,6 +103,10 @@ JxlOutput::open(const std::string& name, const ImageSpec& newspec,
                     { 0, 1073741823, 0, 1073741823, 0, 1, 0, 4099 }))
         return false;
 
+    // Pixels are buffered until close(), which checks that the buffer holds
+    // a whole image, so drop any left from a previous file.
+    m_scanbuffer.clear();
+
     DBG std::cout << "m_filename = " << m_filename << "\n";
 
     ioproxy_retrieve_from_config(m_spec);
@@ -228,9 +232,9 @@ JxlOutput::open(const std::string& name, const ImageSpec& newspec,
                 lossless = true;
             } else {
                 m_basic_info.uses_original_profile = JXL_FALSE;
-                JxlEncoderSetFrameDistance(
-                    m_frame_settings,
-                    1.0f / static_cast<float>(compqual.second));
+                const float distance = JxlEncoderDistanceFromQuality(
+                    compqual.second);
+                JxlEncoderSetFrameDistance(m_frame_settings, distance);
                 JxlEncoderSetFrameLossless(m_frame_settings, JXL_FALSE);
             }
         } else {  // default to lossless
@@ -317,6 +321,12 @@ JxlOutput::write_scanlines(int ybegin, int yend, int z, TypeDesc format,
 {
     DBG std::cout << "JxlOutput::write_scanlines(ybegin = " << ybegin
                   << ", yend = " << yend << ", ...)\n";
+    if (ybegin < m_spec.y || yend > m_spec.y + m_spec.height
+        || ybegin >= yend) {
+        errorfmt("Attempt to write out-of-range scanlines {}-{} to {}", ybegin,
+                 yend, m_filename);
+        return false;
+    }
 
     stride_t zstride = AutoStride;
     m_spec.auto_stride(xstride, ystride, zstride, format, m_spec.nchannels,
@@ -538,6 +548,73 @@ JxlOutput::save_image(const void* data)
         return false;
     }
 
+    bool wrote_colorspace = false;
+
+    // Write the ICC profile, if available
+    std::vector<uint8_t> icc_profile = get_colorspace_icc_profile(m_spec);
+    if (icc_profile.size()) {
+        if (JXL_ENC_SUCCESS
+            != JxlEncoderSetICCProfile(m_encoder.get(), icc_profile.data(),
+                                       icc_profile.size())) {
+            errorfmt("JxlEncoderSetICCProfile failed\n");
+        } else {
+            wrote_colorspace = true;
+        }
+    }
+
+    // Write CICP
+    cspan<int> cicp = get_colorspace_cicp(m_spec, !wrote_colorspace);
+    if (!cicp.empty()) {
+        // JXL only has a subset of CICP, only write if supported. Custom
+        // primaries and white point are not currently used but could help
+        // support more CICP codes.
+        JxlColorEncoding color_encoding {};
+        color_encoding.primaries = JxlPrimaries(cicp[0]);
+        // CICP primaries 11 and 12 both represent P3, but with different white points.
+        if (cicp[0] == 11) {
+            color_encoding.white_point = JXL_WHITE_POINT_DCI;
+        }
+        // JxlPrimaries enum only covers P3 primaries as value 11 and not 12.
+        else if (cicp[0] == 12) {
+            color_encoding.primaries   = JXL_PRIMARIES_P3;
+            color_encoding.white_point = JXL_WHITE_POINT_D65;
+        } else {
+            color_encoding.white_point = JXL_WHITE_POINT_D65;
+        }
+        color_encoding.transfer_function = JxlTransferFunction(cicp[1]);
+        color_encoding.color_space       = JXL_COLOR_SPACE_RGB;
+
+        bool supported_primaries = false;
+        bool supported_transfer  = false;
+
+        switch (color_encoding.primaries) {
+        case JXL_PRIMARIES_SRGB:
+        case JXL_PRIMARIES_2100:
+        case JXL_PRIMARIES_P3: supported_primaries = true; break;
+        case JXL_PRIMARIES_CUSTOM:  // Not an actual CICP code in JXL
+            break;
+        }
+
+        switch (color_encoding.transfer_function) {
+        case JXL_TRANSFER_FUNCTION_709:
+        case JXL_TRANSFER_FUNCTION_UNKNOWN:
+        case JXL_TRANSFER_FUNCTION_LINEAR:
+        case JXL_TRANSFER_FUNCTION_SRGB:
+        case JXL_TRANSFER_FUNCTION_PQ:
+        case JXL_TRANSFER_FUNCTION_DCI:
+        case JXL_TRANSFER_FUNCTION_HLG: supported_transfer = true; break;
+        case JXL_TRANSFER_FUNCTION_GAMMA:  // Not an actual CICP code
+            break;
+        }
+
+        if (supported_primaries && supported_transfer) {
+            if (JXL_ENC_SUCCESS
+                != JxlEncoderSetColorEncoding(m_encoder.get(),
+                                              &color_encoding)) {
+                errorfmt("JxlEncoderSetColorEncoding failed\n");
+            }
+        }
+    }
 
     // No more image frames nor metadata boxes to add
     DBG std::cout << "calling JxlEncoderCloseInput()\n";
@@ -562,7 +639,8 @@ JxlOutput::save_image(const void* data)
     }
     compressed.resize(next_out - compressed.data());
     if (result != JXL_ENC_SUCCESS) {
-        DBG std::cout << "JxlEncoderProcessOutput failed.\n";
+        errorfmt("JxlEncoderProcessOutput failed with error {}",
+                 (int)JxlEncoderGetError(m_encoder.get()));
         return false;
     }
 
@@ -599,8 +677,15 @@ JxlOutput::close()
         std::vector<unsigned char>().swap(m_tilebuffer);
     }
 
-    //save_image();
-    save_image(m_scanbuffer.data());
+    if (m_scanbuffer.size() < m_spec.image_bytes()) {
+        // save_image() hands libjxl the whole image, so a short buffer would
+        // read past its end, and an empty one would pass a null pointer.
+        errorfmt("Called close() with only {} of {} bytes of pixel data",
+                 m_scanbuffer.size(), m_spec.image_bytes());
+        ok = false;
+    } else {
+        ok &= save_image(m_scanbuffer.data());
+    }
 
     init();
     return ok;

@@ -21,7 +21,7 @@
 #include "imageio_pvt.h"
 
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
 
 
 template<typename DSTTYPE>
@@ -63,7 +63,7 @@ ImageBufAlgo::channels(ImageBuf& dst, const ImageBuf& src, int nchannels,
         return ok;
     }
 
-    pvt::LoggedTimer logtime("IBA::channels");
+    OIIO::pvt::LoggedTimer logtime("IBA::channels");
     // Not intended to create 0-channel images.
     if (nchannels <= 0) {
         dst.errorfmt("{}-channel images not supported", nchannels);
@@ -90,9 +90,8 @@ ImageBufAlgo::channels(ImageBuf& dst, const ImageBuf& src, int nchannels,
     bool inorder = true;
     for (int c = 0; c < nchannels; ++c) {
         inorder &= (channelorder[c] == c);
-        if (std::ssize(newchannelnames) > c && newchannelnames[c].size()
-            && c < int(src.spec().channelnames.size()))
-            inorder &= (newchannelnames[c] == src.spec().channelnames[c]);
+        if (std::ssize(newchannelnames) > c && newchannelnames[c].size())
+            inorder &= (newchannelnames[c] == src.spec().channel_name(c));
     }
     if (nchannels == src.spec().nchannels && inorder) {
         return dst.copy(src);
@@ -105,37 +104,40 @@ ImageBufAlgo::channels(ImageBuf& dst, const ImageBuf& src, int nchannels,
     newspec.channelformats.clear();
     newspec.alpha_channel = -1;
     newspec.z_channel     = -1;
-    bool all_same_type    = true;
+    std::vector<std::string> names;
+    names.reserve(nchannels);
     for (int c = 0; c < nchannels; ++c) {
-        int csrc = channelorder[c];
+        int csrc         = channelorder[c];
+        string_view name = newspec.channel_name(c);
         // If the user gave an explicit name for this channel, use it...
         if (std::ssize(newchannelnames) > c && newchannelnames[c].size())
-            newspec.channelnames[c] = newchannelnames[c];
+            name = newchannelnames[c];
         // otherwise, if shuffle_channel_names, use the channel name of
         // the src channel we're using (otherwise stick to the default name)
         else if (shuffle_channel_names && csrc >= 0
                  && csrc < src.spec().nchannels)
-            newspec.channelnames[c] = src.spec().channelnames[csrc];
+            name = src.spec().channel_name(csrc);
         // otherwise, use the name of the source in that slot
         else if (csrc >= 0 && csrc < src.spec().nchannels) {
-            newspec.channelnames[c] = src.spec().channelnames[csrc];
+            name = src.spec().channel_name(csrc);
         }
+        names.emplace_back(name);
         TypeDesc type = src.spec().channelformat(csrc);
         newspec.channelformats.push_back(type);
-        if (type != newspec.channelformats.front())
-            all_same_type = false;
         // Use the names (or designation of the src image, if
         // shuffle_channel_names is true) to deduce the alpha and z channels.
         if ((shuffle_channel_names && csrc == src.spec().alpha_channel)
-            || Strutil::iequals(newspec.channelnames[c], "A")
-            || Strutil::iequals(newspec.channelnames[c], "alpha"))
+            || Strutil::iequals(name, "A") || Strutil::iequals(name, "alpha"))
             newspec.alpha_channel = c;
         if ((shuffle_channel_names && csrc == src.spec().z_channel)
-            || Strutil::iequals(newspec.channelnames[c], "Z"))
+            || Strutil::iequals(name, "Z"))
             newspec.z_channel = c;
     }
-    if (all_same_type)                   // clear per-chan formats if
-        newspec.channelformats.clear();  // they're all the same
+    newspec.channelnames = std::move(names);
+    newspec.format       = TypeDesc::basetype_merge(newspec.channelformats);
+    // clear per-chan formats if they're all the same
+    if (TypeDesc::all_types_equal(newspec.channelformats))
+        newspec.channelformats.clear();
 
     // Update the image (realloc with the new spec)
     dst.reset(newspec);
@@ -228,7 +230,7 @@ bool
 ImageBufAlgo::channel_append(ImageBuf& dst, const ImageBuf& A,
                              const ImageBuf& B, ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::channel_append");
+    OIIO::pvt::LoggedTimer logtime("IBA::channel_append");
     // If the region is not defined, set it to the union of the valid
     // regions of the two source images.
     if (!roi.defined())
@@ -242,8 +244,9 @@ ImageBufAlgo::channel_append(ImageBuf& dst, const ImageBuf& A,
             TypeDesc::basetype_merge(A.spec().format, B.spec().format));
         // Append the channel descriptions
         dstspec.nchannels = A.spec().nchannels + B.spec().nchannels;
+        dstspec.channelnames.resize(A.spec().nchannels);
         for (int c = 0; c < B.spec().nchannels; ++c) {
-            std::string name = B.spec().channelnames[c];
+            std::string name(B.spec().channel_name(c));
             // It's a duplicate channel name. This will wreak havoc for
             // OpenEXR, so we need to choose a unique name.
             if (std::find(dstspec.channelnames.begin(),
@@ -294,4 +297,4 @@ ImageBufAlgo::channel_append(const ImageBuf& A, const ImageBuf& B, ROI roi,
 }
 
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

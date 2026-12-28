@@ -10,6 +10,7 @@
 #include <iostream>
 #include <memory>
 
+#include <tiffconf.h>
 #include <tiffio.h>
 #include <zlib.h>
 
@@ -41,12 +42,8 @@
 #    define OIIO_TIFFLIB_VERSION 40200
 #elif TIFFLIB_VERSION >= 20191103
 #    define OIIO_TIFFLIB_VERSION 40100
-#elif TIFFLIB_VERSION >= 20120922
-#    define OIIO_TIFFLIB_VERSION 40003
-#elif TIFFLIB_VERSION >= 20111221
-#    define OIIO_TIFFLIB_VERSION 40000
 #else
-#    error "libtiff 4.0.0 or later is required"
+#    error "libtiff 4.1.0 or later is required"
 #endif
 // clang-format on
 
@@ -109,6 +106,7 @@ private:
     int m_outputchans;             // Number of channels for the output
     bool m_convert_rgb_to_cmyk;
     bool m_bigtiff;  // force bigtiff
+    bool m_allow_half = false;
 
     // Initialize private members to pre-opened state
     void init(void)
@@ -123,6 +121,7 @@ private:
         m_outputchans         = 0;
         m_convert_rgb_to_cmyk = false;
         m_bigtiff             = false;
+        m_allow_half          = false;
         ioproxy_clear();
     }
 
@@ -138,20 +137,24 @@ private:
     }
 
     // Convert planar contiguous to planar separate data format
-    void contig_to_separate(int n, int nchans, const char* contig,
+    void contig_to_separate(size_t n, int nchans, const char* contig,
                             char* separate);
 
     // Convert RGB to CMYK.
-    void* convert_to_cmyk(int npixels, const void* data,
+    void* convert_to_cmyk(size_t npixels, const void* data,
                           std::vector<unsigned char>& cmyk);
 
     // Fix unusual bit depths
-    void fix_bitdepth(void* data, int nvals);
+    void fix_bitdepth(void* data, size_t nvals);
 
     // Add a parameter to the output
-    bool put_parameter(const std::string& name, TypeDesc type,
-                       const void* data);
+    bool put_parameter(const ParamValue& metadata);
     bool write_exif_data();
+
+    // Write the tags of the given tag set to a custom TIFF directory.
+    // Return the offset of the new directory, or 0 if it could not be
+    // done.
+    uint64_t write_extra_tag_directory(string_view tag_set_name);
 
     // Make our best guess about whether the spec is describing data that
     // is in true CMYK values.
@@ -283,10 +286,8 @@ OIIO_PLUGIN_EXPORTS_END
 
 
 #if OIIO_TIFFLIB_VERSION < 40500
-extern std::string&
-oiio_tiff_last_error();
-extern void
-oiio_tiff_set_error_handler();
+extern std::string& oiio_tiff_last_error();
+extern void oiio_tiff_set_error_handler();
 #endif
 
 
@@ -311,24 +312,23 @@ static std::pair<int, const char*> tiff_output_compressions[] = {
     //  { COMPRESSION_NEXT,          "next" },        // NeXT 2-bit RLE
     //  { COMPRESSION_CCITTRLEW,     "ccittrle2" },   // #1 w/ word alignment
     { COMPRESSION_PACKBITS, "packbits" },  // Macintosh RLE
-//  { COMPRESSION_THUNDERSCAN,   "thunderscan" }, // ThundeScan RLE
-//  { COMPRESSION_IT8CTPAD,      "IT8CTPAD" },    // IT8 CT w/ patting
-//  { COMPRESSION_IT8LW,         "IT8LW" },       // IT8 linework RLE
-//  { COMPRESSION_IT8MP,         "IT8MP" },       // IT8 monochrome picture
-//  { COMPRESSION_IT8BL,         "IT8BL" },       // IT8 binary line art
-//  { COMPRESSION_PIXARFILM,     "pixarfilm" },   // Pixar 10 bit LZW
-//  { COMPRESSION_PIXARLOG,      "pixarlog" },    // Pixar 11 bit ZIP
-//  { COMPRESSION_DCS,           "dcs" },         // Kodak DCS encoding
-//  { COMPRESSION_JBIG,          "isojbig" },     // ISO JBIG
-//  { COMPRESSION_SGILOG,        "sgilog" },      // SGI log luminance RLE
-//  { COMPRESSION_SGILOG24,      "sgilog24" },    // SGI log 24bit
-//  { COMPRESSION_JP2000,        "jp2000" },      // Leadtools JPEG2000
-#if defined(TIFF_VERSION_BIG) && OIIO_TIFFLIB_VERSION >= 40003
-// Others supported in more recent TIFF library versions.
-//  { COMPRESSION_T85,           "T85" },         // TIFF/FX T.85 JBIG
-//  { COMPRESSION_T43,           "T43" },         // TIFF/FX T.43 color layered JBIG
-//  { COMPRESSION_LZMA,          "lzma" },        // LZMA2
-#endif
+    //  { COMPRESSION_THUNDERSCAN,   "thunderscan" }, // ThundeScan RLE
+    //  { COMPRESSION_IT8CTPAD,      "IT8CTPAD" },    // IT8 CT w/ patting
+    //  { COMPRESSION_IT8LW,         "IT8LW" },       // IT8 linework RLE
+    //  { COMPRESSION_IT8MP,         "IT8MP" },       // IT8 monochrome picture
+    //  { COMPRESSION_IT8BL,         "IT8BL" },       // IT8 binary line art
+    //  { COMPRESSION_PIXARFILM,     "pixarfilm" },   // Pixar 10 bit LZW
+    //  { COMPRESSION_PIXARLOG,      "pixarlog" },    // Pixar 11 bit ZIP
+    //  { COMPRESSION_DCS,           "dcs" },         // Kodak DCS encoding
+    //  { COMPRESSION_JBIG,          "isojbig" },     // ISO JBIG
+    //  { COMPRESSION_SGILOG,        "sgilog" },      // SGI log luminance RLE
+    //  { COMPRESSION_SGILOG24,      "sgilog24" },    // SGI log 24bit
+    //  { COMPRESSION_JP2000,        "jp2000" },      // Leadtools JPEG2000
+    //  { COMPRESSION_T85,           "T85" },         // TIFF/FX T.85 JBIG
+    //  { COMPRESSION_T43,           "T43" },         // TIFF/FX T.43 color layered JBIG
+    //  { COMPRESSION_LZMA,          "lzma" },        // LZMA2
+    //  { COMPRESSION_ZSTD,          "zstd" },        // zstd
+    //  { COMPRESSION_WEBP,          "webp" },        // webp
 };
 
 static int
@@ -391,9 +391,6 @@ TIFFOutput::supports(string_view feature) const
     // Everything else, we either don't support or don't know about
     return false;
 }
-
-
-#define ICC_PROFILE_ATTR "ICCProfile"
 
 
 // Do all elements of vector d have value v?
@@ -469,7 +466,7 @@ TIFFOutput::open(const std::string& name, const ImageSpec& userspec,
     closetif();
 
     if (!check_open(mode, userspec,
-                    { 0, 1 << 20, 0, 1 << 20, 0, 1 << 16, 0, 1 << 16 }))
+                    { 0, 1 << 30, 0, 1 << 30, 0, 1 << 16, 0, 1 << 16 }))
         return false;
 
     // Check for things this format doesn't support
@@ -505,6 +502,13 @@ TIFFOutput::open(const std::string& name, const ImageSpec& userspec,
     m_bigtiff |= m_spec.image_bytes() > (4000LL * 1024LL * 1024LL);
     const char* openmode = m_bigtiff ? (mode == AppendSubimage ? "a8" : "w8")
                                      : (mode == AppendSubimage ? "a" : "w");
+
+    if (m_spec.format == TypeDesc::HALF) {
+        // Look for hints about whether half output is allowed
+        m_allow_half
+            = m_spec.get_int_attribute("tiff:half",
+                                       OIIO::get_int_attribute("tiff:half"));
+    }
 
     // Open the file
 #if OIIO_TIFFLIB_VERSION >= 40500
@@ -621,8 +625,7 @@ TIFFOutput::open(const std::string& name, const ImageSpec& userspec,
         // unless the "tiff:half" attribute is nonzero -- use the global
         // OIIO attribute, but override with a specific attribute for this
         // file.
-        if (m_spec.get_int_attribute("tiff:half",
-                                     OIIO::get_int_attribute("tiff:half"))) {
+        if (m_allow_half) {
             m_bitspersample = 16;
         } else {
             // Silently change requests for unsupported 'half' to 'float'
@@ -871,18 +874,14 @@ TIFFOutput::open(const std::string& name, const ImageSpec& userspec,
     }
 
     // Write ICC profile, if we have anything
-    const ParamValue* icc_profile_parameter = m_spec.find_attribute(
-        ICC_PROFILE_ATTR);
-    if (icc_profile_parameter != NULL) {
-        unsigned char* icc_profile
-            = (unsigned char*)icc_profile_parameter->data();
-        uint32_t length = icc_profile_parameter->type().size();
-        if (icc_profile && length)
-            TIFFSetField(m_tif, TIFFTAG_ICCPROFILE, length, icc_profile);
+    std::vector<uint8_t> icc_profile = get_colorspace_icc_profile(m_spec);
+    if (icc_profile.size()) {
+        uint32_t icc_profile_size = uint32_t(icc_profile.size());
+        TIFFSetField(m_tif, TIFFTAG_ICCPROFILE, icc_profile_size,
+                     icc_profile.data());
     }
 
-    if (equivalent_colorspace(m_spec.get_string_attribute("oiio:ColorSpace"),
-                              "sRGB"))
+    if (is_colorspace_srgb(m_spec, false))
         m_spec.attribute("Exif:ColorSpace", 1);
 
     // Deal with missing XResolution or YResolution, or a PixelAspectRatio
@@ -921,10 +920,18 @@ TIFFOutput::open(const std::string& name, const ImageSpec& userspec,
     }
 
     // Deal with all other params
-    for (size_t p = 0; p < m_spec.extra_attribs.size(); ++p)
-        put_parameter(m_spec.extra_attribs[p].name().string(),
-                      m_spec.extra_attribs[p].type(),
-                      m_spec.extra_attribs[p].data());
+    for (const auto& p : m_spec.extra_attribs)
+        put_parameter(p);
+
+    // Now that m_rowsperstrip has stopped moving -- put_parameter above
+    // honors a "tiff:RowsPerStrip" request -- say how many scanlines are in
+    // each of the strips we are about to write, so that
+    // ImageOutput::write_image can hand us whole strips. A value carried in
+    // from some other file says nothing about this one, so erase it either
+    // way.
+    m_spec.erase_attribute("oiio:RowsPerChunk");
+    if (!m_spec.tile_width && m_rowsperstrip > 1)
+        m_spec.attribute("oiio:RowsPerChunk", m_rowsperstrip);
 
     if (m_spec.get_int_attribute("tiff:write_iptc")) {
         // Enable IPTC block writing only if "tiff_write_iptc" hint is explicitly
@@ -933,8 +940,15 @@ TIFFOutput::open(const std::string& name, const ImageSpec& userspec,
         // Should we re-enable it by default in the future?
         std::vector<char> iptc;
         encode_iptc_iim(m_spec, iptc);
-        if (iptc.size()) {
-            TIFFSetField(m_tif, TIFFTAG_RICHTIFFIPTC, iptc.size(), &iptc[0]);
+        // The count is in units of the tag's type, which libtiff < 4.2
+        // defines as LONG and later versions as UNDEFINED. The reader
+        // handles only those two element widths.
+        const TIFFField* field = TIFFFieldWithTag(m_tif, TIFFTAG_RICHTIFFIPTC);
+        int width = field ? TIFFDataWidth(TIFFFieldDataType(field)) : 0;
+        if (iptc.size() && (width == 1 || width == 4)) {
+            iptc.resize(round_to_multiple(iptc.size(), size_t(width)), 0);
+            TIFFSetField(m_tif, TIFFTAG_RICHTIFFIPTC,
+                         uint32_t(iptc.size() / width), iptc.data());
         }
     }
 
@@ -956,120 +970,125 @@ TIFFOutput::open(const std::string& name, const ImageSpec& userspec,
 
 
 
-bool
-TIFFOutput::put_parameter(const std::string& name, TypeDesc type,
-                          const void* data)
+inline int
+resunit_to_code(string_view s)
 {
-    if (!data || (type == TypeString && *(char**)data == nullptr)) {
+    if (Strutil::iequals(s, "none"))
+        return RESUNIT_NONE;
+    else if (Strutil::iequals(s, "in") || Strutil::iequals(s, "inch"))
+        return RESUNIT_INCH;
+    else if (Strutil::iequals(s, "cm"))
+        return RESUNIT_CENTIMETER;
+    return 0;
+}
+
+
+
+bool
+TIFFOutput::put_parameter(const ParamValue& param)
+{
+    ustring name  = param.uname();
+    TypeDesc type = param.type();
+    if (!param.data()
+        || (type == TypeString && *(char**)param.data() == nullptr)) {
         // we got a null pointer, don't set the field
         return false;
     }
-    if (Strutil::iequals(name, "Artist") && type == TypeDesc::STRING) {
-        TIFFSetField(m_tif, TIFFTAG_ARTIST, *(char**)data);
+    if (Strutil::iequals(name, "Artist")) {
+        TIFFSetField(m_tif, TIFFTAG_ARTIST, param.get_string().c_str());
         return true;
     }
-    if (Strutil::iequals(name, "Copyright") && type == TypeDesc::STRING) {
-        TIFFSetField(m_tif, TIFFTAG_COPYRIGHT, *(char**)data);
+    if (Strutil::iequals(name, "Copyright")) {
+        TIFFSetField(m_tif, TIFFTAG_COPYRIGHT, param.get_string().c_str());
         return true;
     }
-    if (Strutil::iequals(name, "DateTime") && type == TypeDesc::STRING) {
-        TIFFSetField(m_tif, TIFFTAG_DATETIME, *(char**)data);
+    if (Strutil::iequals(name, "DateTime") && type == TypeString) {
+        TIFFSetField(m_tif, TIFFTAG_DATETIME, param.get_string().c_str());
         return true;
     }
-    if ((Strutil::iequals(name, "name")
-         || Strutil::iequals(name, "DocumentName"))
-        && type == TypeDesc::STRING) {
-        TIFFSetField(m_tif, TIFFTAG_DOCUMENTNAME, *(char**)data);
+    if (Strutil::iequals(name, "name")
+        || Strutil::iequals(name, "DocumentName")) {
+        TIFFSetField(m_tif, TIFFTAG_DOCUMENTNAME, param.get_string().c_str());
         return true;
     }
-    if (Strutil::iequals(name, "fovcot") && type == TypeDesc::FLOAT) {
-        double d = *(float*)data;
-        TIFFSetField(m_tif, TIFFTAG_PIXAR_FOVCOT, d);
+    if (Strutil::iequals(name, "fovcot") && type == TypeFloat) {
+        TIFFSetField(m_tif, TIFFTAG_PIXAR_FOVCOT, param.get_float());
         return true;
     }
-    if ((Strutil::iequals(name, "host")
-         || Strutil::iequals(name, "HostComputer"))
-        && type == TypeDesc::STRING) {
-        TIFFSetField(m_tif, TIFFTAG_HOSTCOMPUTER, *(char**)data);
+    if (Strutil::iequals(name, "host")
+        || Strutil::iequals(name, "HostComputer")) {
+        TIFFSetField(m_tif, TIFFTAG_HOSTCOMPUTER, param.get_string().c_str());
         return true;
     }
     if ((Strutil::iequals(name, "description")
          || Strutil::iequals(name, "ImageDescription"))
-        && type == TypeDesc::STRING) {
-        TIFFSetField(m_tif, TIFFTAG_IMAGEDESCRIPTION, *(char**)data);
+        && type == TypeString) {
+        TIFFSetField(m_tif, TIFFTAG_IMAGEDESCRIPTION,
+                     param.get_string().c_str());
         return true;
     }
-    if (Strutil::iequals(name, "tiff:Predictor") && type == TypeDesc::INT) {
-        m_predictor = *(int*)data;
+    if (Strutil::iequals(name, "tiff:Predictor")) {
+        m_predictor = param.get_int();
         TIFFSetField(m_tif, TIFFTAG_PREDICTOR, m_predictor);
         return true;
     }
-    if (Strutil::iequals(name, "ResolutionUnit") && type == TypeDesc::STRING) {
-        const char* s = *(char**)data;
-        bool ok       = true;
-        if (Strutil::iequals(s, "none"))
-            TIFFSetField(m_tif, TIFFTAG_RESOLUTIONUNIT, RESUNIT_NONE);
-        else if (Strutil::iequals(s, "in") || Strutil::iequals(s, "inch"))
-            TIFFSetField(m_tif, TIFFTAG_RESOLUTIONUNIT, RESUNIT_INCH);
-        else if (Strutil::iequals(s, "cm"))
-            TIFFSetField(m_tif, TIFFTAG_RESOLUTIONUNIT, RESUNIT_CENTIMETER);
-        else
-            ok = false;
-        return ok;
+    if (Strutil::iequals(name, "ResolutionUnit") && type == TypeString) {
+        if (int r = resunit_to_code(param.get_string())) {
+            TIFFSetField(m_tif, TIFFTAG_RESOLUTIONUNIT, r);
+            return true;
+        }
+        return false;
     }
     if (Strutil::iequals(name, "tiff:RowsPerStrip")
         && !m_spec.tile_width /* don't set rps for tiled files */
         && m_planarconfig == PLANARCONFIG_CONTIG /* only for contig */) {
-        if (type == TypeDesc::INT) {
-            m_rowsperstrip = *(int*)data;
-        } else if (type == TypeDesc::STRING) {
-            // Back-compatibility with Entropy and PRMan
-            m_rowsperstrip = Strutil::stoi(*(char**)data);
-        } else {
+        int rps = param.get_int();
+        if (rps <= 0)
             return false;
-        }
-        m_rowsperstrip = clamp(m_rowsperstrip, 1, m_spec.height);
+        m_rowsperstrip = clamp(rps, 1, m_spec.height);
         TIFFSetField(m_tif, TIFFTAG_ROWSPERSTRIP, m_rowsperstrip);
         return true;
     }
-    if (Strutil::iequals(name, "Make") && type == TypeDesc::STRING) {
-        TIFFSetField(m_tif, TIFFTAG_MAKE, *(char**)data);
+    if (Strutil::iequals(name, "Make")) {
+        TIFFSetField(m_tif, TIFFTAG_MAKE, param.get_string().c_str());
         return true;
     }
-    if (Strutil::iequals(name, "Model") && type == TypeDesc::STRING) {
-        TIFFSetField(m_tif, TIFFTAG_MODEL, *(char**)data);
+    if (Strutil::iequals(name, "Model")) {
+        TIFFSetField(m_tif, TIFFTAG_MODEL, param.get_string().c_str());
         return true;
     }
-    if (Strutil::iequals(name, "Software") && type == TypeDesc::STRING) {
-        TIFFSetField(m_tif, TIFFTAG_SOFTWARE, *(char**)data);
+    if (Strutil::iequals(name, "Software")) {
+        TIFFSetField(m_tif, TIFFTAG_SOFTWARE, param.get_string().c_str());
         return true;
     }
-    if (Strutil::iequals(name, "tiff:SubFileType") && type == TypeDesc::INT) {
-        TIFFSetField(m_tif, TIFFTAG_SUBFILETYPE, *(int*)data);
+    if (Strutil::iequals(name, "tiff:SubFileType")) {
+        TIFFSetField(m_tif, TIFFTAG_SUBFILETYPE, param.get_int());
         return true;
     }
-    if (Strutil::iequals(name, "textureformat") && type == TypeDesc::STRING) {
-        TIFFSetField(m_tif, TIFFTAG_PIXAR_TEXTUREFORMAT, *(char**)data);
+    if (Strutil::iequals(name, "textureformat")) {
+        TIFFSetField(m_tif, TIFFTAG_PIXAR_TEXTUREFORMAT,
+                     param.get_string().c_str());
         return true;
     }
-    if (Strutil::iequals(name, "wrapmodes") && type == TypeDesc::STRING) {
-        TIFFSetField(m_tif, TIFFTAG_PIXAR_WRAPMODES, *(char**)data);
+    if (Strutil::iequals(name, "wrapmodes")) {
+        TIFFSetField(m_tif, TIFFTAG_PIXAR_WRAPMODES,
+                     param.get_string().c_str());
         return true;
     }
     if (Strutil::iequals(name, "worldtocamera") && type == TypeMatrix) {
-        TIFFSetField(m_tif, TIFFTAG_PIXAR_MATRIX_WORLDTOCAMERA, data);
+        TIFFSetField(m_tif, TIFFTAG_PIXAR_MATRIX_WORLDTOCAMERA, param.data());
         return true;
     }
     if (Strutil::iequals(name, "worldtoscreen") && type == TypeMatrix) {
-        TIFFSetField(m_tif, TIFFTAG_PIXAR_MATRIX_WORLDTOSCREEN, data);
+        TIFFSetField(m_tif, TIFFTAG_PIXAR_MATRIX_WORLDTOSCREEN, param.data());
         return true;
     }
-    if (Strutil::iequals(name, "XResolution") && type == TypeDesc::FLOAT) {
-        TIFFSetField(m_tif, TIFFTAG_XRESOLUTION, *(float*)data);
+    if (Strutil::iequals(name, "XResolution")) {
+        TIFFSetField(m_tif, TIFFTAG_XRESOLUTION, param.get_float());
         return true;
     }
-    if (Strutil::iequals(name, "YResolution") && type == TypeDesc::FLOAT) {
-        TIFFSetField(m_tif, TIFFTAG_YRESOLUTION, *(float*)data);
+    if (Strutil::iequals(name, "YResolution")) {
+        TIFFSetField(m_tif, TIFFTAG_YRESOLUTION, param.get_float());
         return true;
     }
     return false;
@@ -1080,7 +1099,6 @@ TIFFOutput::put_parameter(const std::string& name, TypeDesc type,
 bool
 TIFFOutput::write_exif_data()
 {
-#if defined(TIFF_VERSION_BIG) && OIIO_TIFFLIB_VERSION >= 40003
     // Older versions of libtiff do not support writing Exif directories
 
     if (m_spec.get_int_attribute("tiff:write_exif", 1) == 0) {
@@ -1094,28 +1112,35 @@ TIFFOutput::write_exif_data()
 
     // First, see if we have any Exif data at all
     bool any_exif = false;
-    for (size_t i = 0, e = m_spec.extra_attribs.size(); i < e; ++i) {
-        const ParamValue& p(m_spec.extra_attribs[i]);
+    bool any_gps  = false;
+    for (const auto& p : m_spec.extra_attribs) {
         int tag, tifftype, count;
-        if (exif_tag_lookup(p.name(), tag, tifftype, count)
+        if (!any_exif && exif_tag_lookup(p.name(), tag, tifftype, count)
             && tifftype != TIFF_NOTYPE) {
             if (tag == EXIF_SECURITYCLASSIFICATION || tag == EXIF_IMAGEHISTORY
                 || tag == EXIF_PHOTOGRAPHICSENSITIVITY)
                 continue;  // libtiff doesn't understand these
             any_exif = true;
-            break;
         }
+#if OIIO_TIFFLIB_VERSION >= 40200
+        if (!any_gps && gps_tag_lookup(p.name(), tag, tifftype, count)
+            && tifftype != TIFF_NOTYPE) {
+            any_gps = true;
+        }
+#endif
+        if (any_exif && any_gps)
+            break;  // If we've found both kinds, we're done
     }
-    if (!any_exif)
+    if (!any_exif && !any_gps)
         return true;
 
-#    if ENABLE_JPEG_COMPRESSION
+#if ENABLE_JPEG_COMPRESSION
     if (m_compression == COMPRESSION_JPEG) {
         // For reasons we don't understand, JPEG-compressed TIFF seems
         // to not output properly without a directory checkpoint here.
         TIFFCheckpointDirectory(m_tif);
     }
-#    endif
+#endif
 
     // First, finish writing the current directory
     if (!TIFFWriteDirectory(m_tif)) {
@@ -1123,59 +1148,174 @@ TIFFOutput::write_exif_data()
         return false;
     }
 
-    // Create an Exif directory
-    if (TIFFCreateEXIFDirectory(m_tif) != 0) {
-        errorfmt("failed TIFFCreateEXIFDirectory()");
-        return false;
+    uint64_t exif_dir_offset = 0;
+    if (any_exif) {
+        // Create an Exif directory
+        if (TIFFCreateEXIFDirectory(m_tif) != 0) {
+            errorfmt("failed TIFFCreateEXIFDirectory()");
+            return false;
+        }
+        exif_dir_offset = write_extra_tag_directory("Exif");
     }
+#if OIIO_TIFFLIB_VERSION >= 40200
+    uint64_t gps_dir_offset = 0;
+    if (any_gps) {
+        // Create a GPS directory
+        if (TIFFCreateGPSDirectory(m_tif) != 0) {
+            errorfmt("failed TIFFCreateGPSDirectory()");
+            return false;
+        }
+        gps_dir_offset = write_extra_tag_directory("GPS");
+    }
+#endif
+
+    // Go back to the first directory, and add the EXIFIFD pointer.
+    // std::cout << "diffdir = " << tiffdir << "\n";
+    TIFFSetDirectory(m_tif, 0);
+    if (exif_dir_offset)
+        TIFFSetField(m_tif, TIFFTAG_EXIFIFD, exif_dir_offset);
+#if OIIO_TIFFLIB_VERSION >= 40200
+    if (gps_dir_offset)
+        TIFFSetField(m_tif, TIFFTAG_GPSIFD, gps_dir_offset);
+#endif
+
+    return true;  // all is ok
+}
+
+
+
+uint64_t
+TIFFOutput::write_extra_tag_directory(string_view tag_set_name)
+{
+    using TagLookupFunc       = bool (*)(string_view, int&, int&, int&);
+    TagLookupFunc lookup_func = nullptr;
+    bool pass_doubles         = false;
+    if (tag_set_name == "GPS") {
+        lookup_func  = gps_tag_lookup;
+        pass_doubles = true;
+    } else {
+        lookup_func = exif_tag_lookup;
+    }
+    OIIO_ASSERT(lookup_func);
 
     for (size_t i = 0, e = m_spec.extra_attribs.size(); i < e; ++i) {
         const ParamValue& p(m_spec.extra_attribs[i]);
         int tag, tifftype, count;
-        if (exif_tag_lookup(p.name(), tag, tifftype, count)
+        if (lookup_func(p.name(), tag, tifftype, count)
             && tifftype != TIFF_NOTYPE) {
+            bool ok      = false;
+            bool handled = false;
+            // Some special cases first
             if (tag == EXIF_SECURITYCLASSIFICATION || tag == EXIF_IMAGEHISTORY
-                || tag == EXIF_PHOTOGRAPHICSENSITIVITY)
+                || tag == EXIF_PHOTOGRAPHICSENSITIVITY) {
                 continue;  // libtiff doesn't understand these
-            bool ok = false;
-            if (tifftype == TIFF_ASCII) {
-                ok = TIFFSetField(m_tif, tag, *(char**)p.data());
-            } else if ((tifftype == TIFF_SHORT || tifftype == TIFF_LONG)
-                       && p.type() == TypeDesc::SHORT) {
-                ok = TIFFSetField(m_tif, tag, (int)*(short*)p.data());
-            } else if ((tifftype == TIFF_SHORT || tifftype == TIFF_LONG)
-                       && p.type() == TypeDesc::INT) {
-                ok = TIFFSetField(m_tif, tag, *(int*)p.data());
-            } else if ((tifftype == TIFF_RATIONAL || tifftype == TIFF_SRATIONAL)
-                       && p.type() == TypeDesc::FLOAT) {
-                ok = TIFFSetField(m_tif, tag, *(float*)p.data());
-            } else if ((tifftype == TIFF_RATIONAL || tifftype == TIFF_SRATIONAL)
-                       && p.type() == TypeDesc::DOUBLE) {
-                ok = TIFFSetField(m_tif, tag, *(double*)p.data());
+            }
+            if (tag == TIFFTAG_RESOLUTIONUNIT && p.type() == TypeString) {
+                // OIIO stores resolution unit as a string, but libtiff wants
+                // it as a short code, so we have to convert.
+                if (int r = resunit_to_code(p.get_string())) {
+                    ok = TIFFSetField(m_tif, TIFFTAG_RESOLUTIONUNIT, r);
+                }
+                handled = true;
+            } else if (tag == EXIF_EXIFVERSION || tag == EXIF_FLASHPIXVERSION) {
+                if (p.type() == TypeString) {
+                    // These tags are a 4-byte array of chars, but we
+                    // allow users to set it as a string. Convert it if needed.
+                    std::string version = p.get_string();
+                    if (version.size() >= 4) {
+                        ok = TIFFSetField(m_tif, tag, version.c_str());
+                    }
+                    handled = true;
+                } else if (p.type() == TypeInt) {
+                    std::string s = Strutil::fmt::format("{:04}", p.get_int());
+                    if (s.size() == 4)
+                        ok = TIFFSetField(m_tif, tag, s.c_str());
+                    handled = true;
+                }
+            }
+            // General cases...
+            else if (tifftype == TIFF_ASCII) {
+                ok      = TIFFSetField(m_tif, tag, p.get_string().c_str());
+                handled = true;
+            } else if ((tifftype == TIFF_SHORT || tifftype == TIFF_SSHORT
+                        || tifftype == TIFF_LONG || tifftype == TIFF_SLONG)
+                       && ((p.type().elementtype() == TypeInt16
+                            || p.type().elementtype() == TypeUInt16
+                            || p.type().elementtype() == TypeInt32
+                            || p.type().elementtype() == TypeUInt32))) {
+                // If the tag is an integer type, there are a number of types
+                // we can force into that form by converting to and then
+                // passing ints.
+                if (count == 1) {
+                    ok = TIFFSetField(m_tif, tag, p.get_int());
+                } else {
+                    auto vals = OIIO_ALLOCA_SPAN(int, count);
+                    for (int i = 0; i < count; ++i)
+                        vals[i] = p.get_int_indexed(i);
+                    ok = TIFFSetField(m_tif, tag, vals.data());
+                }
+                handled = true;
+            } else if ((tifftype == TIFF_RATIONAL || tifftype == TIFF_SRATIONAL
+                        || tifftype == TIFF_FLOAT || tifftype == TIFF_DOUBLE)
+                       && ((p.type().is_floating_point()
+                            && p.type().aggregate == TypeDesc::SCALAR)
+                           || p.type().elementtype() == TypeUInt16
+                           || p.type().elementtype() == TypeUInt32
+                           || p.type().elementtype() == TypeInt16
+                           || p.type().elementtype() == TypeInt32
+                           || p.type().elementtype() == TypeRational
+                           || p.type().elementtype() == TypeURational)) {
+                // If the tag is a rational or floats, there are a number of types
+                // we can force into that form by converting to and then passing
+                // floats. A scalar float is promoted to double when passed to
+                // TIFFSetField.
+                if (count == 1) {
+                    ok      = TIFFSetField(m_tif, tag, p.get_float());
+                    handled = true;
+                } else if (count > 1) {
+                    if (p.type().numelements() != size_t(count))
+                        continue;
+
+                    const auto write_array = [&](auto scalar) {
+                        using Scalar = decltype(scalar);
+                        auto vals    = OIIO_ALLOCA_SPAN(Scalar, count);
+                        for (int i = 0; i < count; ++i)
+                            vals[i] = p.get_float_indexed(i
+                                                          * p.type().aggregate);
+                        return TIFFSetField(m_tif, tag, vals.data());
+                    };
+                    // LibTIFF expects double* for GPS arrays and float*
+                    // for Exif arrays.
+                    ok      = pass_doubles ? write_array(double {})
+                                           : write_array(float {});
+                    handled = true;
+                }
+            }
+            if (!handled) {
+#if 0
+                print("Unhandled {} {} ({}) / tag {} tifftype {} count {}\n",
+                      tag_set_name, p.name(), p.type(), tag, tifftype, count);
+#endif
             }
             if (!ok) {
-                // std::cout << "Unhandled EXIF " << p.name() << " " << p.type() << "\n";
+#if 0
+                print(
+                    "Error handling {} {} ({}) / tag {} tifftype {} count {}\n",
+                    tag_set_name, p.name(), p.type(), tag, tifftype, count);
+#endif
             }
         }
     }
 
-    // Now write the directory of Exif data
-#    ifndef TIFF_GCC_DEPRECATED
-    uint64 dir_offset = 0;  // old type
-#    else
+    // Now write the directory of this data
     uint64_t dir_offset = 0;
-#    endif
     if (!TIFFWriteCustomDirectory(m_tif, &dir_offset)) {
-        errorfmt("failed TIFFWriteCustomDirectory() of the Exif data");
-        return false;
+        errorfmt("failed TIFFWriteCustomDirectory() of the {} data",
+                 tag_set_name);
+        return 0;
     }
-    // Go back to the first directory, and add the EXIFIFD pointer.
-    // std::cout << "diffdir = " << tiffdir << "\n";
-    TIFFSetDirectory(m_tif, 0);
-    TIFFSetField(m_tif, TIFFTAG_EXIFIFD, dir_offset);
-#endif
 
-    return true;  // all is ok
+    return dir_offset;
 }
 
 
@@ -1193,13 +1333,13 @@ TIFFOutput::close()
 /// Helper: Convert n pixels from contiguous (RGBRGBRGB) to separate
 /// (RRRGGGBBB) planarconfig.
 void
-TIFFOutput::contig_to_separate(int n, int nchans, const char* contig,
+TIFFOutput::contig_to_separate(size_t n, int nchans, const char* contig,
                                char* separate)
 {
-    int channelbytes = m_spec.channel_bytes();
-    for (int p = 0; p < n; ++p)                     // loop over pixels
-        for (int c = 0; c < nchans; ++c)            // loop over channels
-            for (int i = 0; i < channelbytes; ++i)  // loop over data bytes
+    size_t channelbytes = m_spec.channel_bytes();
+    for (size_t p = 0; p < n; ++p)                     // loop over pixels
+        for (size_t c = 0; c < size_t(nchans); ++c)    // loop over channels
+            for (size_t i = 0; i < channelbytes; ++i)  // loop over data bytes
                 separate[(c * n + p) * channelbytes + i]
                     = contig[(p * nchans + c) * channelbytes + i];
 }
@@ -1208,7 +1348,8 @@ TIFFOutput::contig_to_separate(int n, int nchans, const char* contig,
 
 template<typename T>
 static void
-rgb_to_cmyk(int n, const T* rgb, size_t rgb_stride, T* cmyk, size_t cmyk_stride)
+rgb_to_cmyk(size_t n, const T* rgb, size_t rgb_stride, T* cmyk,
+            size_t cmyk_stride)
 {
     for (; n; --n, cmyk += cmyk_stride, rgb += rgb_stride) {
         float R               = convert_type<T, float>(rgb[0]);
@@ -1232,7 +1373,7 @@ rgb_to_cmyk(int n, const T* rgb, size_t rgb_stride, T* cmyk, size_t cmyk_stride)
 
 
 void*
-TIFFOutput::convert_to_cmyk(int npixels, const void* data,
+TIFFOutput::convert_to_cmyk(size_t npixels, const void* data,
                             std::vector<unsigned char>& cmyk)
 {
     cmyk.resize(m_outputchans * spec().format.size() * npixels);
@@ -1254,6 +1395,10 @@ bool
 TIFFOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
                            stride_t xstride)
 {
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Attempt to write out-of-range scanline {}", y);
+        return false;
+    }
     m_spec.auto_stride(xstride, format, spec().nchannels);
     data = to_native_scanline(format, data, xstride, m_scratch, m_dither, y, z);
 
@@ -1272,10 +1417,11 @@ TIFFOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
     y -= m_spec.y;
     if (m_planarconfig == PLANARCONFIG_SEPARATE && m_spec.nchannels > 1) {
         // Convert from contiguous (RGBRGBRGB) to separate (RRRGGGBBB)
-        int plane_bytes = m_spec.width * m_spec.format.size();
+        size_t plane_bytes = size_t(m_spec.width) * m_spec.format.size();
 
         char* separate;
-        OIIO_ALLOCATE_STACK_OR_HEAP(separate, char, plane_bytes* m_outputchans);
+        OIIO_ALLOCATE_STACK_OR_HEAP(separate, char,
+                                    plane_bytes* size_t(m_outputchans));
 
         contig_to_separate(m_spec.width, m_outputchans, (const char*)data,
                            separate);
@@ -1349,6 +1495,11 @@ TIFFOutput::write_scanlines(int ybegin, int yend, int z, TypeDesc format,
                             stride_t ystride)
 {
     pvt::LoggedTimer logger("TIFFOutput::write_scanlines");
+    if (ybegin < m_spec.y || yend > m_spec.y + m_spec.height
+        || ybegin >= yend) {
+        errorfmt("Attempt to write out-of-range scanlines {}-{}", ybegin, yend);
+        return false;
+    }
     // If the stars all align properly, try to write strips, and use the
     // thread pool to parallelize the compression. This can give a large
     // speedup (5x or more!) because the zip compression dwarfs the
@@ -1515,7 +1666,7 @@ TIFFOutput::write_tile(int x, int y, int z, TypeDesc format, const void* data,
     // Handle weird bit depths
     if (spec().format.size() * 8 != m_bitspersample) {
         data = move_to_scratch(data, tile_vals * spec().format.size());
-        fix_bitdepth(m_scratch.data(), int(tile_vals));
+        fix_bitdepth(m_scratch.data(), tile_vals);
     }
 
     if (m_planarconfig == PLANARCONFIG_SEPARATE && m_spec.nchannels > 1) {
@@ -1525,7 +1676,8 @@ TIFFOutput::write_tile(int x, int y, int z, TypeDesc format, const void* data,
         OIIO_DASSERT(plane_bytes * m_spec.nchannels == m_spec.tile_bytes());
 
         char* separate;
-        OIIO_ALLOCATE_STACK_OR_HEAP(separate, char, plane_bytes* m_outputchans);
+        OIIO_ALLOCATE_STACK_OR_HEAP(separate, char,
+                                    plane_bytes* size_t(m_outputchans));
         contig_to_separate(tile_pixels, m_outputchans, (const char*)data,
                            separate);
         for (int c = 0; c < m_outputchans; ++c) {
@@ -1672,10 +1824,11 @@ TIFFOutput::write_tiles(int xbegin, int xend, int ybegin, int yend, int zbegin,
                         tile_ystride = tile_xstride * m_spec.tile_width;
                         tile_zstride = tile_ystride * m_spec.tile_height;
                     }
-                    const void* buf
-                        = to_native_tile(format, tilestart, tile_xstride,
-                                         tile_ystride, tile_zstride,
-                                         tilebuf[tileno], m_dither, x, y, z);
+                    const void* buf = to_native_tile(format, tilestart,
+                                                     tile_xstride, tile_ystride,
+                                                     tile_zstride,
+                                                     tilebuf[tileno], m_dither,
+                                                     x, y, z);
                     if (buf == (const void*)tilestart) {
                         // Ugly detail: if to_native_rectangle did not allocate
                         // scratch space and copy to it, we need to do it now,
@@ -1775,48 +1928,48 @@ TIFFOutput::source_is_rgb(const ImageSpec& spec)
 
 
 void
-TIFFOutput::fix_bitdepth(void* data, int nvals)
+TIFFOutput::fix_bitdepth(void* data, size_t nvals)
 {
     OIIO_DASSERT(spec().format.size() * 8 != m_bitspersample);
 
     if (spec().format == TypeDesc::UINT16 && m_bitspersample == 10) {
         unsigned short* v = (unsigned short*)data;
-        for (int i = 0; i < nvals; ++i)
+        for (size_t i = 0; i < nvals; ++i)
             v[i] = bit_range_convert<16, 10>(v[i]);
         bit_pack(cspan<unsigned short>(v, v + nvals), v, 10);
     } else if (spec().format == TypeDesc::UINT16 && m_bitspersample == 12) {
         unsigned short* v = (unsigned short*)data;
-        for (int i = 0; i < nvals; ++i)
+        for (size_t i = 0; i < nvals; ++i)
             v[i] = bit_range_convert<16, 12>(v[i]);
         bit_pack(cspan<unsigned short>(v, v + nvals), v, 12);
     } else if (spec().format == TypeDesc::UINT16 && m_bitspersample == 14) {
         unsigned short* v = (unsigned short*)data;
-        for (int i = 0; i < nvals; ++i)
+        for (size_t i = 0; i < nvals; ++i)
             v[i] = bit_range_convert<16, 14>(v[i]);
         bit_pack(cspan<unsigned short>(v, v + nvals), v, 14);
     } else if (spec().format == TypeDesc::UINT8 && m_bitspersample == 4) {
         unsigned char* v = (unsigned char*)data;
-        for (int i = 0; i < nvals; ++i)
+        for (size_t i = 0; i < nvals; ++i)
             v[i] = bit_range_convert<8, 4>(v[i]);
         bit_pack(cspan<unsigned char>(v, v + nvals), v, 4);
     } else if (spec().format == TypeDesc::UINT8 && m_bitspersample == 2) {
         unsigned char* v = (unsigned char*)data;
-        for (int i = 0; i < nvals; ++i)
+        for (size_t i = 0; i < nvals; ++i)
             v[i] = bit_range_convert<8, 2>(v[i]);
         bit_pack(cspan<unsigned char>(v, v + nvals), v, 2);
     } else if (spec().format == TypeDesc::UINT8 && m_bitspersample == 6) {
         unsigned char* v = (unsigned char*)data;
-        for (int i = 0; i < nvals; ++i)
+        for (size_t i = 0; i < nvals; ++i)
             v[i] = bit_range_convert<8, 6>(v[i]);
         bit_pack(cspan<unsigned char>(v, v + nvals), v, 6);
     } else if (spec().format == TypeDesc::UINT8 && m_bitspersample == 1) {
         unsigned char* v = (unsigned char*)data;
-        for (int i = 0; i < nvals; ++i)
+        for (size_t i = 0; i < nvals; ++i)
             v[i] = bit_range_convert<8, 1>(v[i]);
         bit_pack(cspan<unsigned char>(v, v + nvals), v, 1);
     } else if (spec().format == TypeDesc::UINT32 && m_bitspersample == 24) {
         unsigned int* v = (unsigned int*)data;
-        for (int i = 0; i < nvals; ++i)
+        for (size_t i = 0; i < nvals; ++i)
             v[i] = bit_range_convert<32, 24>(v[i]);
         bit_pack(cspan<unsigned int>(v, v + nvals), v, 24);
     } else {

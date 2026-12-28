@@ -18,10 +18,22 @@
 #include <OpenImageIO/tiffutils.h>
 #include <OpenImageIO/typedesc.h>
 
+#include "imageio_pvt.h"
 
 #define OIIO_LIBPNG_VERSION                                    \
     (PNG_LIBPNG_VER_MAJOR * 10000 + PNG_LIBPNG_VER_MINOR * 100 \
      + PNG_LIBPNG_VER_RELEASE)
+
+// libpng added the mDCV chunk in 1.6.46, and fixed its floating-point mDCV
+// setter in 1.6.48, so a libpng built without the fixed-point API needs that
+// later release. Keep these versions in sync with the mdcv_* documentation in
+// stdmetadata.md and builtinplugins.md.
+#if defined(PNG_mDCV_SUPPORTED)                                              \
+    && ((defined(PNG_FIXED_POINT_SUPPORTED) && OIIO_LIBPNG_VERSION >= 10646) \
+        || (defined(PNG_FLOATING_POINT_SUPPORTED)                            \
+            && OIIO_LIBPNG_VERSION >= 10648))
+#    define OIIO_PNG_MDCV_SUPPORTED 1
+#endif
 
 
 /*
@@ -39,8 +51,7 @@ http://lists.openimageio.org/pipermail/oiio-dev-openimageio.org/2009-April/00065
 
 OIIO_PLUGIN_NAMESPACE_BEGIN
 
-#define ICC_PROFILE_ATTR "ICCProfile"
-
+#define CICP_ATTR "CICP"
 
 namespace PNG_pvt {
 
@@ -171,7 +182,7 @@ decode_png_text_exif(string_view raw, ImageSpec& spec)
         raw.remove_prefix(2);
     }
     if (Strutil::istarts_with(decoded, "Exif")) {
-        decode_exif(decoded, spec);
+        return decode_exif(decoded, spec);
     }
     return false;
 }
@@ -224,18 +235,13 @@ read_info(png_structp& sp, png_infop& ip, int& bit_depth, int& color_type,
     int srgb_intent;
     double gamma = 0.0;
     if (png_get_sRGB(sp, ip, &srgb_intent)) {
-        spec.set_colorspace("sRGB");
+        spec.attribute("oiio:ColorSpace", "srgb_rec709_scene");
     } else if (png_get_gAMA(sp, ip, &gamma) && gamma > 0.0) {
-        // Round gamma to the nearest hundredth to prevent stupid
-        // precision choices and make it easier for apps to make
-        // decisions based on known gamma values. For example, you want
-        // 2.2, not 2.19998.
         float g = float(1.0 / gamma);
-        g       = roundf(100.0f * g) / 100.0f;
         set_colorspace_rec709_gamma(spec, g);
     } else {
         // If there's no info at all, assume sRGB.
-        set_colorspace(spec, "sRGB");
+        spec.attribute("oiio:ColorSpace", "srgb_rec709_scene");
     }
 
     if (png_get_valid(sp, ip, PNG_INFO_iCCP)) {
@@ -250,11 +256,13 @@ read_info(png_structp& sp, png_infop& ip, int& bit_depth, int& color_type,
                            TypeDesc(TypeDesc::UINT8, profile_length),
                            profile_data);
             std::string errormsg;
-            bool ok
-                = decode_icc_profile(make_cspan(profile_data, profile_length),
-                                     spec, errormsg);
+            bool ok = decode_icc_profile(make_cspan(profile_data,
+                                                    profile_length),
+                                         spec, errormsg);
             if (!ok && OIIO::get_int_attribute("imageinput:strict")) {
-                errorfmt("Could not decode ICC profile: {}\n", errormsg);
+                ImageInput* pnginput = (ImageInput*)png_get_io_ptr(sp);
+                pnginput->errorfmt("Could not decode ICC profile: {}\n",
+                                   errormsg);
                 return false;
             }
         }
@@ -285,7 +293,12 @@ read_info(png_structp& sp, png_infop& ip, int& bit_depth, int& color_type,
             // Most PNG files seem to encode Exif by cramming it into a text
             // field, with the key "Raw profile type exif" and then a special
             // text encoding that we handle with the following function:
-            decode_png_text_exif(text_ptr[i].text, spec);
+            bool ok = decode_png_text_exif(text_ptr[i].text, spec);
+            if (!ok && OIIO::get_int_attribute("imageinput:strict")) {
+                ImageInput* pnginput = (ImageInput*)png_get_io_ptr(sp);
+                pnginput->errorfmt("Could not decode Exif");
+                return false;
+            }
         } else {
             spec.attribute(text_ptr[i].key, text_ptr[i].text);
         }
@@ -326,6 +339,66 @@ read_info(png_structp& sp, png_infop& ip, int& bit_depth, int& color_type,
 
     interlace_type = png_get_interlace_type(sp, ip);
 
+#ifdef PNG_cICP_SUPPORTED
+    {
+        png_byte pri = 0, trc = 0, mtx = 0, vfr = 0;
+        if (png_get_cICP(sp, ip, &pri, &trc, &mtx, &vfr)) {
+            const int cicp[4] = { pri, trc, mtx, vfr };
+            spec.attribute(CICP_ATTR, TypeDesc(TypeDesc::INT, 4), cicp);
+            const ColorConfig& colorconfig(ColorConfig::default_colorconfig());
+            string_view interop_id = colorconfig.get_color_interop_id(cicp);
+            if (!interop_id.empty())
+                spec.attribute("oiio:ColorSpace", interop_id);
+        }
+    }
+#endif
+
+#ifdef OIIO_PNG_MDCV_SUPPORTED
+    // Preserve the mastering-display record as its ten integer wire values.
+    // These primaries describe the mastering display, not the pixel encoding.
+    static constexpr const char* names[]
+        = { "mdcv_red_x",        "mdcv_red_y",   "mdcv_green_x",
+            "mdcv_green_y",      "mdcv_blue_x",  "mdcv_blue_y",
+            "mdcv_white_x",      "mdcv_white_y", "mdcv_max_luminance",
+            "mdcv_min_luminance" };
+#    ifdef PNG_FIXED_POINT_SUPPORTED
+    // libpng drops the whole record when either luminance exceeds
+    // 0x7fffffff, so the values below always fit in an int.
+    png_fixed_point wx, wy, rx, ry, gx, gy, bx, by;
+    png_uint_32 max_luminance, min_luminance;
+    if (png_get_mDCV_fixed(sp, ip, &wx, &wy, &rx, &ry, &gx, &gy, &bx, &by,
+                           &max_luminance, &min_luminance)) {
+        const int values[] = { rx / 2,
+                               ry / 2,
+                               gx / 2,
+                               gy / 2,
+                               bx / 2,
+                               by / 2,
+                               wx / 2,
+                               wy / 2,
+                               static_cast<int>(max_luminance),
+                               static_cast<int>(min_luminance) };
+#    else
+    double wx, wy, rx, ry, gx, gy, bx, by, max_luminance, min_luminance;
+    if (png_get_mDCV(sp, ip, &wx, &wy, &rx, &ry, &gx, &gy, &bx, &by,
+                     &max_luminance, &min_luminance)) {
+        const int values[]
+            = { static_cast<int>(std::lround(rx * 50000.0)),
+                static_cast<int>(std::lround(ry * 50000.0)),
+                static_cast<int>(std::lround(gx * 50000.0)),
+                static_cast<int>(std::lround(gy * 50000.0)),
+                static_cast<int>(std::lround(bx * 50000.0)),
+                static_cast<int>(std::lround(by * 50000.0)),
+                static_cast<int>(std::lround(wx * 50000.0)),
+                static_cast<int>(std::lround(wy * 50000.0)),
+                static_cast<int>(std::lround(max_luminance * 10000.0)),
+                static_cast<int>(std::lround(min_luminance * 10000.0)) };
+#    endif
+        for (int i = 0; i < 10; ++i)
+            spec.attribute(names[i], values[i]);
+    }
+#endif
+
 #ifdef PNG_eXIf_SUPPORTED
     // Recent version of PNG and libpng (>= 1.6.32, I think) have direct
     // support for Exif chunks. Older versions don't support it, and I'm not
@@ -334,7 +407,13 @@ read_info(png_structp& sp, png_infop& ip, int& bit_depth, int& color_type,
     png_uint_32 num_exif = 0;
     png_bytep exif_data  = nullptr;
     if (png_get_eXIf_1(sp, ip, &num_exif, &exif_data)) {
-        decode_exif(cspan<uint8_t>(exif_data, span_size_t(num_exif)), spec);
+        bool ok = decode_exif(cspan<uint8_t>(exif_data, span_size_t(num_exif)),
+                              spec);
+        if (!ok && OIIO::get_int_attribute("imageinput:strict")) {
+            ImageInput* pnginput = (ImageInput*)png_get_io_ptr(sp);
+            pnginput->errorfmt("Could not decode Exif");
+            return false;
+        }
     }
 #endif
 
@@ -554,12 +633,30 @@ put_parameter(png_structp& sp, png_infop& ip, const std::string& _name,
         return true;
     }
 #endif
+
+    // Before handling general named metadata, suppress format-specific
+    // metadata hints meant for other formats that are not meant to be literal
+    // metadata written to the file. This includes anything with a namespace
+    // prefix of "oiio:" or the name of any other file format.
+    auto colonpos = name.find(':');
+    if (colonpos != std::string::npos) {
+        std::string prefix = Strutil::lower(name.substr(0, colonpos));
+        if (prefix != "png" && is_imageio_format_name(prefix))
+            return false;
+        if (prefix == "oiio")
+            return false;
+    }
+
     if (type == TypeDesc::STRING) {
+        // We can save arbitrary string metadata in multiple png text entries.
+        // Is that ok? Should we also do it for other types by converting to
+        // string?
         png_text t;
         t.compression = PNG_TEXT_COMPRESSION_NONE;
         t.key         = (char*)ustring(name).c_str();
         t.text        = *(char**)data;  // Already uniquified
         text.push_back(t);
+        return true;
     }
 
     return false;
@@ -595,55 +692,36 @@ write_info(png_structp& sp, png_infop& ip, int& color_type, ImageSpec& spec,
     convert_alpha = spec.alpha_channel != -1
                     && !spec.get_int_attribute("oiio:UnassociatedAlpha", 0);
 
-    gamma = spec.get_float_attribute("oiio:Gamma", 1.0);
-
-    const ColorConfig& colorconfig = ColorConfig::default_colorconfig();
-    string_view colorspace = spec.get_string_attribute("oiio:ColorSpace");
-    if (colorconfig.equivalent(colorspace, "scene_linear")
-        || colorconfig.equivalent(colorspace, "lin_rec709")) {
-        if (setjmp(png_jmpbuf(sp)))  // NOLINT(cert-err52-cpp)
-            return "Could not set PNG gAMA chunk";
-        png_set_gAMA(sp, ip, 1.0);
-        srgb = false;
-    } else if (Strutil::istarts_with(colorspace, "Gamma")) {
-        Strutil::parse_word(colorspace);
-        float g = Strutil::from_string<float>(colorspace);
-        if (g >= 0.01f && g <= 10.0f /* sanity check */)
-            gamma = g;
-        if (setjmp(png_jmpbuf(sp)))  // NOLINT(cert-err52-cpp)
-            return "Could not set PNG gAMA chunk";
-        png_set_gAMA(sp, ip, 1.0f / gamma);
-        srgb = false;
-    } else if (colorconfig.equivalent(colorspace, "g22_rec709")) {
-        gamma = 2.2f;
-        if (setjmp(png_jmpbuf(sp)))  // NOLINT(cert-err52-cpp)
-            return "Could not set PNG gAMA chunk";
-        png_set_gAMA(sp, ip, 1.0f / gamma);
-        srgb = false;
-    } else if (colorconfig.equivalent(colorspace, "g18_rec709")) {
-        gamma = 1.8f;
-        if (setjmp(png_jmpbuf(sp)))  // NOLINT(cert-err52-cpp)
-            return "Could not set PNG gAMA chunk";
-        png_set_gAMA(sp, ip, 1.0f / gamma);
-        srgb = false;
-    } else if (colorconfig.equivalent(colorspace, "sRGB")) {
+    OIIO_MAYBE_UNUSED bool wrote_colorspace = false;
+    srgb                                    = false;
+    if (is_colorspace_srgb(spec)) {
+        gamma = 1.0f;
+        srgb  = true;
         if (setjmp(png_jmpbuf(sp)))  // NOLINT(cert-err52-cpp)
             return "Could not set PNG gAMA and cHRM chunk";
         png_set_sRGB_gAMA_and_cHRM(sp, ip, PNG_sRGB_INTENT_ABSOLUTE);
-        srgb = true;
+        wrote_colorspace = true;
+    } else {
+        gamma = pvt::get_colorspace_rec709_gamma(spec);
+        if (gamma != 0.0f) {
+            if (setjmp(png_jmpbuf(sp)))  // NOLINT(cert-err52-cpp)
+                return "Could not set PNG gAMA chunk";
+            png_set_gAMA(sp, ip, 1.0 / gamma);
+            srgb             = false;
+            wrote_colorspace = true;
+        } else {
+            gamma = 1.0f;
+        }
     }
 
     // Write ICC profile, if we have anything
-    const ParamValue* icc_profile_parameter = spec.find_attribute(
-        ICC_PROFILE_ATTR);
-    if (icc_profile_parameter != nullptr) {
-        unsigned int length = icc_profile_parameter->type().size();
+    std::vector<uint8_t> icc_profile = get_colorspace_icc_profile(spec);
+    if (icc_profile.size()) {
         if (setjmp(png_jmpbuf(sp)))  // NOLINT(cert-err52-cpp)
             return "Could not set PNG iCCP chunk";
-        unsigned char* icc_profile
-            = (unsigned char*)icc_profile_parameter->data();
-        if (icc_profile && length)
-            png_set_iCCP(sp, ip, "Embedded Profile", 0, icc_profile, length);
+        png_set_iCCP(sp, ip, "Embedded Profile", 0, icc_profile.data(),
+                     icc_profile.size());
+        wrote_colorspace = true;
     }
 
     if (false && !spec.find_attribute("DateTime")) {
@@ -696,6 +774,89 @@ write_info(png_structp& sp, png_infop& ip, int& color_type, ImageSpec& spec,
             return "Could not set PNG pHYs chunk";
         png_set_pHYs(sp, ip, (png_uint_32)(xres * scale),
                      (png_uint_32)(yres * scale), unittype);
+    }
+
+#ifdef PNG_cICP_SUPPORTED
+    // Only automatically determine CICP from oiio::ColorSpace if we didn't
+    // write colorspace metadata yet.
+    cspan<int> cicp = get_colorspace_cicp(spec, !wrote_colorspace);
+    if (!cicp.empty()) {
+        png_byte vals[4];
+        for (int i = 0; i < 4; ++i)
+            vals[i] = static_cast<png_byte>(cicp[i]);
+        if (setjmp(png_jmpbuf(sp)))  // NOLINT(cert-err52-cpp)
+            return "Could not set PNG cICP chunk";
+        // libpng will only write the chunk if the third byte is 0
+        png_set_cICP(sp, ip, vals[0], vals[1], (png_byte)0, vals[3]);
+    }
+#endif
+
+    static constexpr const char* mdcv_names[]
+        = { "mdcv_red_x",        "mdcv_red_y",   "mdcv_green_x",
+            "mdcv_green_y",      "mdcv_blue_x",  "mdcv_blue_y",
+            "mdcv_white_x",      "mdcv_white_y", "mdcv_max_luminance",
+            "mdcv_min_luminance" };
+    int mdcv_count = 0;
+    for (const char* name : mdcv_names)
+        mdcv_count += spec.find_attribute(name) != nullptr;
+    if (mdcv_count) {
+        // An unwritable record never fails the write: it is reported and
+        // the mDCV chunk is omitted. ImageOutput has no warning channel, so
+        // this uses debugfmt, as OpenEXR output does for metadata it drops.
+        std::string mdcv_error;
+#if defined(OIIO_PNG_MDCV_SUPPORTED) && defined(PNG_cICP_SUPPORTED)
+        int values[10];
+        mdcv_error = [&]() -> std::string {
+            if (mdcv_count != 10)
+                return "PNG mDCV metadata requires all ten mdcv_* attributes";
+            for (int i = 0; i < 10; ++i) {
+                const ParamValue* attribute = spec.find_attribute(
+                    mdcv_names[i]);
+                if (attribute->type() != TypeDesc::INT
+                    && attribute->type() != TypeDesc::UINT)
+                    return Strutil::fmt::format(
+                        "PNG mDCV attribute '{}' must be a scalar integer",
+                        mdcv_names[i]);
+                values[i] = attribute->get_int();
+            }
+            for (int i = 0; i < 8; ++i)
+                if (values[i] < 0 || values[i] > 50000)
+                    return Strutil::fmt::format(
+                        "PNG mDCV attribute '{}' must be in [0, 50000]",
+                        mdcv_names[i]);
+            if (values[8] < 1 || values[8] > 100000000)
+                return "PNG mDCV maximum luminance must be in [1, 100000000]";
+            if (values[9] < 0 || values[9] > 99999999)
+                return "PNG mDCV minimum luminance must be in [0, 99999999]";
+            if (values[9] >= values[8])
+                return "PNG mDCV minimum luminance must be less than maximum luminance";
+            if (!png_get_valid(sp, ip, PNG_INFO_cICP))
+                return "PNG mDCV metadata requires an accompanying cICP chunk";
+            return {};
+        }();
+        if (mdcv_error.empty()) {
+            if (setjmp(png_jmpbuf(sp)))  // NOLINT(cert-err52-cpp)
+                return "Could not set PNG mDCV chunk";
+#    ifdef PNG_FIXED_POINT_SUPPORTED
+            png_set_mDCV_fixed(sp, ip, values[6] * 2, values[7] * 2,
+                               values[0] * 2, values[1] * 2, values[2] * 2,
+                               values[3] * 2, values[4] * 2, values[5] * 2,
+                               static_cast<png_uint_32>(values[8]),
+                               static_cast<png_uint_32>(values[9]));
+#    else
+            png_set_mDCV(sp, ip, values[6] / 50000.0, values[7] / 50000.0,
+                         values[0] / 50000.0, values[1] / 50000.0,
+                         values[2] / 50000.0, values[3] / 50000.0,
+                         values[4] / 50000.0, values[5] / 50000.0,
+                         values[8] / 10000.0, values[9] / 10000.0);
+#    endif
+        }
+#else
+        mdcv_error = "PNG output does not support mDCV metadata";
+#endif
+        if (!mdcv_error.empty())
+            OIIO::debugfmt("OpenImageIO WARNING: {}; omitting the mDCV chunk\n",
+                           mdcv_error);
     }
 
 #ifdef PNG_eXIf_SUPPORTED

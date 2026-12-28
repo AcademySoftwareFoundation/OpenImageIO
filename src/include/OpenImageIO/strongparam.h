@@ -9,7 +9,7 @@
 
 #include <OpenImageIO/oiioversion.h>
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
 
 
 /// StrongParam is used to construct an implementation of a derived type
@@ -83,8 +83,8 @@ OIIO_NAMESPACE_BEGIN
 /// you use it in the function, it implicitly converts to the underlying
 /// base type.
 ///
-/// As an alternative to `OIIO_STRONG_TYPE(Meters, float)`, you may also use
-/// this notation (if you find it more pleasing):
+/// As an alternative to `OIIO_STRONG_PARAM_TYPE(Meters, float)`, you may
+/// also use this notation (if you find it more pleasing):
 ///
 ///     using Meters = StrongParam<struct MetersTag, float>;
 ///
@@ -94,10 +94,7 @@ OIIO_NAMESPACE_BEGIN
 
 template<typename Tag, typename Basetype> struct StrongParam {
     // Construct a StrongParam from a Basetype.
-    explicit StrongParam(const Basetype& val)
-        : m_val(val)
-    {
-    }
+    explicit StrongParam(const Basetype& val) : m_val(val) {}
 
     // Allow default simple copy construction
     StrongParam(const StrongParam<Tag, Basetype>& val) = default;
@@ -107,9 +104,11 @@ template<typename Tag, typename Basetype> struct StrongParam {
 
 private:
     Basetype m_val;
-    static_assert(std::is_trivial<Basetype>::value, "Need trivial type");
+    static_assert(std::is_trivially_copyable_v<Basetype>,
+                  "Need trivially copyable type");
 };
 
+OIIO_NAMESPACE_3_1_END
 
 
 /// Convenience macro for making strong parameter type Name that is Basetype
@@ -121,4 +120,10 @@ private:
     }
 
 
+
+// Compatibility
+OIIO_NAMESPACE_BEGIN
+#ifndef OIIO_DOXYGEN
+using v3_1::StrongParam;
+#endif
 OIIO_NAMESPACE_END

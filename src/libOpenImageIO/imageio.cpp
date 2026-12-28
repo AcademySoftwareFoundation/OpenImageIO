@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 
 #include <OpenImageIO/half.h>
 
@@ -53,9 +55,18 @@ int png_linear_premult(0);
 int tiff_half(0);
 int tiff_multithread(1);
 int dds_bc5normal(0);
+#if OIIO_USE_HWY
+// hwy enabled at build time, but allow env var to override at runtime While
+// we're still testing, default to disabled. We intend to change the default
+// to be enabled in time for the release of 3.2.
+int enable_hwy = Strutil::stoi(Sysutil::getenv("OPENIMAGEIO_ENABLE_HWY", "0"));
+#else
+int enable_hwy = 0;  // Not enabled at build time
+#endif
 int limit_channels(1024);
 int limit_imagesize_MB(std::min(32 * 1024,
                                 int(Sysutil::physical_memory() >> 20)));
+int limit_resolution(1 << 20);  // max pixels along any single dimension
 int imageinput_strict(0);
 ustring font_searchpath(Sysutil::getenv("OPENIMAGEIO_FONTS"));
 ustring plugin_searchpath(OIIO_DEFAULT_PLUGIN_SEARCHPATH);
@@ -178,6 +189,7 @@ hw_simd_caps()
     if (cpu_has_f16c())        caps.emplace_back ("f16c");
     if (cpu_has_popcnt())      caps.emplace_back ("popcnt");
     if (cpu_has_rdrand())      caps.emplace_back ("rdrand");
+    if (cpu_has_neon())        caps.emplace_back ("neon");
     return Strutil::join (caps, ",");
     // clang-format on
 }
@@ -220,9 +232,7 @@ oiio_build_compiler()
     using Strutil::fmt::format;
 
     std::string comp;
-#if OIIO_INTEL_CLASSIC_COMPILER_VERSION
-    comp = format("Intel icc {}", OIIO_INTEL_CLASSIC_COMPILER_VERSION);
-#elif OIIO_INTEL_LLVM_COMPILER
+#if OIIO_INTEL_LLVM_COMPILER
     comp = format("Intel icx {}.{}", __clang_major__, __clang_minor__);
 #elif OIIO_APPLE_CLANG_VERSION
     comp = format("Apple clang {}.{}", __clang_major__, __clang_minor__);
@@ -257,19 +267,23 @@ oiio_build_platform()
     platform = "UnknownOS";
 #endif
     platform += "/";
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(_M_AMD64)
     platform += "x86_64";
-#elif defined(__i386__)
+#elif defined(__i386__) || defined(_M_IX86)
     platform += "i386";
-#elif defined(_M_ARM64) || defined(__aarch64__) || defined(__aarch64)
+#elif defined(_M_ARM64) || defined(__aarch64__) || defined(__aarch64) \
+    || defined(__ARM_ARCH)
     platform += "ARM";
 #else
-    platform = "unknown arch?";
+    platform += "unknown arch?";
 #endif
     return platform;
 }
 
+OIIO_NAMESPACE_END
 
+
+OIIO_NAMESPACE_3_1_BEGIN
 
 void
 shutdown()
@@ -358,11 +372,15 @@ attribute(string_view name, TypeDesc type, const void* val)
     }
     if (Strutil::starts_with(name, "gpu:")
         || Strutil::starts_with(name, "cuda:")) {
-        return pvt::gpu_attribute(name, type, val);
+        return OIIO::pvt::gpu_attribute(name, type, val);
     }
 
     // Things below here need to buarded by the attrib_mutex
     std::lock_guard lock(attrib_mutex);
+    if (name == "debug" && type == TypeInt) {
+        oiio_print_debug = *(const int*)val;
+        return true;
+    }
     if (name == "read_chunk" && type == TypeInt) {
         oiio_read_chunk = *(const int*)val;
         return true;
@@ -403,12 +421,22 @@ attribute(string_view name, TypeDesc type, const void* val)
         dds_bc5normal = *(const int*)val;
         return true;
     }
+    if (name == "enable_hwy" && type == TypeInt) {
+#if OIIO_USE_HWY
+        enable_hwy = *(const int*)val;
+#endif
+        return true;
+    }
     if (name == "limits:channels" && type == TypeInt) {
         limit_channels = *(const int*)val;
         return true;
     }
     if (name == "limits:imagesize_MB" && type == TypeInt) {
         limit_imagesize_MB = *(const int*)val;
+        return true;
+    }
+    if (name == "limits:resolution" && type == TypeInt) {
+        limit_resolution = *(const int*)val;
         return true;
     }
     if (name == "oiio:print_uncaught_errors" && type == TypeInt) {
@@ -431,10 +459,6 @@ attribute(string_view name, TypeDesc type, const void* val)
         oiio_use_tbb = *(const int*)val;
         return true;
     }
-    if (name == "debug" && type == TypeInt) {
-        oiio_print_debug = *(const int*)val;
-        return true;
-    }
     if (name == "log_times" && type == TypeInt) {
         oiio_log_times = *(const int*)val;
         return true;
@@ -453,6 +477,10 @@ attribute(string_view name, TypeDesc type, const void* val)
     }
     if (name == "try_all_readers" && type == TypeInt) {
         oiio_try_all_readers = *(const int*)val;
+        return true;
+    }
+    if (name == "ustring:cleanup" && type == TypeInt) {
+        oiio_ustring_cleanup = *(const int*)val;
         return true;
     }
 
@@ -490,11 +518,15 @@ getattribute(string_view name, TypeDesc type, void* val)
     }
     if (Strutil::starts_with(name, "gpu:")
         || Strutil::starts_with(name, "cuda:")) {
-        return pvt::gpu_getattribute(name, type, val);
+        return OIIO::pvt::gpu_getattribute(name, type, val);
     }
 
     // Things below here need to buarded by the attrib_mutex
     std::lock_guard lock(attrib_mutex);
+    if (name == "debug" && type == TypeInt) {
+        *(int*)val = oiio_print_debug;
+        return true;
+    }
     if (name == "read_chunk" && type == TypeInt) {
         *(int*)val = oiio_read_chunk;
         return true;
@@ -509,31 +541,31 @@ getattribute(string_view name, TypeDesc type, void* val)
     }
     if (name == "format_list" && type == TypeString) {
         if (format_list.empty())
-            pvt::catalog_all_plugins(plugin_searchpath.string());
+            OIIO::pvt::catalog_all_plugins(plugin_searchpath.string());
         *(ustring*)val = ustring(format_list);
         return true;
     }
     if (name == "input_format_list" && type == TypeString) {
         if (input_format_list.empty())
-            pvt::catalog_all_plugins(plugin_searchpath.string());
+            OIIO::pvt::catalog_all_plugins(plugin_searchpath.string());
         *(ustring*)val = ustring(input_format_list);
         return true;
     }
     if (name == "output_format_list" && type == TypeString) {
         if (output_format_list.empty())
-            pvt::catalog_all_plugins(plugin_searchpath.string());
+            OIIO::pvt::catalog_all_plugins(plugin_searchpath.string());
         *(ustring*)val = ustring(output_format_list);
         return true;
     }
     if (name == "extension_list" && type == TypeString) {
         if (extension_list.empty())
-            pvt::catalog_all_plugins(plugin_searchpath.string());
+            OIIO::pvt::catalog_all_plugins(plugin_searchpath.string());
         *(ustring*)val = ustring(extension_list);
         return true;
     }
     if (name == "library_list" && type == TypeString) {
         if (library_list.empty())
-            pvt::catalog_all_plugins(plugin_searchpath.string());
+            OIIO::pvt::catalog_all_plugins(plugin_searchpath.string());
         *(ustring*)val = ustring(library_list);
         return true;
     }
@@ -601,12 +633,20 @@ getattribute(string_view name, TypeDesc type, void* val)
         *(int*)val = limit_imagesize_MB;
         return true;
     }
+    if (name == "limits:resolution" && type == TypeInt) {
+        *(int*)val = limit_resolution;
+        return true;
+    }
     if (name == "tiff:multithread" && type == TypeInt) {
         *(int*)val = tiff_multithread;
         return true;
     }
     if (name == "dds:bc5normal" && type == TypeInt) {
         *(int*)val = dds_bc5normal;
+        return true;
+    }
+    if (name == "enable_hwy" && type == TypeInt) {
+        *(int*)val = enable_hwy;
         return true;
     }
     if (name == "oiio:print_uncaught_errors" && type == TypeInt) {
@@ -629,8 +669,8 @@ getattribute(string_view name, TypeDesc type, void* val)
         *(int*)val = oiio_use_tbb;
         return true;
     }
-    if (name == "debug" && type == TypeInt) {
-        *(int*)val = oiio_print_debug;
+    if (name == "ustring:cleanup" && type == TypeInt) {
+        *(int*)val = oiio_ustring_cleanup;
         return true;
     }
     if (name == "log_times" && type == TypeInt) {
@@ -714,7 +754,10 @@ getattribute(string_view name, TypeDesc type, void* val)
     return false;
 }
 
+OIIO_NAMESPACE_3_1_END
 
+
+OIIO_NAMESPACE_BEGIN
 
 namespace {
 
@@ -907,6 +950,18 @@ pvt::parallel_convert_from_float(const float* src, void* dst, size_t nvals,
     return dst;
 }
 
+OIIO_NAMESPACE_END
+
+
+OIIO_NAMESPACE_3_1_BEGIN
+
+
+static inline bool
+is_aligned_for(const void* p, TypeDesc type)
+{
+    return (uintptr_t(p) % std::max(size_t(type.basesize()), size_t(1))) == 0;
+}
+
 
 
 bool
@@ -919,25 +974,54 @@ convert_pixel_values(TypeDesc src_type, const void* src, TypeDesc dst_type,
         return true;
     }
 
-    if (dst_type == TypeFloat) {
-        // Special case -- converting non-float to float
-        pvt::convert_to_float(src, (float*)dst, n, src_type);
+    // Per-channel formats pack channels of differing sizes, so values in a
+    // native pixel need not be aligned for their type. Convert those via
+    // aligned temporaries.
+    if (!is_aligned_for(src, src_type) || !is_aligned_for(dst, dst_type)) {
+        size_t srcbytes = size_t(n) * src_type.size();
+        size_t dstbytes = size_t(n) * dst_type.size();
+        size_t srcpad   = round_to_multiple(srcbytes, sizeof(std::max_align_t));
+        size_t nblocks  = (srcpad + dstbytes + sizeof(std::max_align_t) - 1)
+                          / sizeof(std::max_align_t);
+        std::max_align_t* tmp;
+        OIIO_ALLOCATE_STACK_OR_HEAP(tmp, std::max_align_t, nblocks);
+        char* tmpdst = (char*)tmp + srcpad;
+        memcpy(tmp, src, srcbytes);
+        if (!convert_pixel_values(src_type, tmp, dst_type, tmpdst, n))
+            return false;
+        memcpy(dst, tmpdst, dstbytes);
+        return true;
+    }
+
+    // Dispatch on basetype: convert_to_float does, and returns src without
+    // copying for any FLOAT basetype, not just TypeFloat.
+    bool src_is_float = (src_type.basetype == TypeDesc::FLOAT);
+
+    if (dst_type.basetype == TypeDesc::FLOAT) {
+        // Special case -- converting to float
+        if (src_is_float)
+            memcpy(dst, src, n * sizeof(float));
+        else if (!OIIO::pvt::convert_to_float(src, (float*)dst, n, src_type))
+            return false;
         return true;
     }
 
     // Conversion is to a non-float type
 
     std::unique_ptr<float[]> tmp;  // In case we need a lot of temp space
-    float* buf = (float*)src;
-    if (src_type != TypeFloat) {
-        // If src is also not float, convert through an intermediate buffer
+    const float* buf = (const float*)src;
+    if (!src_is_float) {
+        // If src is not float, convert through an intermediate buffer
+        float* fbuf;
         if (n <= 4096)  // If < 16k, use the stack
-            buf = OIIO_ALLOCA(float, n);
+            fbuf = OIIO_ALLOCA(float, n);
         else {
             tmp.reset(new float[n]);  // Freed when tmp exists its scope
-            buf = tmp.get();
+            fbuf = tmp.get();
         }
-        pvt::convert_to_float(src, buf, n, src_type);
+        if (!OIIO::pvt::convert_to_float(src, fbuf, n, src_type))
+            return false;
+        buf = fbuf;
     }
 
     // Convert float to 'dst_type'
@@ -987,15 +1071,23 @@ convert_image(int nchannels, int width, int height, int depth, const void* src,
         for (int y = 0; y < height; ++y) {
             const char* f = (const char*)src
                             + (z * src_zstride + y * src_ystride);
-            char* t = (char*)dst + (z * dst_zstride + y * dst_ystride);
+            char* t       = (char*)dst + (z * dst_zstride + y * dst_ystride);
             if (contig) {
                 // Special case: pixels within each row are contiguous
                 // in both src and dst and we're copying all channels.
                 // Be efficient by converting each scanline as a single
                 // unit.  (Note that within convert_pixel_values, a memcpy
-                // will be used if the formats are identical.)
-                result &= convert_pixel_values(src_type, f, dst_type, t,
-                                               nchannels * width);
+                // will be used if the formats are identical.) A huge row
+                // goes in batches that fit convert_pixel_values' int count.
+                for (int64_t n = int64_t(nchannels) * width; n > 0;) {
+                    int batch = int(
+                        std::min<int64_t>(n, std::numeric_limits<int>::max()));
+                    result &= convert_pixel_values(src_type, f, dst_type, t,
+                                                   batch);
+                    f += batch * stride_t(src_type.size());
+                    t += batch * stride_t(dst_type.size());
+                    n -= batch;
+                }
             } else {
                 // General case -- anything goes with strides.
                 for (int x = 0; x < width; ++x) {
@@ -1021,9 +1113,8 @@ parallel_convert_image(int nchannels, int width, int height, int depth,
 {
     if (nthreads <= 0)
         nthreads = oiio_threads;
-    nthreads
-        = clamp(int((int64_t(width) * height * depth * nchannels) / 100000), 1,
-                nthreads);
+    nthreads = clamp(int((int64_t(width) * height * depth * nchannels) / 100000),
+                     1, nthreads);
     if (nthreads <= 1)
         return convert_image(nchannels, width, height, depth, src, src_type,
                              src_xstride, src_ystride, src_zstride, dst,
@@ -1064,7 +1155,7 @@ copy_image(int nchannels, int width, int height, int depth, const void* src,
         for (int y = 0; y < height; ++y) {
             const char* f = (const char*)src
                             + (z * src_zstride + y * src_ystride);
-            char* t = (char*)dst + (z * dst_zstride + y * dst_ystride);
+            char* t       = (char*)dst + (z * dst_zstride + y * dst_ystride);
             if (contig) {
                 // Special case: pixels within each row are contiguous
                 // in both src and dst and we're copying all channels.
@@ -1091,12 +1182,11 @@ void
 aligned_copy_image(const image_span<std::byte>& dst,
                    const image_span<const std::byte>& src)
 {
-    size_t systride  = src.ystride();
-    size_t dystride  = dst.ystride();
-    size_t chunksize = src.chansize() * src.nchannels();
-    size_t nT        = chunksize / sizeof(T);
-    size_t sstrideT  = src.xstride() / sizeof(T);
-    size_t dstrideT  = dst.xstride() / sizeof(T);
+    stride_t systride = src.ystride();
+    stride_t dystride = dst.ystride();
+    size_t nT         = src.chansize() * src.nchannels() / sizeof(T);
+    stride_t sstrideT = src.xstride() / stride_t(sizeof(T));
+    stride_t dstrideT = dst.xstride() / stride_t(sizeof(T));
     for (uint32_t z = 0; z < src.depth(); ++z) {
         std::byte* dscanline       = dst.getptr(0, 0, 0, z);
         const std::byte* sscanline = src.getptr(0, 0, 0, z);
@@ -1105,7 +1195,8 @@ aligned_copy_image(const image_span<std::byte>& dst,
             auto sscanlineT = reinterpret_cast<const T*>(sscanline);
             for (uint32_t x = 0; x < src.width(); ++x) {
                 for (size_t c = 0; c < nT; ++c) {
-                    dscanlineT[x * dstrideT + c] = sscanlineT[x * sstrideT + c];
+                    dscanlineT[x * dstrideT + stride_t(c)]
+                        = sscanlineT[x * sstrideT + stride_t(c)];
                 }
             }
             sscanline += systride;
@@ -1142,9 +1233,9 @@ copy_image(const image_span<std::byte>& dst,
         }
         return true;
     }
-    if (dst.is_contiguous_pixel()) {
-        size_t systride = src.ystride();
-        size_t dystride = dst.ystride();
+    if (src.is_contiguous_pixel() && dst.is_contiguous_pixel()) {
+        stride_t systride = src.ystride();
+        stride_t dystride = dst.ystride();
         // Pixels are contiguous -- do one memcpy per pixel
         size_t chunksize = src.chansize() * src.nchannels();
 #if 1
@@ -1152,7 +1243,8 @@ copy_image(const image_span<std::byte>& dst,
         // result is a multiple of 4, we can copy 4 bytes at a time.
         size_t mashed = (chunksize | uintptr_t(src.data())
                          | uintptr_t(dst.data()) | src.xstride() | src.ystride()
-                         | src.zstride());
+                         | src.zstride() | dst.xstride() | dst.ystride()
+                         | dst.zstride());
         if ((mashed & 3) == 0) {
             aligned_copy_image<uint32_t>(dst, src);
             return true;
@@ -1187,7 +1279,7 @@ copy_image(const image_span<std::byte>& dst,
             for (uint32_t x = 0; x < src.width(); ++x) {
                 std::byte* dpel       = dscanline + x * dst.xstride();
                 const std::byte* spel = sscanline + x * src.xstride();
-                for (uint32_t c = 0; x < src.nchannels(); ++c) {
+                for (uint32_t c = 0; c < src.nchannels(); ++c) {
                     memcpy(dpel + c * dst.chanstride(),
                            spel + c * src.chanstride(), chunksize);
                 }
@@ -1219,10 +1311,9 @@ add_bluenoise(int nchannels, int width, int height, int depth, float* data,
                     int channel = c + chorigin;
                     if (channel == alpha_channel || channel == z_channel)
                         continue;
-                    float dither
-                        = pvt::bluenoise_4chan_ptr(x + xorigin, y + yorigin,
-                                                   z + zorigin, channel & (~3),
-                                                   ditherseed)[channel & 3];
+                    float dither = OIIO::pvt::bluenoise_4chan_ptr(
+                        x + xorigin, y + yorigin, z + zorigin, channel & (~3),
+                        ditherseed)[channel & 3];
                     *val += ditheramplitude * (dither - 0.5f);
                 }
             }
@@ -1277,7 +1368,7 @@ premult(int nchannels, int width, int height, int depth, int chbegin, int chend,
         TypeDesc datatype, void* data, stride_t xstride, stride_t ystride,
         stride_t zstride, int alpha_channel, int z_channel)
 {
-    if (alpha_channel < 0 || alpha_channel > nchannels)
+    if (alpha_channel < 0 || alpha_channel >= nchannels)
         return;  // nothing to do
     ImageSpec::auto_stride(xstride, ystride, zstride, datatype.size(),
                            nchannels, width, height);
@@ -1432,4 +1523,19 @@ image_span_within_span(const image_span<const std::byte>& ispan,
 }
 
 
+OIIO_NAMESPACE_3_1_END
+
+
+// A symbol is put in each namespace so that we can double check is in the
+// namespace we think it's in.
+OIIO_NAMESPACE_3_1_BEGIN
+const int oiio_3_1_namespace_canary = 0;
+OIIO_NAMESPACE_3_1_END
+
+OIIO_NAMESPACE_3_2_BEGIN
+const int oiio_3_2_namespace_canary = 0;
+OIIO_NAMESPACE_3_2_END
+
+OIIO_NAMESPACE_BEGIN
+const int oiio_current_namespace_canary = 0;
 OIIO_NAMESPACE_END

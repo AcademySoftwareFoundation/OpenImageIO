@@ -30,7 +30,7 @@
 #define OIIO_TIMER_LINUX_USE_clock_gettime 1
 
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
 
 /// Simple timer class.
 ///
@@ -247,11 +247,7 @@ class ScopedTimer {
 public:
     /// Given a reference to a timer, start it when this constructor
     /// occurs.
-    ScopedTimer(Timer& t)
-        : m_timer(t)
-    {
-        start();
-    }
+    ScopedTimer(Timer& t) : m_timer(t) { start(); }
 
     /// Stop the timer from ticking when this object is destroyed (i.e.
     /// it leaves scope).
@@ -275,4 +271,4 @@ private:
 
 
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

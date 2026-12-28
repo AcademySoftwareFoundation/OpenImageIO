@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
+#include <atomic>
 #include <cmath>
 #include <iostream>
 
@@ -16,7 +17,7 @@
 #include "imageio_pvt.h"
 
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
 
 
 template<class D, class S = D>
@@ -33,7 +34,7 @@ flip_(ImageBuf& dst, const ImageBuf& src, ROI dst_roi, int /*nthreads*/)
         for (int c = dst_roi.chbegin; c < dst_roi.chend; ++c)
             d[c] = s[c];
     }
-    return true;
+    return !s.has_error();
 }
 
 
@@ -45,7 +46,7 @@ ImageBufAlgo::flip(ImageBuf& dst, const ImageBuf& src, ROI roi, int nthreads)
         tmp.swap(const_cast<ImageBuf&>(src));
         return flip(dst, tmp, roi, nthreads);
     }
-    pvt::LoggedTimer logtime("IBA::flip");
+    OIIO::pvt::LoggedTimer logtime("IBA::flip");
 
     ROI src_roi      = roi.defined() ? roi : src.roi();
     ROI src_roi_full = src.roi_full();
@@ -58,7 +59,7 @@ ImageBufAlgo::flip(ImageBuf& dst, const ImageBuf& src, ROI roi, int nthreads)
 
     // Compute the destination ROI, it's the source ROI reflected across
     // the midline of the display window.
-    if (!IBAprep(dst_roi, &dst, &src))
+    if (!IBAprep(dst_roi, &dst, &src, IBAprep_CLAMP_MUTUAL_NCHANNELS))
         return false;
     bool ok;
     OIIO_DISPATCH_COMMON_TYPES2(ok, "flip", flip_, dst.spec().format,
@@ -82,7 +83,7 @@ flop_(ImageBuf& dst, const ImageBuf& src, ROI dst_roi, int /*nthreads*/)
         for (int c = dst_roi.chbegin; c < dst_roi.chend; ++c)
             d[c] = s[c];
     }
-    return true;
+    return !s.has_error();
 }
 
 
@@ -95,7 +96,7 @@ ImageBufAlgo::flop(ImageBuf& dst, const ImageBuf& src, ROI roi, int nthreads)
         return flop(dst, tmp, roi, nthreads);
     }
 
-    pvt::LoggedTimer logtime("IBA::flop");
+    OIIO::pvt::LoggedTimer logtime("IBA::flop");
     ROI src_roi      = roi.defined() ? roi : src.roi();
     ROI src_roi_full = src.roi_full();
     int offset       = src_roi.xbegin - src_roi_full.xbegin;
@@ -107,7 +108,7 @@ ImageBufAlgo::flop(ImageBuf& dst, const ImageBuf& src, ROI roi, int nthreads)
 
     // Compute the destination ROI, it's the source ROI reflected across
     // the midline of the display window.
-    if (!IBAprep(dst_roi, &dst, &src))
+    if (!IBAprep(dst_roi, &dst, &src, IBAprep_CLAMP_MUTUAL_NCHANNELS))
         return false;
     bool ok;
     OIIO_DISPATCH_COMMON_TYPES2(ok, "flop", flop_, dst.spec().format,
@@ -153,7 +154,7 @@ rotate90_(ImageBuf& dst, const ImageBuf& src, ROI dst_roi, int /*nthreads*/)
         for (int c = dst_roi.chbegin; c < dst_roi.chend; ++c)
             d[c] = s[c];
     }
-    return true;
+    return !s.has_error();
 }
 
 
@@ -167,7 +168,7 @@ ImageBufAlgo::rotate90(ImageBuf& dst, const ImageBuf& src, ROI roi,
         return rotate90(dst, tmp, roi, nthreads);
     }
 
-    pvt::LoggedTimer logtime("IBA::rotate90");
+    OIIO::pvt::LoggedTimer logtime("IBA::rotate90");
     ROI src_roi      = roi.defined() ? roi : src.roi();
     ROI src_roi_full = src.roi_full();
 
@@ -188,7 +189,7 @@ ImageBufAlgo::rotate90(ImageBuf& dst, const ImageBuf& src, ROI roi,
                  && dst_roi.height() == src_roi.width());
 
     bool dst_initialized = dst.initialized();
-    if (!IBAprep(dst_roi, &dst, &src))
+    if (!IBAprep(dst_roi, &dst, &src, IBAprep_CLAMP_MUTUAL_NCHANNELS))
         return false;
     if (!dst_initialized)
         dst.set_roi_full(dst_roi_full);
@@ -216,7 +217,7 @@ rotate180_(ImageBuf& dst, const ImageBuf& src, ROI dst_roi, int /*nthreads*/)
         for (int c = dst_roi.chbegin; c < dst_roi.chend; ++c)
             d[c] = s[c];
     }
-    return true;
+    return !s.has_error();
 }
 
 
@@ -230,7 +231,7 @@ ImageBufAlgo::rotate180(ImageBuf& dst, const ImageBuf& src, ROI roi,
         return rotate180(dst, tmp, roi, nthreads);
     }
 
-    pvt::LoggedTimer logtime("IBA::rotate180");
+    OIIO::pvt::LoggedTimer logtime("IBA::rotate180");
     ROI src_roi      = roi.defined() ? roi : src.roi();
     ROI src_roi_full = src.roi_full();
     int xoffset      = src_roi.xbegin - src_roi_full.xbegin;
@@ -245,7 +246,7 @@ ImageBufAlgo::rotate180(ImageBuf& dst, const ImageBuf& src, ROI roi,
 
     // Compute the destination ROI, it's the source ROI reflected across
     // the midline of the display window.
-    if (!IBAprep(dst_roi, &dst, &src))
+    if (!IBAprep(dst_roi, &dst, &src, IBAprep_CLAMP_MUTUAL_NCHANNELS))
         return false;
     bool ok;
     OIIO_DISPATCH_COMMON_TYPES2(ok, "rotate180", rotate180_, dst.spec().format,
@@ -267,7 +268,7 @@ rotate270_(ImageBuf& dst, const ImageBuf& src, ROI dst_roi, int /*nthreads*/)
         for (int c = dst_roi.chbegin; c < dst_roi.chend; ++c)
             d[c] = s[c];
     }
-    return true;
+    return !s.has_error();
 }
 
 
@@ -281,7 +282,7 @@ ImageBufAlgo::rotate270(ImageBuf& dst, const ImageBuf& src, ROI roi,
         return rotate270(dst, tmp, roi, nthreads);
     }
 
-    pvt::LoggedTimer logtime("IBA::rotate270");
+    OIIO::pvt::LoggedTimer logtime("IBA::rotate270");
     ROI src_roi      = roi.defined() ? roi : src.roi();
     ROI src_roi_full = src.roi_full();
 
@@ -302,7 +303,7 @@ ImageBufAlgo::rotate270(ImageBuf& dst, const ImageBuf& src, ROI roi,
                  && dst_roi.height() == src_roi.width());
 
     bool dst_initialized = dst.initialized();
-    if (!IBAprep(dst_roi, &dst, &src))
+    if (!IBAprep(dst_roi, &dst, &src, IBAprep_CLAMP_MUTUAL_NCHANNELS))
         return false;
     if (!dst_initialized)
         dst.set_roi_full(dst_roi_full);
@@ -362,7 +363,7 @@ ImageBufAlgo::reorient(ImageBuf& dst, const ImageBuf& src, int nthreads)
     case 3: ok = ImageBufAlgo::rotate180(dst, src, ROI(), nthreads); break;
     case 4: ok = ImageBufAlgo::flip(dst, src, ROI(), nthreads); break;
     case 5:
-        ok = ImageBufAlgo::rotate270(tmp, src, ROI(), nthreads);
+        ok = ImageBufAlgo::rotate90(tmp, src, ROI(), nthreads);
         if (ok)
             ok = ImageBufAlgo::flop(dst, tmp, ROI(), nthreads);
         else
@@ -370,7 +371,7 @@ ImageBufAlgo::reorient(ImageBuf& dst, const ImageBuf& src, int nthreads)
         break;
     case 6: ok = ImageBufAlgo::rotate90(dst, src, ROI(), nthreads); break;
     case 7:
-        ok = ImageBufAlgo::flip(tmp, src, ROI(), nthreads);
+        ok = ImageBufAlgo::flop(tmp, src, ROI(), nthreads);
         if (ok)
             ok = ImageBufAlgo::rotate90(dst, tmp, ROI(), nthreads);
         else
@@ -400,6 +401,7 @@ template<typename DSTTYPE, typename SRCTYPE = DSTTYPE>
 static bool
 transpose_(ImageBuf& dst, const ImageBuf& src, ROI roi, int nthreads)
 {
+    std::atomic<bool> ok(true);
     ImageBufAlgo::parallel_image(roi, nthreads, [&](ROI roi) {
         ImageBuf::ConstIterator<SRCTYPE, DSTTYPE> s(src, roi);
         ImageBuf::Iterator<DSTTYPE, DSTTYPE> d(dst);
@@ -410,8 +412,10 @@ transpose_(ImageBuf& dst, const ImageBuf& src, ROI roi, int nthreads)
             for (int c = roi.chbegin; c < roi.chend; ++c)
                 d[c] = s[c];
         }
+        if (s.has_error())
+            ok = false;
     });
-    return true;
+    return ok;
 }
 
 
@@ -420,7 +424,7 @@ bool
 ImageBufAlgo::transpose(ImageBuf& dst, const ImageBuf& src, ROI roi,
                         int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::transpose");
+    OIIO::pvt::LoggedTimer logtime("IBA::transpose");
     if (!roi.defined())
         roi = get_roi(src.spec());
     roi.chend = std::min(roi.chend, src.nchannels());
@@ -430,6 +434,9 @@ ImageBufAlgo::transpose(ImageBuf& dst, const ImageBuf& src, ROI roi,
     ParamValue options[] = { { "dst_format", src.spec().format.c_str() } };
     if (!IBAprep(dst_roi, dst, {}, options))
         return false;
+    // The kernel walks the src ROI; keep its channels within both images
+    roi.chbegin = std::max(roi.chbegin, 0);
+    roi.chend   = std::min(roi.chend, dst.nchannels());
     if (!dst_initialized) {
         ROI r = src.roi_full();
         ROI dst_roi_full(r.ybegin, r.yend, r.xbegin, r.xend, r.zbegin, r.zend,
@@ -459,4 +466,4 @@ ImageBufAlgo::transpose(const ImageBuf& src, ROI roi, int nthreads)
     return result;
 }
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

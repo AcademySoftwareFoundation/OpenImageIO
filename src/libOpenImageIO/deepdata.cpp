@@ -3,9 +3,13 @@
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <limits>
 #include <numeric>
+#include <vector>
 
 #include <OpenImageIO/half.h>
 
@@ -16,7 +20,9 @@
 #include <OpenImageIO/strutil.h>
 #include <OpenImageIO/thread.h>
 
-OIIO_NAMESPACE_BEGIN
+#include "imageio_pvt.h"
+
+OIIO_NAMESPACE_3_1_BEGIN
 
 
 // Each pixel has a capacity (number of samples allocated) and a number of
@@ -32,6 +38,9 @@ OIIO_NAMESPACE_BEGIN
 
 
 class DeepData::Impl {  // holds all the nontrivial stuff
+    // NOTE: Because the definition of DeepData::Impl is not exposed
+    // externally, it can change at will even though it's inside the v3_1
+    // namespace.
     friend class DeepData;
 
 public:
@@ -45,9 +54,9 @@ public:
     std::vector<char> m_data;  // for each sample [p][s][c]
     std::vector<std::string> m_channelnames;  // For each channel[c]
     std::vector<int> m_myalphachannel;        // For each channel[c], its alpha
-        // myalphachannel[c] gives the alpha channel corresponding to channel
-        // c, or c if it is itself an alpha, or -1 if it doesn't appear to
-        // be a color channel at all.
+    // myalphachannel[c] gives the alpha channel corresponding to channel
+    // c, or c if it is itself an alpha, or -1 if it doesn't appear to
+    // be a color channel at all.
     size_t m_samplesize;
     int m_z_channel, m_zback_channel;
     int m_alpha_channel;
@@ -57,11 +66,7 @@ public:
     bool m_allocated;
     spin_mutex m_mutex;
 
-    Impl()
-        : m_allocated(false)
-    {
-        clear();
-    }
+    Impl() : m_allocated(false) { clear(); }
 
     void clear()
     {
@@ -144,29 +149,27 @@ public:
 
 
 
-DeepData::DeepData()
-    : m_impl(NULL)
-    , m_npixels(0)
-    , m_nchannels(0)
+DeepData::DeepData() : m_impl(NULL), m_npixels(0), m_nchannels(0)
 {
 }
 
 
 
-DeepData::DeepData(const ImageSpec& spec)
-    : m_impl(NULL)
+DeepData::DeepData(const ImageSpec& spec) : m_impl(NULL)
 {
     init(spec);
 }
 
 
 
-DeepData::~DeepData() { delete m_impl; }
+DeepData::~DeepData()
+{
+    delete m_impl;
+}
 
 
 
-DeepData::DeepData(const DeepData& src)
-    : m_impl(NULL)
+DeepData::DeepData(const DeepData& src) : m_impl(NULL)
 {
     m_npixels   = src.m_npixels;
     m_nchannels = src.m_nchannels;
@@ -206,7 +209,8 @@ DeepData::DeepData(const DeepData& src, cspan<TypeDesc> channeltypes)
     set_all_samples(src.all_samples());
     // Copy the data from src to this
     for (int64_t p = 0, np = pixels(); p < np; ++p) {
-        copy_deep_pixel(p, src, p);
+        bool ok = copy_deep_pixel(p, src, p);
+        OIIO_CONTRACT_ASSERT(ok);
     }
 }
 
@@ -795,8 +799,8 @@ DeepData::set_deep_value(int64_t pixel, int channel, int sample, uint32_t value)
         DataArrayProxy<char, uint32_t>((char*)ptr)[0] = value;
         break;
     case TypeDesc::UINT16:
-        DataArrayProxy<unsigned short, uint32_t>((unsigned short*)ptr)[0]
-            = value;
+        DataArrayProxy<unsigned short, uint32_t>(
+            (unsigned short*)ptr)[0] = value;
         break;
     case TypeDesc::INT16:
         DataArrayProxy<short, uint32_t>((short*)ptr)[0] = value;
@@ -950,11 +954,95 @@ DeepData::copy_deep_pixel(int64_t pixel, const DeepData& src, int64_t srcpixel)
 
 
 
-bool
-DeepData::split(int64_t pixel, float depth)
+namespace {
+
+// Split sample s of the pixel at depth (which must be strictly between its
+// z and zback), putting the back part in sample s+1, which must already
+// exist and will be overwritten.
+// See https://openexr.com/en/latest/InterpretingDeepPixels.html
+void
+split_sample(DeepData& dd, int64_t pixel, int s, float depth, int zchan,
+             int zbackchan, cspan<int> myalphachannel)
 {
     using std::expm1;
     using std::log1p;
+    int nchans = dd.channels();
+    float zf   = dd.deep_value(pixel, zchan, s);      // z front
+    float zb   = dd.deep_value(pixel, zbackchan, s);  // z back
+    // copy_deep_sample at this point with these arguments likely returns true
+    bool ok = dd.copy_deep_sample(pixel, s + 1, dd, pixel, s);
+    OIIO_CONTRACT_ASSERT(ok);
+    dd.set_deep_value(pixel, zbackchan, s, depth);
+    dd.set_deep_value(pixel, zchan, s + 1, depth);
+    // We have to proceed in two passes, since we may reuse the
+    // alpha values, we can't overwrite them yet.
+    for (int c = 0; c < nchans; ++c) {
+        int alphachan = myalphachannel[c];
+        if (alphachan < 0       // No alpha
+            || alphachan == c)  // This is an alpha!
+            continue;
+        float a = clamp(dd.deep_value(pixel, alphachan, s), 0.0f, 1.0f);
+        if (a == 1.0f)  // Opaque or channels without alpha, we're done.
+            continue;
+        float xf = (depth - zf) / (zb - zf);
+        float xb = (zb - depth) / (zb - zf);
+        if (a > std::numeric_limits<float>::min()) {
+            float af  = -expm1(xf * log1p(-a));
+            float ab  = -expm1(xb * log1p(-a));
+            float val = dd.deep_value(pixel, c, s);
+            dd.set_deep_value(pixel, c, s, (af / a) * val);
+            dd.set_deep_value(pixel, c, s + 1, (ab / a) * val);
+        } else {
+            float val = dd.deep_value(pixel, c, s);
+            dd.set_deep_value(pixel, c, s, val * xf);
+            dd.set_deep_value(pixel, c, s + 1, val * xb);
+        }
+    }
+    // Now that we've adjusted the colors, do the alphas
+    for (int c = 0; c < nchans; ++c) {
+        int alphachan = myalphachannel[c];
+        if (alphachan != c)
+            continue;  // skip if not an alpha
+        float a = clamp(dd.deep_value(pixel, alphachan, s), 0.0f, 1.0f);
+        if (a == 1.0f)  // Opaque or channels without alpha, we're done.
+            continue;
+        float xf = (depth - zf) / (zb - zf);
+        float xb = (zb - depth) / (zb - zf);
+        if (a > std::numeric_limits<float>::min()) {
+            float af = -expm1(xf * log1p(-a));
+            float ab = -expm1(xb * log1p(-a));
+            dd.set_deep_value(pixel, c, s, af);
+            dd.set_deep_value(pixel, c, s + 1, ab);
+        } else {
+            dd.set_deep_value(pixel, c, s, a * xf);
+            dd.set_deep_value(pixel, c, s + 1, a * xb);
+        }
+    }
+}
+
+
+
+// Find the range [lo,hi) of indices of the sorted depths that lie strictly
+// between z and zback.
+void
+split_range(cspan<float> depths, float z, float zback, size_t& lo, size_t& hi)
+{
+    lo = hi = 0;
+    if (z < zback) {
+        auto b = std::upper_bound(depths.begin(), depths.end(), z);
+        auto e = std::lower_bound(b, depths.end(), zback);
+        lo     = size_t(b - depths.begin());
+        hi     = size_t(e - depths.begin());
+    }
+}
+
+}  // namespace
+
+
+
+bool
+DeepData::split(int64_t pixel, float depth)
+{
     bool splits_occurred = false;
     int zchan            = m_impl->m_z_channel;
     int zbackchan        = m_impl->m_zback_channel;
@@ -962,62 +1050,15 @@ DeepData::split(int64_t pixel, float depth)
         return false;  // No channel labeled Z -- we don't know what to do
     if (zbackchan < 0)
         return false;  // The samples are not extended -- nothing to split
-    int nchans = channels();
     for (int s = 0; s < samples(pixel); ++s) {
         float zf = deep_value(pixel, zchan, s);      // z front
         float zb = deep_value(pixel, zbackchan, s);  // z back
         if (zf < depth && zb > depth) {
             // The sample spans depth, so split it.
-            // See http://www.openexr.com/InterpretingDeepPixels.pdf
             splits_occurred = true;
             insert_samples(pixel, s + 1);
-            copy_deep_sample(pixel, s + 1, *this, pixel, s);
-            set_deep_value(pixel, zbackchan, s, depth);
-            set_deep_value(pixel, zchan, s + 1, depth);
-            // We have to proceed in two passes, since we may reuse the
-            // alpha values, we can't overwrite them yet.
-            for (int c = 0; c < nchans; ++c) {
-                int alphachan = m_impl->m_myalphachannel[c];
-                if (alphachan < 0       // No alpha
-                    || alphachan == c)  // This is an alpha!
-                    continue;
-                float a = clamp(deep_value(pixel, alphachan, s), 0.0f, 1.0f);
-                if (a == 1.0f)  // Opaque or channels without alpha, we're done.
-                    continue;
-                float xf = (depth - zf) / (zb - zf);
-                float xb = (zb - depth) / (zb - zf);
-                if (a > std::numeric_limits<float>::min()) {
-                    float af  = -expm1(xf * log1p(-a));
-                    float ab  = -expm1(xb * log1p(-a));
-                    float val = deep_value(pixel, c, s);
-                    set_deep_value(pixel, c, s, (af / a) * val);
-                    set_deep_value(pixel, c, s + 1, (ab / a) * val);
-                } else {
-                    float val = deep_value(pixel, c, s);
-                    set_deep_value(pixel, c, s, val * xf);
-                    set_deep_value(pixel, c, s + 1, val * xb);
-                }
-            }
-            // Now that we've adjusted the colors, do the alphas
-            for (int c = 0; c < nchans; ++c) {
-                int alphachan = m_impl->m_myalphachannel[c];
-                if (alphachan != c)
-                    continue;  // skip if not an alpha
-                float a = clamp(deep_value(pixel, alphachan, s), 0.0f, 1.0f);
-                if (a == 1.0f)  // Opaque or channels without alpha, we're done.
-                    continue;
-                float xf = (depth - zf) / (zb - zf);
-                float xb = (zb - depth) / (zb - zf);
-                if (a > std::numeric_limits<float>::min()) {
-                    float af = -expm1(xf * log1p(-a));
-                    float ab = -expm1(xb * log1p(-a));
-                    set_deep_value(pixel, c, s, af);
-                    set_deep_value(pixel, c, s + 1, ab);
-                } else {
-                    set_deep_value(pixel, c, s, a * xf);
-                    set_deep_value(pixel, c, s + 1, a * xb);
-                }
-            }
+            split_sample(*this, pixel, s, depth, zchan, zbackchan,
+                         m_impl->m_myalphachannel);
         }
     }
     return splits_occurred;
@@ -1030,11 +1071,9 @@ namespace {
 // Comparator functor for depth sorting sample indices of a deep pixel.
 class SampleComparator {
 public:
-    SampleComparator(const DeepData& dd, int pixel, int zchan, int zbackchan)
-        : deepdata(dd)
-        , pixel(pixel)
-        , zchan(zchan)
-        , zbackchan(zbackchan)
+    SampleComparator(const DeepData& dd, int64_t pixel, int zchan,
+                     int zbackchan)
+        : deepdata(dd), pixel(pixel), zchan(zchan), zbackchan(zbackchan)
     {
     }
     bool operator()(int i, int j) const
@@ -1054,7 +1093,7 @@ public:
 
 private:
     const DeepData& deepdata;
-    int pixel;
+    int64_t pixel;
     int zchan, zbackchan;
 };
 
@@ -1068,7 +1107,7 @@ DeepData::sort(int64_t pixel)
     int zchan = m_impl->m_z_channel;
     if (zchan < 0)
         return;  // No channel labeled Z -- we don't know what to do
-    int zbackchan = m_impl->m_z_channel;
+    int zbackchan = m_impl->m_zback_channel;
     if (zbackchan < 0)
         zbackchan = zchan;
     int nsamples = samples(pixel);
@@ -1078,14 +1117,16 @@ DeepData::sort(int64_t pixel)
     // Ick, std::sort and friends take a custom comparator, but not a custom
     // swapper, so there's no way to std::sort a data type whose size is not
     // known at compile time. So we just sort the indices!
-    int* sample_indices = OIIO_ALLOCA(int, nsamples);
+    int* sample_indices;
+    OIIO_ALLOCATE_STACK_OR_HEAP(sample_indices, int, nsamples);
     std::iota(sample_indices, sample_indices + nsamples, 0);
     std::stable_sort(sample_indices, sample_indices + nsamples,
                      SampleComparator(*this, pixel, zchan, zbackchan));
 
     // Now copy around using a temp buffer
     size_t samplebytes = samplesize();
-    char* tmppixel     = OIIO_ALLOCA(char, samplebytes* nsamples);
+    char* tmppixel;
+    OIIO_ALLOCATE_STACK_OR_HEAP(tmppixel, char, samplebytes* nsamples);
     memcpy(tmppixel, data_ptr(pixel, 0, 0), samplebytes * nsamples);
     for (int i = 0; i < nsamples; ++i)
         memcpy(data_ptr(pixel, 0, i),
@@ -1104,29 +1145,31 @@ DeepData::merge_overlaps(int64_t pixel)
         return;  // No channel labeled Z -- we don't know what to do
     if (zbackchan < 0)
         zbackchan = zchan;  // Missing Zback -- use Z
-    int nchans = channels();
-    for (int s = 1 /* YES, 1 */; s < samples(pixel); ++s) {
+    int nchans   = channels();
+    int nsamples = samples(pixel);
+    if (nsamples < 2)
+        return;
+    // Compact in one pass: last is the last kept sample, which absorbs every
+    // following sample with identical z and zback.
+    size_t samplebytes = samplesize();
+    int last           = 0;
+    for (int s = 1 /* YES, 1 */; s < nsamples; ++s) {
         float zf = deep_value(pixel, zchan, s);      // z front
         float zb = deep_value(pixel, zbackchan, s);  // z back
-        if (zf == deep_value(pixel, zchan, s - 1)
-            && zb == deep_value(pixel, zbackchan, s - 1)) {
+        if (zf == deep_value(pixel, zchan, last)
+            && zb == deep_value(pixel, zbackchan, last)) {
             // The samples overlap exactly, merge them per
-            // See http://www.openexr.com/InterpretingDeepPixels.pdf
+            // See https://openexr.com/en/latest/InterpretingDeepPixels.html
             for (int c = 0; c < nchans; ++c) {  // set the colors
                 int alphachan = m_impl->m_myalphachannel[c];
                 if (alphachan < 0)
                     continue;  // Not color or alpha
                 if (alphachan == c)
                     continue;  // Adjust the alphas in a second pass below
-                float a1 = (alphachan < 0)
-                               ? 1.0f
-                               : clamp(deep_value(pixel, alphachan, s - 1),
-                                       0.0f, 1.0f);
-                float a2 = (alphachan < 0)
-                               ? 1.0f
-                               : clamp(deep_value(pixel, alphachan, s), 0.0f,
-                                       1.0f);
-                float c1 = deep_value(pixel, c, s - 1);
+                float a1 = clamp(deep_value(pixel, alphachan, last), 0.0f,
+                                 1.0f);
+                float a2 = clamp(deep_value(pixel, alphachan, s), 0.0f, 1.0f);
+                float c1 = deep_value(pixel, c, last);
                 float c2 = deep_value(pixel, c, s);
                 float am = a1 + a2 - a1 * a2;
                 float cm;
@@ -1146,67 +1189,111 @@ DeepData::merge_overlaps(int64_t pixel)
                     float w = (u > 1.0f || am < u * MAX) ? am / u : 1.0f;
                     cm      = (c1 * v1 + c2 * v2) * w;
                 }
-                set_deep_value(pixel, c, s - 1, cm);  // setting color
+                set_deep_value(pixel, c, last, cm);  // setting color
             }
             for (int c = 0; c < nchans; ++c) {  // set the alphas
                 int alphachan = m_impl->m_myalphachannel[c];
                 if (alphachan != c)
                     continue;  // This pass is only for alphas
-                float a1 = (alphachan < 0)
-                               ? 1.0f
-                               : clamp(deep_value(pixel, alphachan, s - 1),
-                                       0.0f, 1.0f);
-                float a2 = (alphachan < 0)
-                               ? 1.0f
-                               : clamp(deep_value(pixel, alphachan, s), 0.0f,
-                                       1.0f);
+                float a1 = clamp(deep_value(pixel, alphachan, last), 0.0f,
+                                 1.0f);
+                float a2 = clamp(deep_value(pixel, alphachan, s), 0.0f, 1.0f);
                 float am = a1 + a2 - a1 * a2;
-                set_deep_value(pixel, c, s - 1, am);  // setting alpha
+                set_deep_value(pixel, c, last, am);  // setting alpha
             }
-            // Now eliminate sample s and revisit again
-            erase_samples(pixel, s, 1);
-            --s;
+        } else if (++last != s) {
+            memcpy(data_ptr(pixel, 0, last), data_ptr(pixel, 0, s),
+                   samplebytes);
         }
     }
+    set_samples(pixel, last + 1);
 }
 
 
 
-void
-DeepData::merge_deep_pixels(int64_t pixel, const DeepData& src, int srcpixel)
+bool
+DeepData::merge_deep_pixels(int64_t pixel, const DeepData& src,
+                            int64_t srcpixel)
 {
     int srcsamples = src.samples(srcpixel);
     if (srcsamples == 0)
-        return;  // No samples to merge
+        return true;  // No samples to merge
     int dstsamples = samples(pixel);
     if (dstsamples == 0) {
         // Nothing in our pixel yet, so just copy src's pixel
-        copy_deep_pixel(pixel, src, srcpixel);
-        return;
+        return copy_deep_pixel(pixel, src, srcpixel);
     }
 
     // Need to merge the pixels
 
     // First, merge all of src's samples into our pixel
     set_samples(pixel, dstsamples + srcsamples);
-    for (int i = 0; i < srcsamples; ++i)
-        copy_deep_sample(pixel, dstsamples + i, src, srcpixel, i);
+    for (int i = 0; i < srcsamples; ++i) {
+        bool ok = copy_deep_sample(pixel, dstsamples + i, src, srcpixel, i);
+        if (!ok)
+            return false;
+    }
 
     // Now ALL the samples from both images are in our pixel.
     // Mutually split the samples against each other.
-    sort(pixel);  // sort first so we only loop once
+    sort(pixel);
     int zchan     = m_impl->m_z_channel;
     int zbackchan = m_impl->m_zback_channel;
-    for (int s = 0; s < samples(pixel); ++s) {
-        float z     = deep_value(pixel, zchan, s);
-        float zback = deep_value(pixel, zbackchan, s);
-        split(pixel, z);
-        split(pixel, zback);
+    if (zchan >= 0 && zbackchan >= 0) {
+        // Split each sample at the distinct depths it spans, in ascending
+        // order, building the result in place, back to front, after growing
+        // the pixel once to its final size.
+        int nsamples = samples(pixel);
+        std::vector<float> z(nsamples), zback(nsamples);
+        for (int s = 0; s < nsamples; ++s) {
+            z[s]     = deep_value(pixel, zchan, s);
+            zback[s] = deep_value(pixel, zbackchan, s);
+        }
+        std::vector<float> depths = pvt::deep_split_depths(z, zback);
+        std::vector<size_t> next  = pvt::deep_split_next(depths,
+                                                         channeltype(zchan));
+        int64_t maxsamples        = pvt::deep_split_limit(samplesize());
+        int64_t total = pvt::deep_split_count(depths, next, z, zback,
+                                              maxsamples);
+        if (total > maxsamples)
+            return false;
+        if (total > nsamples) {
+            set_samples(pixel, int(total));
+            size_t samplebytes = samplesize();
+            int64_t dst        = total;
+            for (int s = nsamples - 1; s >= 0; --s) {
+                size_t lo = 0, hi = 0;
+                split_range(depths, z[s], zback[s], lo, hi);
+                --dst;
+                for (size_t d = lo; d < hi; d = next[d])
+                    --dst;
+                if (dst != s)
+                    memcpy(data_ptr(pixel, 0, int(dst)), data_ptr(pixel, 0, s),
+                           samplebytes);
+                int p = int(dst);
+                for (size_t d = lo; d < hi; d = next[d], ++p)
+                    split_sample(*this, pixel, p, depths[d], zchan, zbackchan,
+                                 m_impl->m_myalphachannel);
+            }
+            OIIO_DASSERT(dst == 0);
+        }
     }
     sort(pixel);
 
     // Now merge the overlaps
     merge_overlaps(pixel);
+    return true;
+}
+
+
+
+// DEPRECATED(3.2): use the version with int64_t
+void
+DeepData::merge_deep_pixels(int64_t pixel, const DeepData& src, int srcpixel)
+{
+    // Deprecated overload stays void, so discard the bool status from
+    // the int64_t version.
+    (void)merge_deep_pixels(pixel, src, int64_t(srcpixel));
 }
 
 
@@ -1273,4 +1360,83 @@ DeepData::occlusion_cull(int64_t pixel)
 }
 
 
-OIIO_NAMESPACE_END
+std::vector<float>
+pvt::deep_split_depths(cspan<float> z, cspan<float> zback)
+{
+    std::vector<float> depths;
+    depths.reserve(z.size() + zback.size());
+    for (float d : z)
+        if (!std::isnan(d))
+            depths.push_back(d);
+    for (float d : zback)
+        if (!std::isnan(d))
+            depths.push_back(d);
+    std::sort(depths.begin(), depths.end());
+    depths.erase(std::unique(depths.begin(), depths.end()), depths.end());
+    return depths;
+}
+
+
+
+std::vector<size_t>
+pvt::deep_split_next(cspan<float> depths, TypeDesc ztype)
+{
+    size_t n = depths.size();
+    std::vector<size_t> next(n);
+    std::iota(next.begin(), next.end(), size_t(1));
+    if (ztype == TypeFloat || n == 0)
+        return next;
+    // Round trip through a scratch channel of the right type
+    DeepData scratch;
+    scratch.init(1, 1, ztype, std::string("Z"));
+    scratch.set_samples(0, 1);
+    for (size_t i = 0; i < n; ++i) {
+        scratch.set_deep_value(0, 0, 0, depths[i]);
+        float front = scratch.deep_value(0, 0, 0);
+        auto d  = std::upper_bound(depths.begin() + i + 1, depths.end(), front);
+        next[i] = size_t(d - depths.begin());
+    }
+    return next;
+}
+
+
+
+int64_t
+pvt::deep_split_count(cspan<float> depths, cspan<size_t> next, cspan<float> z,
+                      cspan<float> zback, int64_t maxsamples)
+{
+    OIIO_DASSERT(z.size() == zback.size() && depths.size() == next.size());
+    // If no depth skips any others, no need to walk each sample's splits.
+    bool skips = false;
+    for (size_t i = 0; i < next.size(); ++i)
+        skips |= (next[i] != i + 1);
+    int64_t total = int64_t(std::min(z.size(), zback.size()));
+    for (size_t s = 0, n = size_t(total); s < n; ++s) {
+        size_t lo, hi;
+        split_range(depths, z[s], zback[s], lo, hi);
+        if (!skips) {
+            total += int64_t(hi - lo);
+        } else {
+            for (size_t d = lo; d < hi; d = next[d])
+                if (++total > maxsamples)
+                    return total;
+        }
+    }
+    return total;
+}
+
+
+
+int64_t
+pvt::deep_split_limit(size_t samplesize)
+{
+    int64_t limit = std::numeric_limits<int>::max();
+    if (OIIO::pvt::limit_imagesize_MB && samplesize)
+        limit = std::min(limit, OIIO::pvt::limit_imagesize_MB
+                                    * int64_t(1024 * 1024)
+                                    / int64_t(samplesize));
+    return limit;
+}
+
+
+OIIO_NAMESPACE_3_1_END

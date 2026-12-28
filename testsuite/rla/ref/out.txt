@@ -90,7 +90,7 @@ Reading ../oiio-images/rla/imgmake_rgba_nc10.rla
     compression: "rle"
     HostComputer: "hawk073.spimageworks.com"
     oiio:BitsPerSample: 10
-    oiio:ColorSpace: "lin_srgb"
+    oiio:ColorSpace: "lin_rec709_scene"
     rla:Aspect: " 1.333"
     rla:BlueChroma: 0.14, 0.14, 0.08
     rla:ColorChannel: "rgb"
@@ -193,7 +193,7 @@ Reading ../oiio-images/rla/imgmake_rgba_nc16.rla
     compression: "rle"
     HostComputer: "hawk073.spimageworks.com"
     oiio:BitsPerSample: 16
-    oiio:ColorSpace: "lin_srgb"
+    oiio:ColorSpace: "lin_rec709_scene"
     rla:Aspect: " 1.333"
     rla:BlueChroma: 0.14, 0.14, 0.08
     rla:ColorChannel: "rgb"
@@ -296,7 +296,7 @@ Reading ../oiio-images/rla/imgmake_rgba_nc8.rla
     compression: "rle"
     HostComputer: "hawk073.spimageworks.com"
     oiio:BitsPerSample: 8
-    oiio:ColorSpace: "lin_srgb"
+    oiio:ColorSpace: "lin_rec709_scene"
     rla:Aspect: " 1.333"
     rla:BlueChroma: 0.14, 0.14, 0.08
     rla:ColorChannel: "rgb"
@@ -307,20 +307,78 @@ Reading ../oiio-images/rla/imgmake_rgba_nc8.rla
     rla:WhitePoint: 0.31, 0.31, 0.316
 Comparing "../oiio-images/rla/imgmake_rgba_nc8.rla" and "imgmake_rgba_nc8.rla"
 PASS
-oiiotool ERROR: read : "../oiio-images/rla/crash1.rla": Read error: malformed RLE record
+oiiotool ERROR: read : "../oiio-images/rla/crash1.rla": 3 aux channels but 0 aux bits. Possible corrupt input?
 Full command line was:
 > oiiotool ../oiio-images/rla/crash1.rla -o crash1.exr
-oiiotool ERROR: read : "../oiio-images/rla/crash2.rla": Read error: not enough data in scanline 73, channel 0
+oiiotool ERROR: read : "../oiio-images/rla/crash2.rla": 1 aux channels but 0 aux bits. Possible corrupt input?
 Full command line was:
 > oiiotool ../oiio-images/rla/crash2.rla -o crash2.exr
-oiiotool ERROR: read : "src/crash-1629.rla": Read error: malformed RLE record
+oiiotool ERROR: read : "src/crash-1629.rla": rla image full/display resolution must be at least 1x1, but the file specified -16639x256x1. Possible corrupt input?
 Full command line was:
 > oiiotool src/crash-1629.rla -o crash3.exr
-oiiotool ERROR: read : "src/crash-3951.rla": Read error: couldn't read RLE data span
+oiiotool ERROR: read : "src/crash-3951.rla": rla image full/display resolution must be at least 1x1, but the file specified 3834x-31743x1. Possible corrupt input?
 Full command line was:
 > oiiotool src/crash-3951.rla -o crash4.exr
-oiiotool ERROR: read : "src/crash-1.rla": Probably corrupt file (buffer overrun avoided)
+oiiotool ERROR: read : "src/crash-1.rla": rla image full/display resolution must be at least 1x1, but the file specified -281x18999x1. Possible corrupt input?
 Full command line was:
 > oiiotool src/crash-1.rla -o crash5.exr
+oiiotool ERROR: read : "src/crash-5152.rla": Read error: malformed RLE record
+Full command line was:
+> oiiotool src/crash-5152.rla -o crash6.exr
+oiiotool ERROR: read : "src/crash-5159.rla": Read error: couldn't read RLE data span
+Full command line was:
+> oiiotool src/crash-5159.rla -o crash7.exr
+oiiotool ERROR: read : "src/crash-badrle.rla": Read error: malformed RLE record
+Full command line was:
+> oiiotool src/crash-badrle.rla -o crash8.exr
+oiiotool ERROR: read : "src/bomb.rla": rla header claims a 6549 MB image from a 1204 byte file; probably a corrupt or malicious header
+Full command line was:
+> oiiotool --info -a -v src/bomb.rla
+Reading src/subimage-loop.rla
+src/subimage-loop.rla :    8 x    8, 1 channel, uint8 rla
+    2 subimages: 8x8 [u8], 8x8 [u8]
+ subimage  0:    8 x    8, 1 channel, uint8 rla
+    SHA-1: CE332FD2CCAECF316970B3C1AF6BADB409257222
+    channel list: Y
+    compression: "rle"
+    oiio:BitsPerSample: 8
+    oiio:ColorSpace: "lin_rec709_scene"
+ subimage  1:    8 x    8, 1 channel, uint8 rla
+    SHA-1: CE332FD2CCAECF316970B3C1AF6BADB409257222
+    channel list: Y
+    compression: "rle"
+    oiio:BitsPerSample: 8
+    oiio:ColorSpace: "lin_rec709_scene"
+Reading src/field-rendered.rla
+src/field-rendered.rla :    8 x    4, 1 channel, uint8 rla
+    SHA-1: E8F26115CED9DD22BAD3704E3073E56528CCE721
+    channel list: Y
+    pixel data origin: x=0, y=-4
+    full/display size: 8 x 8
+    full/display origin: 0, 0
+    compression: "rle"
+    oiio:BitsPerSample: 8
+    oiio:ColorSpace: "lin_rec709_scene"
+    rla:FieldRendered: 1
+oiiotool ERROR: read : "src/bad-colortype.rla": Illegal color channel type: 3
+Full command line was:
+> oiiotool --info src/bad-colortype.rla
+oiiotool ERROR: read : "src/bad-auxtype.rla": Illegal auxiliary channel type: 3
+Full command line was:
+> oiiotool --info src/bad-auxtype.rla
+mixed.rla            :    8 x    8, 5 channel, uint8/uint8/uint8/uint16/float rla
+    SHA-1: 8174389E48EA065D36EC86CA6C1A3E00868D290C
+mixedaux.rla         :    8 x    8, 6 channel, uint8/uint8/uint8/uint16/float/float rla
+    SHA-1: CC964F3361DE5E090D3708706D4FA017616A8BDD
+   8 x    8, 5 channel, float rla
+    Stats Min: 0.501961 0.501961 0.501961 0.505882 0.501811 (float)
+    Stats Max: 0.984314 1.000000 1.000000 0.992157 0.999458 (float)
+    Stats Avg: 0.759620 0.765074 0.753309 0.741115 0.775442 (float)
+    Stats StdDev: 0.142379 0.157101 0.131103 0.136789 0.154819 (float)
+    Stats NanCount: 0 0 0 0 0 
+    Stats InfCount: 0 0 0 0 0 
+    Stats FiniteCount: 64 64 64 64 64 
+    Constant: No
+    Monochrome: No
 Comparing "rlacrop.rla" and "ref/rlacrop.rla"
 PASS

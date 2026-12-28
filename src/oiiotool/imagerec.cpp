@@ -31,8 +31,7 @@ using namespace ImageBufAlgo;
 
 ImageRec::ImageRec(const std::string& name, int nsubimages,
                    cspan<int> miplevels, cspan<ImageSpec> specs)
-    : m_name(name)
-    , m_elaborated(true)
+    : m_name(name), m_elaborated(true)
 {
     int specnum = 0;
     m_subimages.resize(nsubimages);
@@ -55,9 +54,7 @@ ImageRec::ImageRec(const std::string& name, int nsubimages,
 
 ImageRec::ImageRec(ImageRec& img, int subimage_to_copy, int miplevel_to_copy,
                    bool writable, bool copy_pixels)
-    : m_name(img.name())
-    , m_elaborated(true)
-    , m_imagecache(img.m_imagecache)
+    : m_name(img.name()), m_elaborated(true), m_imagecache(img.m_imagecache)
 {
     img.read();
     if (subimage_to_copy >= img.subimages()) {
@@ -91,6 +88,12 @@ ImageRec::ImageRec(ImageRec& img, int subimage_to_copy, int miplevel_to_copy,
                 ib = new ImageBuf(srcspec);
                 if (copy_pixels)
                     ib->copy_pixels(srcib);
+                // The spec copy brings the thumbnail_* attributes but not
+                // the thumbnail itself, so copy it over by hand.
+                if (srcib.has_thumbnail())
+                    ib->set_thumbnail(*srcib.get_thumbnail());
+                else
+                    ib->clear_thumbnail();
             } else {
                 // The other image is not modified, and we don't need to be
                 // writable, either.
@@ -109,9 +112,7 @@ ImageRec::ImageRec(ImageRec& img, int subimage_to_copy, int miplevel_to_copy,
 
 ImageRec::ImageRec(ImageRec& A, ImageRec& B, int subimage_to_copy,
                    WinMerge pixwin, WinMerge fullwin, TypeDesc pixeltype)
-    : m_name(A.name())
-    , m_elaborated(true)
-    , m_imagecache(A.m_imagecache)
+    : m_name(A.name()), m_elaborated(true), m_imagecache(A.m_imagecache)
 {
     A.read();
     B.read();
@@ -165,9 +166,7 @@ ImageRec::ImageRec(ImageRec& A, ImageRec& B, int subimage_to_copy,
 
 
 ImageRec::ImageRec(ImageBufRef img, bool copy_pixels)
-    : m_name(img->name())
-    , m_elaborated(true)
-    , m_imagecache(img->imagecache())
+    : m_name(img->name()), m_elaborated(true), m_imagecache(img->imagecache())
 {
     m_subimages.resize(1);
     m_subimages[0].m_miplevels.resize(1);
@@ -204,6 +203,21 @@ ImageRec::ImageRec(const std::string& name, const ImageSpec& spec,
 
 
 
+// When the ImageCache can't supply an image, it has already recorded the
+// underlying reader's specific complaint (bad resolution, corrupt header,
+// etc.). Retrieve it rather than replacing it with a generic message.
+static std::string
+imagecache_error(const std::shared_ptr<ImageCache>& imagecache,
+                 string_view name)
+{
+    std::string err = imagecache->geterror();
+    if (err.empty())
+        err = Strutil::fmt::format("file not found: \"{}\"", name);
+    return err;
+}
+
+
+
 bool
 ImageRec::read_nativespec()
 {
@@ -218,7 +232,7 @@ ImageRec::read_nativespec()
     ustring uname(name());
     if (!m_imagecache->get_image_info(uname, 0, 0, u_subimages, TypeInt,
                                       &subimages)) {
-        errorfmt("file not found: \"{}\"", name());
+        errorfmt("{}", imagecache_error(m_imagecache, name()));
         return false;  // Image not found
     }
     m_subimages.resize(subimages);
@@ -257,7 +271,7 @@ ImageRec::read(ReadPolicy readpolicy, string_view channel_set)
     ustring uname(name());
     if (!m_imagecache->get_image_info(uname, 0, 0, u_subimages, TypeInt,
                                       &subimages)) {
-        errorfmt("file not found: \"{}\"", name());
+        errorfmt("{}", imagecache_error(m_imagecache, name()));
         return false;  // Image not found
     }
     m_subimages.resize(subimages);
@@ -287,7 +301,7 @@ ImageRec::read(ReadPolicy readpolicy, string_view channel_set)
             m_imagecache->get_cache_dimensions(uname, spec, s, m);
             imagesize_t imgbytes = spec.image_bytes();
             bool forceread       = (s == 0 && m == 0
-                              && imgbytes * subimages < 50 * 1024 * 1024);
+                                    && imgbytes * subimages < 50 * 1024 * 1024);
             ImageBufRef ib(
                 new ImageBuf(name(), s, m, m_imagecache, configspec()));
 
@@ -355,13 +369,31 @@ ImageRec::read(ReadPolicy readpolicy, string_view channel_set)
 
             bool ok = ib->read(s, m, chbegin, chend, forceread, convert);
             if (ok && post_channel_set_action) {
-                ImageBufRef allchan_buf(new ImageBuf);
-                std::swap(allchan_buf, ib);
-                ok = ImageBufAlgo::channels(*ib, *allchan_buf,
-                                            (int)channel_set_channels.size(),
+                ImageBufRef src(new ImageBuf);
+                std::swap(src, ib);
+                int nchannels(channel_set_channels.size());
+                ok = ImageBufAlgo::channels(*ib, *src, nchannels,
                                             channel_set_channels,
                                             channel_set_values, newchannelnames,
-                                            false);
+                                            true);
+                // By calling IBA::channels(), the new result is no longer
+                // going to have the correct nativespec info that reflects
+                // what was actually in the file, and that we'll need in order
+                // to know the data types of the first-read file (if this is
+                // it). So we must transfer the original nativespec info.
+                ImageSpec& newnativespec(
+                    const_cast<ImageSpec&>(ib->nativespec()));
+                newnativespec.channelformats.resize(nchannels);
+                for (int i = 0; i < nchannels; ++i) {
+                    int c = channel_set_channels[i];  // original channel index
+                    newnativespec.channelformats[i]
+                        = (c < 0) ? TypeFloat
+                                  : src->nativespec().channelformat(c);
+                }
+                newnativespec.format = TypeDesc::basetype_merge(
+                    newnativespec.channelformats);
+                if (TypeDesc::all_types_equal(newnativespec.channelformats))
+                    newnativespec.channelformats.clear();
             }
             if (!ok)
                 errorfmt("{}", ib->geterror());

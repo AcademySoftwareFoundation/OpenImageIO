@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 #include <OpenImageIO/filesystem.h>
@@ -84,7 +85,7 @@ private:
     int m_nsubimages;
     bool m_pending_write;                    // Do we have an image buffered?
     std::vector<ImageSpec> m_subimagespecs;  // Saved subimage specs
-    GifWriter<Filesystem::IOProxy> m_gifwriter;
+    GifWriter<Filesystem::IOProxy> m_gifwriter {};
     std::vector<uint8_t> m_canvas;  // Image canvas, accumulating output
     int m_delay;
 
@@ -155,10 +156,10 @@ GIFOutput::open(const std::string& name, int subimages, const ImageSpec* specs)
     m_subimage   = 0;
     m_nsubimages = subimages;
     m_subimagespecs.assign(specs, specs + subimages);
-    float fps = m_spec.get_float_attribute("FramesPerSecond", 1.0f);
+    float fps = specs[0].get_float_attribute("FramesPerSecond", 1.0f);
     m_delay   = (fps == 0.0f ? 0 : (int)(100.0f / fps));
 
-    ioproxy_retrieve_from_config(m_spec);
+    ioproxy_retrieve_from_config(specs[0]);
     if (!ioproxy_use_or_open(name))
         return false;
 
@@ -171,10 +172,11 @@ bool
 GIFOutput::close()
 {
     bool ok = true;
-    if (m_pending_write) {
+    if (m_pending_write)
         ok &= finish_subimage();
+    // A rejected subimage can leave the file begun but nothing pending.
+    if (m_gifwriter.f)
         GifEnd(&m_gifwriter);
-    }
     init();
     return ok;
 }
@@ -187,6 +189,23 @@ GIFOutput::start_subimage(const ImageSpec& spec)
     if (!check_open(Create, spec, { 0, 65535, 0, 65535, 0, 1, 0, 4 },
                     uint64_t(OpenChecks::Disallow1or2Channel)))
         return false;
+    // gif.h indexes the RGBA canvas with int.
+    if (m_spec.image_pixels()
+        > imagesize_t(std::numeric_limits<int>::max() / 4)) {
+        errorfmt("{} image resolution {}x{} is too large", format_name(),
+                 m_spec.width, m_spec.height);
+        return false;
+    }
+    // The GIF writer only supports frames that fill the whole canvas.
+    if (m_subimage > 0
+        && (m_spec.width != m_subimagespecs[0].width
+            || m_spec.height != m_subimagespecs[0].height)) {
+        errorfmt(
+            "{} subimages must all have the same resolution (subimage 0 was {}x{}, versus subimage {} with {}x{})",
+            format_name(), m_subimagespecs[0].width, m_subimagespecs[0].height,
+            m_subimage, m_spec.width, m_spec.height);
+        return false;
+    }
 
     m_spec.set_format(TypeDesc::UINT8);  // GIF is only 8 bit
 
@@ -228,10 +247,16 @@ bool
 GIFOutput::write_scanline(int y, int /*z*/, TypeDesc format, const void* data,
                           stride_t xstride)
 {
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Attempt to write out-of-range scanline {} to {}", y,
+                 m_filename);
+        return false;
+    }
+    y -= m_spec.y;
     return convert_image(spec().nchannels, spec().width, 1 /*1 scanline*/, 1,
                          data, format, xstride, AutoStride, AutoStride,
-                         &m_canvas[y * spec().width * 4], TypeDesc::UINT8, 4,
-                         AutoStride, AutoStride);
+                         &m_canvas[(size_t(y) * size_t(spec().width)) * 4],
+                         TypeDesc::UINT8, 4, AutoStride, AutoStride);
 }
 
 

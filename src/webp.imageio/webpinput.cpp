@@ -15,6 +15,28 @@ OIIO_PLUGIN_NAMESPACE_BEGIN
 namespace webp_pvt {
 
 
+// Layout of the start of any webp file
+struct WebpHead {
+    char RIFF[4];  // should contain "RIFF"
+    uint32_t file_size;
+    char WEBP[4];  // should contain "WEBP"
+};
+
+
+
+static bool
+webp_exif_payload_has_tiff_header(cspan<uint8_t> exif)
+{
+    const size_t exif_header_size   = 6;
+    const bool has_exif_header      = exif.size() >= exif_header_size
+                                      && exif[0] == 'E' && exif[1] == 'x'
+                                      && exif[2] == 'i' && exif[3] == 'f'
+                                      && exif[4] == 0 && exif[5] == 0;
+    const size_t tiff_header_offset = has_exif_header ? exif_header_size : 0;
+    return exif.size() >= tiff_header_offset + sizeof(TIFFHeader);
+}
+
+
 class WebpInput final : public ImageInput {
 public:
     WebpInput() {}
@@ -86,9 +108,12 @@ WebpInput::valid_file(Filesystem::IOProxy* ioproxy) const
     if (!ioproxy || ioproxy->mode() != Filesystem::IOProxy::Mode::Read)
         return false;
 
-    uint8_t header[64] {};
-    const size_t numRead = ioproxy->pread(header, sizeof(header), 0);
-    return WebPGetInfo(header, numRead, nullptr, nullptr);
+    WebpHead head;
+    return ioproxy->pread(&head, sizeof(head), 0) == sizeof(head)
+           && head.RIFF[0] == 'R' && head.RIFF[1] == 'I'  //
+           && head.RIFF[2] == 'F' && head.RIFF[3] == 'F'  //
+           && head.WEBP[0] == 'W' && head.WEBP[1] == 'E'  //
+           && head.WEBP[2] == 'B' && head.WEBP[3] == 'P';
 }
 
 
@@ -116,6 +141,7 @@ WebpInput::open(const std::string& name, ImageSpec& spec,
     m_image_size = io->size();
     if (m_image_size == size_t(-1)) {
         errorfmt("Failed to get size for \"{}\"", m_filename);
+        close();
         return false;
     }
 
@@ -162,7 +188,7 @@ WebpInput::open(const std::string& name, ImageSpec& spec,
 
     m_spec = ImageSpec(w, h, (m_demux_flags & ALPHA_FLAG) ? 4 : 3, TypeUInt8);
     m_scanline_size = m_spec.scanline_bytes();
-    m_spec.set_colorspace("sRGB");  // webp is always sRGB
+    m_spec.set_colorspace("srgb_rec709_scene");  // webp is always sRGB
     if (m_demux_flags & ANIMATION_FLAG) {
         m_spec.attribute("oiio:Movie", 1);
         m_frame_count       = (int)WebPDemuxGetI(m_demux, WEBP_FF_FRAME_COUNT);
@@ -181,9 +207,26 @@ WebpInput::open(const std::string& name, ImageSpec& spec,
     WebPChunkIterator chunk_iter;
     if (m_demux_flags & EXIF_FLAG
         && WebPDemuxGetChunk(m_demux, "EXIF", 1, &chunk_iter)) {
-        decode_exif(string_view((const char*)chunk_iter.chunk.bytes + 6,
-                                chunk_iter.chunk.size - 6),
-                    m_spec);
+        cspan<uint8_t> exif_span(chunk_iter.chunk.bytes, chunk_iter.chunk.size);
+        if (webp_exif_payload_has_tiff_header(exif_span)) {
+            bool ok = decode_exif(exif_span, m_spec);
+            if (!ok && OIIO::get_int_attribute("imageinput:strict")) {
+                errorfmt("Could not decode Exif");
+                close();
+                return false;
+            }
+            // Exif stores ResolutionUnit as a number; the ImageSpec
+            // convention (as in TIFF and JPEG) is a string.
+            const ParamValue* resunit = m_spec.find_attribute("ResolutionUnit");
+            if (resunit && resunit->type() != TypeString) {
+                switch (resunit->get_int()) {
+                case 1: m_spec.attribute("ResolutionUnit", "none"); break;
+                case 2: m_spec.attribute("ResolutionUnit", "in"); break;
+                case 3: m_spec.attribute("ResolutionUnit", "cm"); break;
+                default: m_spec.erase_attribute("ResolutionUnit"); break;
+                }
+            }
+        }
         WebPDemuxReleaseChunkIterator(&chunk_iter);
     }
     if (m_demux_flags & XMP_FLAG
@@ -195,18 +238,40 @@ WebpInput::open(const std::string& name, ImageSpec& spec,
     }
     if (m_demux_flags & ICCP_FLAG
         && WebPDemuxGetChunk(m_demux, "ICCP", 1, &chunk_iter)) {
-        // FIXME: This is where we would extract an ICC profile. Come back
-        // to this when I have found an example webp containing an ICC
-        // profile that I can use as a test case, otherwise I'm just
-        // guessing.
+        cspan<uint8_t> icc_span(chunk_iter.chunk.bytes, chunk_iter.chunk.size);
+        m_spec.attribute("ICCProfile",
+                         TypeDesc(TypeDesc::UINT8, icc_span.size_bytes()),
+                         icc_span.data());
+
+        std::string errormsg;
+        const bool ok = decode_icc_profile(icc_span, m_spec, errormsg);
         WebPDemuxReleaseChunkIterator(&chunk_iter);
+
+        if (!ok && OIIO::get_int_attribute("imageinput:strict")) {
+            errorfmt("Possible corrupt file, could not decode ICC profile: {}\n",
+                     errormsg);
+            close();
+            return false;
+        }
+    }
+
+    // Validate the declared canvas extents and the implied uncompressed size
+    // BEFORE allocating the decoded-image buffer, so a malformed header cannot
+    // drive a large allocation.
+    if (!check_open(m_spec, { 0, (1 << 14) - 1, 0, (1 << 14) - 1, 0, 1, 0, 4 })
+        || !check_compression_ratio(m_spec, m_image_size)) {
+        close();
+        return false;
     }
 
     // Make space for the decoded image
     m_decoded_image.reset(new uint8_t[m_spec.image_bytes()]);
 
-    if (config.get_int_attribute("oiio:UnassociatedAlpha", 0) == 1)
+    if (config.get_int_attribute("oiio:UnassociatedAlpha", 0) == 1) {
         m_keep_unassociated_alpha = true;
+        if (m_spec.alpha_channel != -1)
+            m_spec.attribute("oiio:UnassociatedAlpha", 1);
+    }
 
     seek_subimage(0, 0);
     spec = m_spec;
@@ -295,6 +360,9 @@ WebpInput::read_current_subimage()
     uint8_t* okptr = nullptr;
     if (m_subimage == 0 || !m_iter.has_alpha) {
         // No alpha supplied (or first image) -- full overwrite
+        if (m_subimage == 0
+            && (m_iter.width != m_spec.width || m_iter.height != m_spec.height))
+            memset(m_decoded_image.get(), 0, m_spec.image_bytes());
         size_t offset = (m_iter.y_offset * m_spec.width + m_iter.x_offset)
                         * m_spec.pixel_bytes();
         if (m_spec.nchannels == 3) {

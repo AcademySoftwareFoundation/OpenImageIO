@@ -11,10 +11,7 @@ class ImageCacheWrap {
 public:
     std::shared_ptr<ImageCache> m_cache;
 
-    ImageCacheWrap(bool shared = true)
-        : m_cache(ImageCache::create(shared))
-    {
-    }
+    ImageCacheWrap(bool shared = true) : m_cache(ImageCache::create(shared)) {}
     ImageCacheWrap(const ImageCacheWrap&) = delete;
     ImageCacheWrap(ImageCacheWrap&&)      = delete;
     ~ImageCacheWrap() {}  // will call the deleter on the IC
@@ -48,8 +45,14 @@ ImageCacheWrap::get_pixels(const std::string& filename_, int subimage,
                                  ustring("channels"), TypeDesc::INT, &chend))
         return py::none();  // couldn't open file
 
-    size_t size = size_t((xend - xbegin) * (yend - ybegin) * (zend - zbegin)
-                         * (chend - chbegin) * datatype.size());
+    if (xend < xbegin || yend < ybegin || zend < zbegin)
+        return py::none();
+    imagesize_t npixels
+        = clamped_mult64(clamped_mult64(imagesize_t(int64_t(xend) - xbegin),
+                                        imagesize_t(int64_t(yend) - ybegin)),
+                         imagesize_t(int64_t(zend) - zbegin));
+    imagesize_t size = clamped_mult64(npixels, imagesize_t(chend - chbegin)
+                                                   * datatype.size());
     std::unique_ptr<char[]> data(new char[size]);
     bool ok;
     {
@@ -69,10 +72,8 @@ ImageCacheWrap::get_pixels(const std::string& filename_, int subimage,
 
 
 void
-declare_imagecache(py::module& m)
+declare_imagecache(py_module& m)
 {
-    using namespace pybind11::literals;
-
     py::class_<ImageCacheWrap>(m, "ImageCache")
         .def(py::init<bool>(), "shared"_a = true)
         // .def_static("create", &ImageCacheWrap::create,
@@ -81,20 +82,10 @@ declare_imagecache(py::module& m)
                     "teardown"_a = false)
 
         .def("attribute",
-             [](ImageCacheWrap& ic, const std::string& name, float val) {
-                 if (ic.m_cache)
-                     ic.m_cache->attribute(name, val);
-             })
-        .def("attribute",
-             [](ImageCacheWrap& ic, const std::string& name, int val) {
-                 if (ic.m_cache)
-                     ic.m_cache->attribute(name, val);
-             })
-        .def("attribute",
              [](ImageCacheWrap& ic, const std::string& name,
-                const std::string& val) {
+                const py::object& obj) {
                  if (ic.m_cache)
-                     ic.m_cache->attribute(name, val);
+                     attribute_onearg(*ic.m_cache, name, obj);
              })
         .def("attribute",
              [](ImageCacheWrap& ic, const std::string& name, TypeDesc type,
@@ -154,10 +145,10 @@ declare_imagecache(py::module& m)
         // .def("release_tile", &ImageCacheWrap::release_tile)
         // .def("tile_pixels", &ImageCacheWrap::tile_pixels)
 
-        .def_property_readonly("has_error",
-                               [](ImageCacheWrap& self) {
-                                   return self.m_cache->has_error();
-                               })
+        .OIIO_PY_PROP_RO("has_error",
+                         [](ImageCacheWrap& self) {
+                             return self.m_cache->has_error();
+                         })
         .def(
             "geterror",
             [](ImageCacheWrap& self, bool clear) {

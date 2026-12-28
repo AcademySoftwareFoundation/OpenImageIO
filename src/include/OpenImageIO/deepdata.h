@@ -10,12 +10,7 @@
 #include <OpenImageIO/span.h>
 #include <OpenImageIO/string_view.h>
 
-OIIO_NAMESPACE_BEGIN
-
-
-struct TypeDesc;
-class ImageSpec;
-
+OIIO_NAMESPACE_3_1_BEGIN
 
 
 /// A `DeepData` holds the contents of an image of ``deep'' pixels (multiple
@@ -121,12 +116,12 @@ public:
     /// pixel index.
     int capacity(int64_t pixel) const;
 
-    /// Insert `n` samples of the specified pixel, betinning at the sample
+    /// Insert `n` samples of the specified pixel, beginning at the sample
     /// position index. After insertion, the new samples will have
     /// uninitialized values.
     void insert_samples(int64_t pixel, int samplepos, int n = 1);
 
-    /// Erase `n` samples of the specified pixel, betinning at the sample
+    /// Erase `n` samples of the specified pixel, beginning at the sample
     /// position index.
     void erase_samples(int64_t pixel, int samplepos, int n = 1);
 
@@ -163,14 +158,16 @@ public:
     /// Copy a deep sample from `src` to this `DeepData`. They must have the
     /// same channel layout. Return `true` if ok, `false` if the operation
     /// could not be performed.
-    bool copy_deep_sample(int64_t pixel, int sample, const DeepData& src,
-                          int64_t srcpixel, int srcsample);
+    OIIO_NODISCARD_ERROR bool copy_deep_sample(int64_t pixel, int sample,
+                                               const DeepData& src,
+                                               int64_t srcpixel, int srcsample);
 
     /// Copy an entire deep pixel from `src` to this `DeepData`, completely
     /// replacing any pixel data for that pixel. They must have the same
     /// channel layout. Return `true` if ok, `false` if the operation could
     /// not be performed.
-    bool copy_deep_pixel(int64_t pixel, const DeepData& src, int64_t srcpixel);
+    OIIO_NODISCARD_ERROR bool
+    copy_deep_pixel(int64_t pixel, const DeepData& src, int64_t srcpixel);
 
     /// Split all samples of that pixel at the given depth zsplit. Samples
     /// that span z (i.e. z < zsplit < zback) will be split into two samples
@@ -193,7 +190,13 @@ public:
     /// Merge the samples of `src`'s pixel into this `DeepData`'s pixel.
     /// Return `true` if ok, `false` if the operation could not be
     /// performed.
+    OIIO_NODISCARD_ERROR bool
+    merge_deep_pixels(int64_t pixel, const DeepData& src, int64_t srcpixel);
+
+#ifdef OIIO_INTERNAL
+    // DEPRECATED(3.2): use the version with int64_t
     void merge_deep_pixels(int64_t pixel, const DeepData& src, int srcpixel);
+#endif
 
     /// Return the z depth at which the pixel reaches full opacity.
     float opaque_z(int64_t pixel) const;
@@ -209,4 +212,4 @@ private:
 };
 
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

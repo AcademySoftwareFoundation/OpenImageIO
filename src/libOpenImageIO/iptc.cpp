@@ -8,7 +8,7 @@
 #include <OpenImageIO/imageio.h>
 #include <OpenImageIO/tiffutils.h>
 
-#define DEBUG_IPTC_READ 0
+#define DEBUG_IPTC_READ  0
 #define DEBUG_IPTC_WRITE 0
 
 
@@ -93,23 +93,44 @@ static IIMtag iimtag[] = {
 //   reference, could be outdated or incorrect):
 //   https://exiftool.org/TagNames/IPTC.html
 
+constexpr size_t n_iimtags = std::size(iimtag) - 1;
+
 }  // anonymous namespace
 
+OIIO_NAMESPACE_END
 
+
+OIIO_NAMESPACE_3_1_BEGIN
 
 bool
 decode_iptc_iim(const void* iptc, int length, ImageSpec& spec)
 {
-    const unsigned char* buf = (const unsigned char*)iptc;
+    if (!iptc || length <= 0)
+        return false;
+    return decode_iptc_iim(string_view(reinterpret_cast<const char*>(iptc),
+                                       static_cast<size_t>(length)),
+                           spec);
+}
+
+
+
+bool
+decode_iptc_iim(string_view iptc, ImageSpec& spec)
+{
+    // Repeatable tags are joined here and stored once at the end: re-storing
+    // the growing join per record is quadratic in time and in never-freed
+    // ustrings.
+    std::vector<std::string> joined(n_iimtags);
+    std::vector<bool> seen(n_iimtags, false);
 
 #if DEBUG_IPTC_READ
-    std::cerr << "IPTC dump:\n";
-    for (int i = 0; i < std::min(length, 100); ++i) {
-        if (buf[i] >= ' ' && buf[i] < 128)
-            std::cerr << (char)buf[i] << ' ';
-        std::cerr << "(" << int(buf[i]) << ") ";
+    print(stderr, "IPTC dump (len={}):\n", iptc.size());
+    for (size_t i = 0; i < std::min(iptc.size(), size_t(1000)); ++i) {
+        if (iptc[i] >= ' ' && iptc[i] < 128)
+            print(stderr, "{:c} ", iptc[i]);
+        print(stderr, "({:d}) ", uint32_t(static_cast<unsigned char>(iptc[i])));
     }
-    std::cerr << "\n";
+    print(stderr, "\n");
 #endif
 
     // Now there are a series of data blocks.  Each one starts with 1C
@@ -118,39 +139,45 @@ decode_iptc_iim(const void* iptc, int length, ImageSpec& spec)
     // repeats until we've used up the whole segment buffer, or I guess
     // until we don't find another 1C 02 tag start.
     // N.B. I don't know why, but Picasa sometimes uses 1C 01 !
-    while (length >= 5 && buf[0] == 0x1c
-           && (buf[1] == 0x02 || buf[1] == 0x01)) {
-        int secondbyte = buf[1];
-        int tagtype    = buf[2];
-        int tagsize    = (buf[3] << 8) + buf[4];
-        buf += 5;
-        length -= 5;
-        tagsize = std::min(tagsize, length);
+    while (iptc.size() >= 5 && iptc[0] == 0x1c
+           && (iptc[1] == 0x02 || iptc[1] == 0x01)) {
+        int secondbyte = static_cast<unsigned char>(iptc[1]);
+        int tagtype    = static_cast<unsigned char>(iptc[2]);
+        size_t tagsize = (static_cast<unsigned char>(iptc[3]) << 8)
+                         + static_cast<unsigned char>(iptc[4]);
+        iptc.remove_prefix(5);
+        tagsize = std::min(tagsize, iptc.size());
 
 #if DEBUG_IPTC_READ
-        std::cerr << "iptc tag " << tagtype << ", size=" << tagsize << ":\n";
-        for (int i = 0; i < tagsize; ++i) {
-            if (buf[i] >= ' ')
-                std::cerr << (char)buf[i] << ' ';
-            std::cerr << "(" << (int)(unsigned char)buf[i] << ") ";
+        print(stderr, "iptc tag {}, size={}:\n", tagtype, tagsize);
+        for (size_t i = 0; i < tagsize; ++i) {
+            if (iptc[i] >= ' ')
+                print(stderr, "{:c} ", iptc[i]);
+            print(stderr, "({:d}) ", static_cast<unsigned char>(iptc[i]));
         }
-        std::cerr << "\n";
+        print(stderr, "\n");
 #endif
 
         if (secondbyte == 0x02) {
-            std::string s((const char*)buf, tagsize);
-
-            for (int i = 0; iimtag[i].name; ++i) {
+            std::string s = iptc.substr(0, tagsize);
+            for (size_t i = 0; i < n_iimtags; ++i) {
                 if (tagtype == iimtag[i].tag) {
                     if (iimtag[i].repeatable) {
                         // For repeatable IIM tags, concatenate them
                         // together separated by semicolons
-                        s               = Strutil::strip(s);
-                        std::string old = spec.get_string_attribute(
-                            iimtag[i].name);
-                        if (old.size())
-                            old += "; ";
-                        spec.attribute(iimtag[i].name, old + s);
+                        std::string& j = joined[i];
+                        if (!seen[i]) {
+                            seen[i] = true;
+                            j       = spec.get_string_attribute(iimtag[i].name);
+                            // Placeholder keeps the attribute order
+                            if (!spec.find_attribute(iimtag[i].name))
+                                spec.attribute(iimtag[i].name, "");
+                        }
+                        if (j.size())
+                            j += "; ";
+                        // A NUL ends its own record, not the whole join
+                        string_view rec = Strutil::strip(s);
+                        j += rec.substr(0, rec.find('\0'));
                     } else {
                         spec.attribute(iimtag[i].name, s);
                     }
@@ -166,10 +193,12 @@ decode_iptc_iim(const void* iptc, int length, ImageSpec& spec)
             }
         }
 
-        buf += tagsize;
-        length -= tagsize;
+        iptc.remove_prefix(tagsize);
     }
 
+    for (size_t i = 0; i < n_iimtags; ++i)
+        if (seen[i])
+            spec.attribute(iimtag[i].name, joined[i]);
     return true;
 }
 
@@ -178,17 +207,21 @@ decode_iptc_iim(const void* iptc, int length, ImageSpec& spec)
 static void
 encode_iptc_iim_one_tag(int tag, string_view data, std::vector<char>& iptc)
 {
-    OIIO_DASSERT(data != nullptr);
+    if (data.size() == 0)
+        return;
+    data = data.substr(0, 0xffff);  // Truncate to prevent 16 bit overflow
+    size_t tagsize = data.size();
     iptc.push_back((char)0x1c);
     iptc.push_back((char)0x02);
     iptc.push_back((char)tag);
-    if (data.size()) {
-        int tagsize = std::min(int(data.size()),
-                               0xffff - 1);  // Prevent 16 bit overflow
-        iptc.push_back((char)(tagsize >> 8));
-        iptc.push_back((char)(tagsize & 0xff));
-        iptc.insert(iptc.end(), data.data(), data.data() + tagsize);
-    }
+    iptc.push_back((char)(tagsize >> 8));
+    iptc.push_back((char)(tagsize & 0xff));
+    OIIO_PRAGMA_WARNING_PUSH
+    OIIO_GCC_ONLY_PRAGMA(GCC diagnostic ignored "-Wstringop-overflow")
+    // Suppress what I'm sure is a false positive warning when
+    // _GLIBCXX_ASSERTIONS is enabled.
+    iptc.insert(iptc.end(), data.begin(), data.end());
+    OIIO_PRAGMA_WARNING_POP
 }
 
 
@@ -205,7 +238,7 @@ encode_iptc_iim(const ImageSpec& spec, std::vector<char>& iptc)
                 std::string allvals = p->get_string(0);
                 std::vector<std::string> tokens;
                 Strutil::split(allvals, tokens, ";");
-                for (auto& token : tokens) {
+                for (auto token : tokens) {
                     token = Strutil::strip(token);
                     if (token.size()) {
                         if (iimtag[i].maxlen && iimtag[i].maxlen < token.size())
@@ -234,4 +267,4 @@ encode_iptc_iim(const ImageSpec& spec, std::vector<char>& iptc)
 }
 
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

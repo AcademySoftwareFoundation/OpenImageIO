@@ -41,7 +41,6 @@ inline void
 get_default_quantize_(long long& quant_min, long long& quant_max) noexcept
 {
     OIIO_PRAGMA_WARNING_PUSH
-    OIIO_INTEL_PRAGMA(warning disable 173)
     if (std::numeric_limits<T>::is_integer) {
         quant_min = (long long)std::numeric_limits<T>::min();
         quant_max = (long long)std::numeric_limits<T>::max();
@@ -97,6 +96,10 @@ pvt::get_default_quantize(TypeDesc format, long long& quant_min,
     }
 }
 
+OIIO_NAMESPACE_END
+
+
+OIIO_NAMESPACE_3_1_BEGIN
 
 
 ImageSpec::ImageSpec(TypeDesc format) noexcept
@@ -192,26 +195,32 @@ void
 ImageSpec::default_channel_names() noexcept
 {
     channelnames.clear();
-    channelnames.reserve(nchannels);
     alpha_channel = -1;
     z_channel     = -1;
+    if (nchannels < 1)
+        return;  // early out for invalid channel counts
+    // Only name up to limits:channels, leave any excess unnamed
+    int nnames = nchannels;
+    if (limit_channels && nnames > limit_channels)
+        nnames = limit_channels;
+    channelnames.reserve(nnames);
     if (nchannels == 1) {  // Special case: 1-channel is named "Y"
         channelnames.emplace_back("Y");
         return;
     }
     // General case: name channels R, G, B, A, channel4, channel5, ...
-    if (nchannels >= 1)
+    if (nnames >= 1)
         channelnames.emplace_back("R");
-    if (nchannels >= 2)
+    if (nnames >= 2)
         channelnames.emplace_back("G");
-    if (nchannels >= 3)
+    if (nnames >= 3)
         channelnames.emplace_back("B");
-    if (nchannels >= 4) {
+    if (nnames >= 4) {
         channelnames.emplace_back("A");
         alpha_channel = 3;
     }
-    for (int c = 4; c < nchannels; ++c)
-        channelnames.push_back(Strutil::fmt::format("channel{}", c));
+    for (int c = 4; c < nnames; ++c)
+        channelnames.emplace_back(Strutil::fmt::format("channel{}", c));
 }
 
 
@@ -485,7 +494,7 @@ ImageSpec::find_attribute(string_view name, ParamValue& tmpparam,
     auto iter = extra_attribs.find(name, searchtype, casesensitive);
     if (iter != extra_attribs.end())
         return &(*iter);
-        // Check named items in the ImageSpec structs, not in extra_attrubs
+    // Check named items in the ImageSpec structs, not in extra_attrubs
 #define MATCH(n, t)                                 \
     (((!casesensitive && Strutil::iequals(name, n)) \
       || (casesensitive && name == n))              \
@@ -643,7 +652,7 @@ string_view
 ImageSpec::get_string_attribute(string_view name, string_view defaultval) const
 {
     ParamValue tmpparam;
-    const ParamValue* p = find_attribute(name, tmpparam, TypeDesc::STRING);
+    const ParamValue* p = find_attribute(name, tmpparam);
     return p ? p->get_ustring() : defaultval;
 }
 
@@ -659,7 +668,10 @@ ImageSpec::channelindex(string_view name) const
     return -1;
 }
 
+OIIO_NAMESPACE_3_1_END
 
+
+OIIO_NAMESPACE_BEGIN
 
 std::string
 pvt::explain_justprint(const ParamValue& p, const void* extradata)
@@ -910,7 +922,10 @@ static ExplanationTableEntry explanation[] = {
 
 }  // namespace
 
+OIIO_NAMESPACE_END
 
+
+OIIO_NAMESPACE_3_1_BEGIN
 
 std::string
 ImageSpec::metadata_val(const ParamValue& p, bool human)
@@ -925,7 +940,7 @@ ImageSpec::metadata_val(const ParamValue& p, bool human)
     if (human) {
         const ExplanationTableEntry* exp = nullptr;
         for (const auto& e : explanation)
-            if (Strutil::iequals(e.oiioname, p.name()))
+            if (e.oiioname && Strutil::iequals(e.oiioname, p.name()))
                 exp = &e;
         std::string nice;
         if (!exp && Strutil::istarts_with(p.name(), "Canon:")) {
@@ -933,7 +948,7 @@ ImageSpec::metadata_val(const ParamValue& p, bool human)
                 if (Strutil::iequals(e.oiioname, p.name()))
                     exp = &e;
         }
-        if (exp)
+        if (exp && exp->explainer)
             nice = exp->explainer(p, exp->extradata);
         if (ptype.elementtype() == TypeRational) {
             for (int i = 0, n = (int)ptype.numelements(); i < n; ++i) {
@@ -1263,6 +1278,76 @@ ImageSpec::decode_compression_metadata(string_view defaultcomp,
 
 
 
+void
+ImageSpec::set_colorspace(string_view colorspace)
+{
+    ColorConfig::default_colorconfig().set_colorspace(*this, colorspace);
+    // Invalidate potentially contradictory metadata
+    erase_attribute("CICP");
+}
+
+
+
+ROI
+get_roi(const ImageSpec& spec)
+{
+    return ROI(spec.x, spec.x + spec.width, spec.y, spec.y + spec.height,
+               spec.z, spec.z + spec.depth, 0, spec.nchannels);
+}
+
+
+
+ROI
+get_roi_full(const ImageSpec& spec)
+{
+    return ROI(spec.full_x, spec.full_x + spec.full_width, spec.full_y,
+               spec.full_y + spec.full_height, spec.full_z,
+               spec.full_z + spec.full_depth, 0, spec.nchannels);
+}
+
+
+
+void
+set_roi(ImageSpec& spec, const ROI& newroi)
+{
+    spec.x      = newroi.xbegin;
+    spec.y      = newroi.ybegin;
+    spec.z      = newroi.zbegin;
+    spec.width  = newroi.width();
+    spec.height = newroi.height();
+    spec.depth  = newroi.depth();
+}
+
+
+
+void
+set_roi_full(ImageSpec& spec, const ROI& newroi)
+{
+    spec.full_x      = newroi.xbegin;
+    spec.full_y      = newroi.ybegin;
+    spec.full_z      = newroi.zbegin;
+    spec.full_width  = newroi.width();
+    spec.full_height = newroi.height();
+    spec.full_depth  = newroi.depth();
+}
+
+
+
+template<>
+size_t
+pvt::heapsize<ImageSpec>(const ImageSpec& is)
+{
+    size_t size = pvt::heapsize(is.channelformats);
+    size += pvt::heapsize(is.channelnames);
+    size += pvt::heapsize(is.extra_attribs);
+    return size;
+}
+
+OIIO_NAMESPACE_3_1_END
+
+
+OIIO_NAMESPACE_BEGIN
+
 bool
 pvt::check_texture_metadata_sanity(ImageSpec& spec)
 {
@@ -1288,27 +1373,6 @@ pvt::check_texture_metadata_sanity(ImageSpec& spec)
     }
     return false;
 }
-
-
-
-void
-ImageSpec::set_colorspace(string_view colorspace)
-{
-    ColorConfig::default_colorconfig().set_colorspace(*this, colorspace);
-}
-
-
-
-template<>
-size_t
-pvt::heapsize<ImageSpec>(const ImageSpec& is)
-{
-    size_t size = pvt::heapsize(is.channelformats);
-    size += pvt::heapsize(is.channelnames);
-    size += pvt::heapsize(is.extra_attribs);
-    return size;
-}
-
 
 
 OIIO_NAMESPACE_END

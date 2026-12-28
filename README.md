@@ -88,7 +88,7 @@ licenses](THIRD-PARTY.md).
 The OpenImageIO project is part of the [Academy Software
 Foundation](https://www.aswf.io/), a part of the Linux Foundation formed in
 collaboration with the Academy of Motion Picture Arts and Sciences. The
-[Technical Charter](aswf/Technical-Charter.md) and [Project
+[technical charter](https://github.com/AcademySoftwareFoundation/foundation/blob/main/project_charters/openimageio_charter.pdf) and [Project
 Governance](GOVERNANCE.md) explain how the project is run, who makes
 decisions, etc. Please be aware of our [Code of Conduct](CODE_OF_CONDUCT.md).
 
@@ -105,6 +105,7 @@ Additional resources:
 
 - [User quick start](docs/QuickStart.md) is a quick example of using
   OpenImageIO in Python, C++, and the command line.
+- [Releases](https://github.com/AcademySoftwareFoundation/OpenImageIO/releases) -- see this for the latest release notes, also found in the [CHANGES.md](CHANGES.md) file.
 
 
 👷 Building and installing OpenImageIO
@@ -123,20 +124,24 @@ it and potentially be able to answer your question quickly (more so than a GH
 "issue"). For quick questions, you could also try the [ASWF
 Slack](https://slack.aswf.io) `#openimageio` channel.
 
-Bugs, build problems, and discovered vulnerabilities that you are relatively
-certain is a legit problem in the code, and **for which you can give clear
-instructions for how to reproduce**, should be [reported as
+A bug or build problem that you are relatively certain is a legit problem in
+the code, and **for which you can give clear instructions for how to
+reproduce**, should be [reported as
 issues](https://github.com/AcademySoftwareFoundation/OpenImageIO/issues).
 
+To report a security vulnerability that is serious enough that it should not
+be discussed publicly until a patch is ready, please file a GitHub [security
+advisory](https://github.com/AcademySoftwareFoundation/OpenImageIO/security/advisories/new).
+
 If confidentiality precludes a public question or issue, you may contact us
-privately at [info@openimageio.org](info@openimageio.org), or for
-security-related issues [security@openimageio.org](security@openimageio.org).
+privately at [info@openimageio.org](mailto:info@openimageio.org), or for
+security-related issues [security@openimageio.org](mailto:security@openimageio.org).
 
 
 🔧 Contributing and developer documentation
 -------------------------------------------
 
-OpenImageIO welcomes code contributions, and [nearly 200 people](CREDITS.md)
+OpenImageIO welcomes code contributions, and [nearly 250 people](CREDITS.md)
 have done so over the years. We take code contributions via the usual GitHub
 pull request (PR) mechanism.
 
@@ -144,9 +149,10 @@ pull request (PR) mechanism.
   description of the major classes and their relationships.
 * [CONTRIBUTING](CONTRIBUTING.md) has detailed instructions about the
   development process.
+* [AI Policy](docs/dev/AI_Policy.md) decribes our policies on AI coding
+  assistance tools.
 * [ROADMAP](docs/ROADMAP.md) is a high-level overview of the current
-  development priorities for the next annual release, expected in September,
-  2024.
+  development priorities for the next annual release.
 * [RELEASING](docs/dev/RELEASING.md) explains our policies and procedures for
   making releases. We have a major, possibly-compatibility-breaking, release
   annually in September/October, and minor bug fix and safe feature addition
@@ -155,6 +161,11 @@ pull request (PR) mechanism.
   building the documentation locally, which may be helpful if you are editing
   the documentation in nontrivial ways and want to preview the appearance.
 * Other developer documentation is in the [docs/dev](docs/dev) directory.
+* You may also have luck learning a bit about the organization and
+  architecture of the project by reading the [DeepWiki Analysis of
+  OpenImageIO](https://deepwiki.com/AcademySoftwareFoundation/OpenImageIO).
+  But take it with a grain of salt -- like any LLM-generated summary, there
+  may be inaccuracies lurking.
 
 
 ☎️ Communications channels and additional resources

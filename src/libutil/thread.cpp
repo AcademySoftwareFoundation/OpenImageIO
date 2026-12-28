@@ -87,10 +87,15 @@ OIIO_NAMESPACE_END
 
 
 OIIO_NAMESPACE_BEGIN
-
 namespace pvt {
 OIIO_UTIL_API int oiio_use_tbb(0);  // Use TBB if available
 }
+OIIO_NAMESPACE_END
+
+
+OIIO_NAMESPACE_3_1_BEGIN
+// Thread utils still in the v3_1 namespace until it needs to break ABI
+// compatibility.
 
 
 static int
@@ -107,8 +112,7 @@ threads_default()
 
 class thread_pool::Impl {
 public:
-    Impl(int nThreads = 0, int queueSize = 1024)
-        : q(queueSize)
+    Impl(int nThreads = 0, int queueSize = 1024) : q(queueSize)
     {
         this->init();
         this->resize(nThreads);
@@ -345,7 +349,7 @@ private:
 
     std::vector<std::unique_ptr<std::thread>> threads;
     std::vector<std::shared_ptr<std::atomic<bool>>> flags;
-    mutable pvt::ThreadsafeQueue<std::function<void(int id)>*> q;
+    mutable OIIO::pvt::ThreadsafeQueue<std::function<void(int id)>*> q;
     std::atomic<bool> isDone;
     std::atomic<bool> isStop;
     std::atomic<int> nWaiting;  // how many threads are waiting
@@ -358,8 +362,7 @@ private:
 
 
 
-thread_pool::thread_pool(int nthreads)
-    : m_impl(new Impl(nthreads))
+thread_pool::thread_pool(int nthreads) : m_impl(new Impl(nthreads))
 {
     resize(nthreads);
 }
@@ -576,20 +579,6 @@ task_set::wait(bool block)
 
 
 
-// Helper function to keep track of the recursve depth of our use of the
-// thread pool. Call with the adjustment (i.e., parallel_recursive_depth(1)
-// to enter, parallel_recursive_depth(-1) to exit), and it will return the
-// new value. Call with default args (0) to just return the current depth.
-static int
-parallel_recursive_depth(int change = 0)
-{
-    thread_local int depth = 0;  // let's only allow one level of parallel work
-    depth += change;
-    return depth;
-}
-
-
-
 void
 paropt::resolve()
 {
@@ -599,6 +588,20 @@ paropt::resolve()
         m_maxthreads = m_pool->size() + 1;  // pool size + caller
     if (!m_recursive && m_pool->is_worker())
         m_maxthreads = 1;
+}
+
+
+
+// Helper function to keep track of the recursive depth of our use of the
+// thread pool. Call with the adjustment (i.e., parallel_recursive_depth(1)
+// to enter, parallel_recursive_depth(-1) to exit), and it will return the
+// new value. Call with default args (0) to just return the current depth.
+static int
+parallel_recursive_depth(int change = 0)
+{
+    thread_local int depth = 0;  // let's only allow one level of parallel work
+    depth += change;
+    return depth;
 }
 
 
@@ -652,7 +655,7 @@ parallel_for_chunked(int64_t begin, int64_t end, int64_t chunksize,
 
 template<typename Index>
 inline void
-parallel_for_impl(Index begin, Index end, function_view<void(Index)> task,
+parallel_for_impl(Index begin, Index end, function_view<void(Index)>&& task,
                   paropt opt)
 {
     if (opt.maxthreads() == 1) {
@@ -664,7 +667,7 @@ parallel_for_impl(Index begin, Index end, function_view<void(Index)> task,
 #if OIIO_TBB
     if (opt.strategy() == paropt::ParStrategy::TryTBB
         || (opt.strategy() == paropt::ParStrategy::Default
-            && pvt::oiio_use_tbb)) {
+            && OIIO::pvt::oiio_use_tbb)) {
         if (opt.maxthreads()) {
             tbb::task_arena arena(opt.maxthreads());
             arena.execute([=] { tbb::parallel_for(begin, end, task); });
@@ -685,34 +688,70 @@ parallel_for_impl(Index begin, Index end, function_view<void(Index)> task,
 
 
 
-void
+// DEPRECATED(3.2) -- no longer declared in header, just for link compat
+OIIO_UTIL_API void
 parallel_for(int begin, int end, function_view<void(int)> task, paropt opt)
 {
-    parallel_for_impl(begin, end, task, opt);
+    parallel_for_impl(begin, end, std::move(task), opt);
 }
 
 
-void
+// DEPRECATED(3.2) -- no longer declared in header, just for link compat
+OIIO_UTIL_API void
 parallel_for(uint32_t begin, uint32_t end, function_view<void(uint32_t)> task,
              paropt opt)
 {
-    parallel_for_impl(begin, end, task, opt);
+    parallel_for_impl(begin, end, std::move(task), opt);
 }
 
 
-void
+// DEPRECATED(3.2) -- no longer declared in header, just for link compat
+OIIO_UTIL_API void
 parallel_for(int64_t begin, int64_t end, function_view<void(int64_t)> task,
              paropt opt)
 {
-    parallel_for_impl(begin, end, task, opt);
+    parallel_for_impl(begin, end, std::move(task), opt);
+}
+
+
+// DEPRECATED(3.2) -- no longer declared in header, just for link compat
+OIIO_UTIL_API void
+parallel_for(uint64_t begin, uint64_t end, function_view<void(uint64_t)> task,
+             paropt opt)
+{
+    parallel_for_impl(begin, end, std::move(task), opt);
+}
+
+
+
+void
+parallel_for(int begin, int end, function_view<void(int)>&& task, paropt opt)
+{
+    parallel_for_impl(begin, end, std::move(task), opt);
 }
 
 
 void
-parallel_for(uint64_t begin, uint64_t end, function_view<void(uint64_t)> task,
+parallel_for(uint32_t begin, uint32_t end, function_view<void(uint32_t)>&& task,
              paropt opt)
 {
-    parallel_for_impl(begin, end, task, opt);
+    parallel_for_impl(begin, end, std::move(task), opt);
+}
+
+
+void
+parallel_for(int64_t begin, int64_t end, function_view<void(int64_t)>&& task,
+             paropt opt)
+{
+    parallel_for_impl(begin, end, std::move(task), opt);
+}
+
+
+void
+parallel_for(uint64_t begin, uint64_t end, function_view<void(uint64_t)>&& task,
+             paropt opt)
+{
+    parallel_for_impl(begin, end, std::move(task), opt);
 }
 
 
@@ -854,4 +893,4 @@ parallel_for_2D(int64_t xbegin, int64_t xend, int64_t ybegin, int64_t yend,
 }
 
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

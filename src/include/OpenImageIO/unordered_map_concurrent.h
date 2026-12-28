@@ -9,7 +9,7 @@
 #include <OpenImageIO/hash.h>
 #include <OpenImageIO/thread.h>
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
 
 
 namespace pvt {
@@ -121,9 +121,7 @@ public:
         /// Construct an unordered_map_concurrent iterator that points
         /// to nothing.
         iterator(unordered_map_concurrent* umc = NULL)
-            : m_umc(umc)
-            , m_bin(-1)
-            , m_locked(false)
+            : m_umc(umc), m_bin(-1), m_locked(false)
         {
         }
 
@@ -599,4 +597,12 @@ private:
 };
 
 
+OIIO_NAMESPACE_3_1_END
+
+
+// Compatibility
+OIIO_NAMESPACE_BEGIN
+#ifndef OIIO_DOXYGEN
+using v3_1::unordered_map_concurrent;
+#endif
 OIIO_NAMESPACE_END

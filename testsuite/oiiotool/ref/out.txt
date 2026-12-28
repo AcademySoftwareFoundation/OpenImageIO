@@ -32,6 +32,8 @@ Full command line was:
  
 Reading black.tif
     oiio:DebugOpenConfig!: 42
+Reading black.tif
+
 Reading add_rgb_rgba.exr
 add_rgb_rgba.exr     :   64 x   64, 4 channel, float openexr
     SHA-1: 9CCAC57A0A0D45F40EF14337A95207094D008E02
@@ -40,6 +42,7 @@ add_rgb_rgba.exr     :   64 x   64, 4 channel, float openexr
     PixelAspectRatio: 1
     screenWindowCenter: 0, 0
     screenWindowWidth: 1
+    oiio:RowsPerChunk: 16
     oiio:subimages: 1
     openexr:lineOrder: "increasingY"
 dumpdata:
@@ -62,13 +65,21 @@ oiiotool ERROR: -o : Non-existent output directory: folder1/folder2
 Full command line was:
 > oiiotool --create 2x2 1 -o folder1/folder2/out.tif
 folder1/folder2/out.tif :    2 x    2, 1 channel, float tiff
+WARNING: --ch: Unknown channel name "R", filling with 0 (actual channels: "Y")
+WARNING: --ch: Unknown channel name "R", filling with 0 (actual channels: "Y")
+    channel list: Y
+    channel list: R
 Comparing "filled.tif" and "ref/filled.tif"
 PASS
 Comparing "autotrim.tif" and "ref/autotrim.tif"
 PASS
 Comparing "trim.tif" and "ref/trim.tif"
 PASS
+Comparing "trimempty.tif" and "ref/trimempty.tif"
+PASS
 Comparing "trimsubimages.tif" and "ref/trimsubimages.tif"
+PASS
+Comparing "trimemptysubimages.tif" and "ref/trimemptysubimages.tif"
 PASS
 Comparing "add.exr" and "ref/add.exr"
 PASS
@@ -121,6 +132,10 @@ PASS
 Comparing "tahoe-filled.tif" and "ref/tahoe-filled.tif"
 PASS
 Comparing "growholes.tif" and "ref/growholes.tif"
+PASS
+Comparing "data-offset-hole-filled.exr" and "ref/data-offset-hole-filled.exr"
+PASS
+Comparing "display-offset-hole-filled.exr" and "ref/display-offset-hole-filled.exr"
 PASS
 Comparing "rangecompress.tif" and "ref/rangecompress.tif"
 PASS
@@ -195,4 +210,12 @@ PASS
 Comparing "box_over_missing2.tif" and "ref/box_over_missing2.tif"
 PASS
 Comparing "box_over_missing3.tif" and "ref/box_over_missing3.tif"
+PASS
+Comparing "single_channel_black.tif" and "ref/single_channel_black.tif"
+PASS
+Comparing "single_channel_good.tif" and "ref/single_channel_good.tif"
+PASS
+Comparing "single_channel_good_y.exr" and "ref/single_channel_good_y.exr"
+PASS
+Comparing "single_channel_good_r.exr" and "ref/single_channel_good_r.exr"
 PASS

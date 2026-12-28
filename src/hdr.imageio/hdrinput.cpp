@@ -88,6 +88,15 @@ private:
         }
         sv = Strutil::parse_line(sv);
         m_io->seek(pos + sv.size());
+        // Tolerate DOS/Windows CRLF line endings: if the line ends in
+        // "\r\n", drop the '\r' so it collapses to a bare "\n", which is
+        // what the header comparisons below expect. The file pointer was
+        // already advanced past the full "\r\n" above.
+        if (sv.size() >= 2 && sv[sv.size() - 2] == '\r'
+            && sv[sv.size() - 1] == '\n') {
+            buf[sv.size() - 2] = '\n';
+            sv                 = string_view(buf.data(), sv.size() - 1);
+        }
         return sv;
     }
 };
@@ -246,6 +255,12 @@ HdrInput::open(const std::string& name, ImageSpec& newspec)
     }
     m_spec.full_width  = m_spec.width;
     m_spec.full_height = m_spec.height;
+    // Validation of resolution
+    if (!check_open(m_spec, { 0, 65535, 0, 65535, 0, 1, 0, 4 })
+        || !check_compression_ratio(m_spec, ioproxy()->size())) {
+        close();
+        return false;
+    }
 
     // FIXME -- should we do anything about exposure, software,
     // pixaspect, primaries?  (N.B. rgbe.c doesn't even handle most of them)
@@ -291,7 +306,7 @@ HdrInput::RGBE_ReadHeader()
     if (!line.size())
         return false;
 
-    m_spec.set_colorspace("lin_rec709");
+    m_spec.set_colorspace("lin_rec709_scene");
     // presume linear w/ srgb primaries -- seems like the safest assumption
     // for this old file format.
 
@@ -304,12 +319,7 @@ HdrInput::RGBE_ReadHeader()
             found_FORMAT_line = true;
             /* LG says no:    break;       // format found so break out of loop */
         } else if (Strutil::parse_values(line, "GAMMA=", span<float>(tempf))) {
-            // Round gamma to the nearest hundredth to prevent stupid
-            // precision choices and make it easier for apps to make
-            // decisions based on known gamma values. For example, you want
-            // 2.2, not 2.19998.
             float g = float(1.0 / tempf);
-            g       = roundf(100.0 * g) / 100.0f;
             set_colorspace_rec709_gamma(m_spec, g);
         } else if (Strutil::parse_values(line,
                                          "EXPOSURE=", span<float>(tempf))) {
@@ -477,6 +487,8 @@ HdrInput::read_native_scanline(int subimage, int miplevel, int y, int /*z*/,
 {
     lock_guard lock(*this);
     if (!seek_subimage(subimage, miplevel))
+        return false;
+    if (y < 0 || y >= m_spec.height)  // out of range scanline
         return false;
 
     if (m_next_scanline != y) {

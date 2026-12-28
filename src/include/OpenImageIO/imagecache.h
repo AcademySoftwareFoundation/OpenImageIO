@@ -25,19 +25,10 @@
 
 
 
-OIIO_NAMESPACE_BEGIN
-
-// Forward declarations
-class TextureOpt_v2;
-
-class ImageCachePerThreadInfo;
-class ImageCacheFile;
-class ImageCacheTile;
-class ImageCacheImpl;
+OIIO_NAMESPACE_3_1_BEGIN
 
 
-
-/// Define an API to an abstract class that manages image files,
+/// Define an API to a class that manages image files,
 /// caches of open file handles as well as tiles of pixels so that truly
 /// huge amounts of image data may be accessed by an application with low
 /// memory footprint.
@@ -46,8 +37,7 @@ public:
     /// @{
     /// @name Creating and destroying an image cache
     ///
-    /// ImageCache is an abstract API described as a pure virtual class.
-    /// The actual internal implementation is not exposed through the
+    /// ImageCache's actual internal implementation is not exposed through the
     /// external API of OpenImageIO.  Because of this, you cannot construct
     /// or destroy the concrete implementation, so two static methods of
     /// ImageCache are provided:
@@ -120,9 +110,9 @@ public:
     ///
     ///           If `autotile` is set to 0 (the default), an untiled image
     ///           will be treated as if it were a single tile of the
-    ///           resolution of the whole image.  This is simple and fast,
-    ///           but can lead to poor cache behavior if you are
-    ///           simultaneously accessing many large untiled images.
+    ///           resolution of the whole image.  This is simple and fast, but
+    ///           can lead to poor cache behavior if you are simultaneously
+    ///           accessing many large untiled images.
     ///
     ///           If `autotile` is nonzero (e.g., 64 is a good recommended
     ///           value), any untiled images will be read and cached as if
@@ -139,6 +129,17 @@ public:
     ///           default) or if they will be as wide as the image (but only
     ///           `autotile` scanlines high).  You should try in your
     ///           application to see which leads to higher performance.
+    ///
+    ///           This is advisory, and there is an important exception: a
+    ///           file that can only be read in whole groups of scanlines
+    ///           (TIFF strips, OpenEXR compressed chunks) is always autotiled
+    ///           to improve efficiency. Its tiles are as wide as the image,
+    ///           and as many scanlines high as it takes to hold a whole
+    ///           number of those groups -- at least 64, or `autotile` if that
+    ///           is more. If the groups are so big that this would make a
+    ///           tile of more than 16 MB, the tiles are that minimum height
+    ///           instead and are not aligned to the groups.
+    ///
     /// - `int autoscanline` :
     ///           autotile using full width tiles
     /// - `int automip` :
@@ -316,9 +317,11 @@ public:
     /// the image cache:
 
     /// Set a named attribute (i.e., a property or option) of the ImageCache.
-    /// The `value` span specifies the data to be copied. The data type and
-    /// total size of `value` must match the `type` (if not, an assertion will
-    /// be thrown for debug builds).
+    /// The `value` span specifies the data to be copied. The data type of
+    /// `value` must match the `type` (a mismatch is a contract violation,
+    /// which aborts by default), and its total size must be at least
+    /// `type.size()` bytes. For string data, the span elements must be
+    /// `char*` or `ustring`, not `std::string` or `string_view`.
     ///
     /// Example:
     ///
@@ -351,18 +354,19 @@ public:
     ///                 of the correct type).
     ///
     /// @version 3.1
-    template<typename T>
+    template<typename T, OIIO_ENABLE_IF(!std::is_same_v<T, std::byte>)>
     bool attribute(string_view name, TypeDesc type, span<T> value)
     {
-        OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
-                     && type.size() == value.size_bytes());
+        pvt::check_attrib_span_string_type<T>();
+        OIIO_CONTRACT_ASSERT(BaseTypeFromC<T>::value == type.basetype);
         return attribute(name, type, OIIO::as_bytes(value));
     }
 
     /// A version of `attribute()` that takes its value from a span of untyped
-    /// bytes. The total size of `value` must match the `type` (if not, an
-    /// assertion will be thrown for debug builds of OIIO, an error will be
-    /// printed for release builds).
+    /// bytes. `value` must be at least `type.size()` bytes, and only that
+    /// many are read. A smaller span is a contract violation: by default it
+    /// aborts, and if contract assertions are not enforced, it sets an error
+    /// and returns `false`.
     ///
     /// @version 3.1
     bool attribute(string_view name, TypeDesc type, cspan<std::byte> value);
@@ -397,19 +401,24 @@ public:
         return attribute(name, TypeString, &s);
     }
 
-    /// Get the named attribute, store it in `*val`. All of the attributes
-    /// that may be set with the `attribute() call` may also be queried with
-    /// `getattribute()`.
+    /// Get the named attribute and store it in the `value` span. All of the
+    /// attributes that may be set with the `attribute()` call may also be
+    /// queried with `getattribute()`. The data type of `value` must match
+    /// the `type` (a mismatch is a contract violation, which aborts by
+    /// default), and its total size must be at least `type.size()` bytes.
+    /// For string data, the span elements must be `char*` or `ustring`, not
+    /// `std::string` or `string_view`.
     ///
     /// Examples:
     ///
     ///     ImageCache *ic;
     ///     ...
     ///     int maxfiles;
-    ///     ic->getattribute ("max_open_files", TypeDesc::INT, &maxfiles);
+    ///     ic->getattribute ("max_open_files", TypeInt,
+    ///                       make_span(&maxfiles, 1));
     ///
     ///     const char *path;
-    ///     ic->getattribute ("searchpath", TypeDesc::STRING, &path);
+    ///     ic->getattribute ("searchpath", TypeString, make_span(&path, 1));
     ///
     ///     // There are specialized versions for retrieving a single int,
     ///     // float, or string without needing types or pointers:
@@ -426,7 +435,7 @@ public:
     ///
     /// @param  name    Name of the attribute to retrieve.
     /// @param  type    TypeDesc describing the type of the attribute.
-    /// @param  value   Pointer where the attribute value should be stored.
+    /// @param  value   Span where the attribute value should be stored.
     /// @returns        `true` if the name and type were recognized and the
     ///                 attribute was retrieved, or `false` upon failure
     ///                 (including it being an unrecognized attribute or not
@@ -434,15 +443,16 @@ public:
     template<typename T>
     bool getattribute(string_view name, TypeDesc type, span<T> value) const
     {
-        OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
-                     && type.size() == value.size_bytes());
+        pvt::check_attrib_span_string_type<T>();
+        OIIO_CONTRACT_ASSERT(BaseTypeFromC<T>::value == type.basetype);
         return getattribute(name, type, OIIO::as_writable_bytes(value));
     }
 
     /// A version of `getattribute()` that stores the value in a span of
-    /// untyped bytes. The total size of `value` must match the `type` (if
-    /// not, an assertion will be thrown for debug OIIO builds, an error will
-    /// be printed for release builds).
+    /// untyped bytes. `value` must be at least `type.size()` bytes, and only
+    /// that many are written. A smaller span is a contract violation: by
+    /// default it aborts, and if contract assertions are not enforced, it
+    /// sets an error and returns `false` without writing.
     ///
     /// @version 3.1
     bool getattribute(string_view name, TypeDesc type,
@@ -508,7 +518,7 @@ public:
     ///
     /// 1. Don't worry about it at all: don't use the methods that want
     ///    `Perthread` pointers, or always pass `nullptr` for any
-    ///    `Perthread*1 arguments, and ImageCache will do
+    ///    `Perthread*` arguments, and ImageCache will do
     ///    thread-specific-pointer retrieval as necessary (though at some
     ///    small cost).
     ///
@@ -596,7 +606,18 @@ public:
 
     /// Given possibly-relative `filename` (UTF-8 encoded), resolve it and use
     /// the true path to the file, with searchpath logic applied.
+    std::string resolve_filename(string_view filename) const;
+
+#ifdef OIIO_INTERNAL
+    // DEPRECATED(3.3): use the string_view version above. Only kept for ABI
+    // compatibility; will be removed in 4.0.
     std::string resolve_filename(const std::string& filename) const;
+    // Only needed to disambiguate while the std::string overload exists.
+    std::string resolve_filename(const char* filename) const
+    {
+        return resolve_filename(string_view(filename));
+    }
+#endif
 
     /// Get information or metadata about the named image and store it in
     /// `*data`.
@@ -751,7 +772,9 @@ public:
     ///             Pointer to the caller-owned memory where the values
     ///             should be stored. It is the caller's responsibility to
     ///             ensure that `data` points to a large enough storage area
-    ///             to accommodate the `datatype` requested.
+    ///             to accommodate the `datatype` requested. The span-based
+    ///             versions of `get_image_info()` are preferred, since they
+    ///             check the size.
     ///
     /// @returns
     ///             `true` if `get_image_info()` is able to find the
@@ -769,6 +792,60 @@ public:
     bool get_image_info(ImageHandle* file, Perthread* thread_info, int subimage,
                         int miplevel, ustring dataname, TypeDesc datatype,
                         void* data);
+
+    /// A version of `get_image_info()` that stores the value in a span of
+    /// untyped bytes. `data` must be at least `datatype.size()` bytes, and
+    /// only that many are written. A smaller span is a contract violation: by
+    /// default it aborts, and if contract assertions are not enforced, it
+    /// sets an error and returns `false` without writing.
+    ///
+    /// @version 3.3
+    bool get_image_info(ustring filename, int subimage, int miplevel,
+                        ustring dataname, TypeDesc datatype,
+                        span<std::byte> data);
+
+    /// A more efficient version of the byte-span `get_image_info()` that
+    /// takes an `ImageHandle*` (and optional `Perthread*`) instead of a
+    /// filename.
+    ///
+    /// @version 3.3
+    bool get_image_info(ImageHandle* file, Perthread* thread_info, int subimage,
+                        int miplevel, ustring dataname, TypeDesc datatype,
+                        span<std::byte> data);
+
+    /// A convenience version of `get_image_info()` taking a typed span. The
+    /// element type `T` must match the basetype of `datatype` (a mismatch is
+    /// a contract violation, which aborts by default). For string data, `T`
+    /// must be `char*` or `ustring`, not `std::string` or `string_view`.
+    ///
+    /// @version 3.3
+    template<typename T>
+    bool get_image_info(ustring filename, int subimage, int miplevel,
+                        ustring dataname, TypeDesc datatype, span<T> data)
+    {
+        pvt::check_attrib_span_string_type<T>();
+        OIIO_CONTRACT_ASSERT(BaseTypeFromC<T>::value == datatype.basetype);
+        return get_image_info(filename, subimage, miplevel, dataname, datatype,
+                              OIIO::as_writable_bytes(data));
+    }
+
+    /// A convenience version of the `ImageHandle*` `get_image_info()` taking
+    /// a typed span. The element type `T` must match the basetype of
+    /// `datatype` (a mismatch is a contract violation, which aborts by
+    /// default). For string data, `T` must be `char*` or `ustring`, not
+    /// `std::string` or `string_view`.
+    ///
+    /// @version 3.3
+    template<typename T>
+    bool get_image_info(ImageHandle* file, Perthread* thread_info, int subimage,
+                        int miplevel, ustring dataname, TypeDesc datatype,
+                        span<T> data)
+    {
+        pvt::check_attrib_span_string_type<T>();
+        OIIO_CONTRACT_ASSERT(BaseTypeFromC<T>::value == datatype.basetype);
+        return get_image_info(file, thread_info, subimage, miplevel, dataname,
+                              datatype, OIIO::as_writable_bytes(data));
+    }
 
     /// Copy the ImageSpec that describes the named image file.
     ///
@@ -788,9 +865,9 @@ public:
     /// @param  subimage
     ///             The subimage to query.
     /// @returns
-    ///             `true` upon success, `false` upon failure failure (such
+    ///             `true` upon success, `false` upon failure (such
     ///             as being unable to find, open, or read the file, or if
-    ///             it does not contain the designated subimage.
+    ///             it does not contain the designated subimage).
     bool get_imagespec(ustring filename, ImageSpec& spec, int subimage = 0);
     /// A more efficient variety of `get_imagespec()` for cases where you
     /// can use an `ImageHandle*` to specify the image and optionally have a
@@ -880,9 +957,9 @@ public:
     /// @param  subimage/miplevel
     ///             The subimage and mip level to query.
     /// @returns
-    ///             `true` upon success, `false` upon failure failure (such
+    ///             `true` upon success, `false` upon failure (such
     ///             as being unable to find, open, or read the file, or if
-    ///             it does not contain the designated subimage or mip level.
+    ///             it does not contain the designated subimage or mip level).
     bool get_cache_dimensions(ustring filename, ImageSpec& spec,
                               int subimage = 0, int miplevel = 0);
     /// A more efficient variety of `get_cache_dimensions()` for cases where
@@ -904,7 +981,7 @@ public:
     /// @param  subimage
     ///             The subimage to query.
     /// @returns
-    ///             `true` upon success, `false` upon failure failure (such
+    ///             `true` upon success, `false` upon failure (such
     ///             as being unable to find, open, or read the file, or if
     ///             it does not contain a thumbnail).
     bool get_thumbnail(ustring filename, ImageBuf& thumbnail, int subimage = 0);
@@ -1331,7 +1408,7 @@ public:
     std::string getstats(int level = 1) const;
 
     /// Reset most statistics to be as they were with a fresh ImageCache.
-    /// Caveat emptor: this does not flush the cache itelf, so the resulting
+    /// Caveat emptor: this does not flush the cache itself, so the resulting
     /// statistics from the next set of texture requests will not match the
     /// number of tile reads, etc., that would have resulted from a new
     /// ImageCache.
@@ -1343,8 +1420,8 @@ public:
     ~ImageCache();
 
 private:
-    friend class TextureSystem;
-    friend class TextureSystemImpl;
+    friend class OIIO::TextureSystem;
+    friend class OIIO::TextureSystemImpl;
 
     // PIMPL idiom
     using Impl = ImageCacheImpl;
@@ -1356,4 +1433,4 @@ private:
 };
 
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

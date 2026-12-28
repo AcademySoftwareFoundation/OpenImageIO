@@ -1,8 +1,9 @@
 // Copyright Contributors to the OpenImageIO project.
-// SPDX-License-Identifier: BSD-3-Clause and Apache-2.0
+// SPDX-License-Identifier: Apache-2.0
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
 
+#include <atomic>
 #include <iostream>
 #include <memory>
 #include <regex>
@@ -38,52 +39,10 @@ std::atomic<float> IB_total_open_time(0.0f);
 std::atomic<float> IB_total_image_read_time(0.0f);
 }  // namespace pvt
 
+OIIO_NAMESPACE_END
 
 
-ROI
-get_roi(const ImageSpec& spec)
-{
-    return ROI(spec.x, spec.x + spec.width, spec.y, spec.y + spec.height,
-               spec.z, spec.z + spec.depth, 0, spec.nchannels);
-}
-
-
-
-ROI
-get_roi_full(const ImageSpec& spec)
-{
-    return ROI(spec.full_x, spec.full_x + spec.full_width, spec.full_y,
-               spec.full_y + spec.full_height, spec.full_z,
-               spec.full_z + spec.full_depth, 0, spec.nchannels);
-}
-
-
-
-void
-set_roi(ImageSpec& spec, const ROI& newroi)
-{
-    spec.x      = newroi.xbegin;
-    spec.y      = newroi.ybegin;
-    spec.z      = newroi.zbegin;
-    spec.width  = newroi.width();
-    spec.height = newroi.height();
-    spec.depth  = newroi.depth();
-}
-
-
-
-void
-set_roi_full(ImageSpec& spec, const ROI& newroi)
-{
-    spec.full_x      = newroi.xbegin;
-    spec.full_y      = newroi.ybegin;
-    spec.full_z      = newroi.zbegin;
-    spec.full_width  = newroi.width();
-    spec.full_height = newroi.height();
-    spec.full_depth  = newroi.depth();
-}
-
-
+OIIO_NAMESPACE_3_1_BEGIN
 
 span<std::byte>
 span_from_buffer(void* data, TypeDesc format, int nchannels, int width,
@@ -188,14 +147,22 @@ public:
     // up m_bufspan.
     void realloc();
 
+    void sanitize_channel_designations()
+    {
+        OIIO::pvt::sanitize_channel_designations(m_spec);
+        OIIO::pvt::sanitize_channel_designations(m_nativespec);
+    }
+
     void set_bufspan(void* data, stride_t xstride = AutoStride,
                      stride_t ystride = AutoStride,
                      stride_t zstride = AutoStride)
     {
+        auto formatsize = m_spec.format.size();
         m_bufspan = image_span(reinterpret_cast<std::byte*>(data),
                                m_spec.nchannels, m_spec.width, m_spec.height,
-                               m_spec.depth, m_spec.format.size(), xstride,
-                               ystride, zstride);
+                               m_spec.depth, formatsize, xstride, ystride,
+                               zstride, formatsize);
+        eval_contiguous();
     }
 
     bool init_spec(string_view filename, int subimage, int miplevel,
@@ -360,10 +327,11 @@ public:
 
     void eval_contiguous()
     {
-        m_contiguous = m_bufspan.data() != nullptr
-                       && (m_storage == ImageBuf::LOCALBUFFER
-                           || m_storage == ImageBuf::APPBUFFER)
-                       && m_bufspan.is_contiguous();
+        bool in_memory        = m_bufspan.data() != nullptr
+                                && (m_storage == ImageBuf::LOCALBUFFER
+                                    || m_storage == ImageBuf::APPBUFFER);
+        m_contiguous          = in_memory && m_bufspan.is_contiguous();
+        m_contiguous_scanline = in_memory && m_bufspan.is_contiguous_scanline();
     }
 
     bool has_thumbnail(DoLock do_lock = DoLock(true)) const;
@@ -387,14 +355,18 @@ private:
     image_span<std::byte> m_bufspan;   // Bounded buffer for local pixels
     typedef std::recursive_mutex mutex_t;
     typedef std::unique_lock<mutex_t> lock_t;
-    mutable mutex_t m_mutex;              // Thread safety for this ImageBuf
-    mutable bool m_spec_valid   = false;  // Is the spec valid
-    mutable bool m_pixels_valid = false;  // Image is valid
-    mutable bool m_pixels_read = false;  // Is file already in the local pixels?
+    mutable mutex_t m_mutex;  // Thread safety for this ImageBuf
+    // N.B. These three flags are atomic because each is read lock-free by
+    // some caller. The atomicity guarantees that a thread seeing `true` also
+    // sees all the data (spec fields, pixel buffer) correctly.
+    mutable std::atomic<bool> m_spec_valid   = false;  // spec is valid?
+    mutable std::atomic<bool> m_pixels_valid = false;  // Image is valid?
+    mutable std::atomic<bool> m_pixels_read  = false;  // local pixels loaded?
     bool m_readonly            = true;   // The bufspan is read-only
     bool m_badfile             = false;  // File not found
     float m_pixelaspect        = 1.0f;   // Pixel aspect ratio of the image
-    bool m_contiguous          = false;
+    bool m_contiguous          = false;  // Full image is contiguous in memory
+    bool m_contiguous_scanline = false;  // Scanlines are contiguous in memory
     std::shared_ptr<ImageCache> m_imagecache;  // ImageCache to use
     TypeDesc m_cachedpixeltype;                // Data type stored in the cache
     DeepData m_deepdata;                       // Deep data
@@ -464,6 +436,7 @@ ImageBufImpl::ImageBufImpl(string_view filename, int subimage, int miplevel,
         // wraps a buffer or owns its own memory.
         m_spec       = *spec;
         m_nativespec = *spec;
+        sanitize_channel_designations();
         if (bufspan.data()) {
             m_bufspan      = bufspan;
             m_storage      = ImageBuf::APPBUFFER;
@@ -502,7 +475,6 @@ ImageBufImpl::ImageBufImpl(string_view filename, int subimage, int miplevel,
     , m_current_subimage(subimage)
     , m_current_miplevel(miplevel)
     , m_readonly(readonly)
-    , m_contiguous(false)
     , m_imagecache(imagecache)
 {
     if (spec) {
@@ -510,10 +482,21 @@ ImageBufImpl::ImageBufImpl(string_view filename, int subimage, int miplevel,
         // wraps a buffer or owns its own memory.
         m_spec       = *spec;
         m_nativespec = *spec;
+        sanitize_channel_designations();
         if (buforigin || bufspan.size()) {
             if (!buforigin)
                 buforigin = static_cast<const void*>(bufspan.data());
             set_bufspan((char*)buforigin, xstride, ystride, zstride);
+            if (bufspan.size()
+                && !image_span_within_span(m_bufspan,
+                                           cspan<std::byte>(bufspan))) {
+                errorfmt("ImageBuf buffer span is too small for the image");
+                m_bufspan    = {};
+                m_spec       = ImageSpec();
+                m_nativespec = ImageSpec();
+                eval_contiguous();
+                return;
+            }
             m_storage      = ImageBuf::APPBUFFER;
             m_pixels_valid = true;
         } else {
@@ -555,6 +538,7 @@ ImageBufImpl::ImageBufImpl(const ImageBufImpl& src)
     , m_badfile(src.m_badfile)
     , m_pixelaspect(src.m_pixelaspect)
     , m_contiguous(src.m_contiguous)
+    , m_contiguous_scanline(src.m_contiguous_scanline)
     , m_imagecache(src.m_imagecache)
     , m_cachedpixeltype(src.m_cachedpixeltype)
     , m_deepdata(src.m_deepdata)
@@ -567,9 +551,9 @@ ImageBufImpl::ImageBufImpl(const ImageBufImpl& src)
 // NO -- copy ctr does not transfer proxy   , m_rioproxy(src.m_rioproxy)
 // NO -- copy ctr does not transfer proxy   , m_wioproxy(src.m_wioproxy)
 {
-    m_spec_valid   = src.m_spec_valid;
-    m_pixels_valid = src.m_pixels_valid;
-    m_pixels_read  = src.m_pixels_read;
+    m_spec_valid   = src.m_spec_valid.load();
+    m_pixels_valid = src.m_pixels_valid.load();
+    m_pixels_read  = src.m_pixels_read.load();
     if (src.localpixels()) {
         // Source had the image fully in memory (no cache)
         if (m_storage == ImageBuf::APPBUFFER) {
@@ -581,9 +565,13 @@ ImageBufImpl::ImageBufImpl(const ImageBufImpl& src)
             // N.B. new_pixels will set m_bufspan
         }
     } else {
-        // Source was cache-based or deep
-        // nothing else to do
-        m_bufspan = {};
+        // Source was cache-based or deep. There are no local pixels to copy,
+        // but for a cache-backed source we must preserve src's bufspan, which
+        // carries null data but valid (pixel_bytes) strides. retile() relies
+        // on m_bufspan.xstride() to address pixels within a cache tile; a
+        // default-constructed (zeroed-stride) bufspan would make every pixel
+        // resolve to tile offset 0 and read back as a constant color.
+        m_bufspan = src.m_bufspan;
     }
     if (localpixels() || m_spec.deep) {
         // A copied ImageBuf is no longer a direct file reference, so clear
@@ -595,6 +583,8 @@ ImageBufImpl::ImageBufImpl(const ImageBufImpl& src)
         m_nmiplevels       = 0;
         m_spec.erase_attribute("oiio:subimages");
         m_nativespec.erase_attribute("oiio:subimages");
+        m_spec.erase_attribute("oiio:miplevels");
+        m_nativespec.erase_attribute("oiio:miplevels");
         m_pixels_read = true;
     }
     if (src.m_configspec)
@@ -614,12 +604,17 @@ ImageBufImpl::~ImageBufImpl()
 
     // Upon destruction, print uncaught errors to help users who don't know
     // how to properly check for errors.
-    if (!m_err.empty() /* Note: safe becausethis is the dtr */
-        && pvt::imagebuf_print_uncaught_errors) {
-        OIIO::print(
-            "An ImageBuf was destroyed with a pending error message that was never\n"
-            "retrieved via ImageBuf::geterror(). This was the error message:\n{}\n",
-            m_err);
+    if (!m_err.empty() /* Note: safe because this is the dtr */
+        && OIIO::pvt::imagebuf_print_uncaught_errors) {
+        try {
+            OIIO::print(
+                "An ImageBuf was destroyed with a pending error message that was never\n"
+                "retrieved via ImageBuf::geterror(). This was the error message:\n{}\n",
+                m_err);
+        } catch (...) {
+            // Swallow any exceptions (e.g., from fmt's fwrite_fully)
+            // to avoid std::terminate from throwing in a destructor.
+        }
     }
 }
 
@@ -650,7 +645,7 @@ ImageBuf::ImageBuf(const ImageSpec& spec, InitializePixels zero)
 {
     m_impl->alloc(spec);
     // N.B. alloc will set m_bufspan
-    if (zero == InitializePixels::Yes && !deep())
+    if (zero == InitializePixels::Yes && !deep() && localpixels())
         ImageBufAlgo::zero(*this);
 }
 
@@ -723,14 +718,15 @@ ImageBuf::ImageBuf(const ImageBuf& src)
 
 
 
-ImageBuf::ImageBuf(ImageBuf&& src)
-    : m_impl(std::move(src.m_impl))
+ImageBuf::ImageBuf(ImageBuf&& src) : m_impl(std::move(src.m_impl))
 {
 }
 
 
 
-ImageBuf::~ImageBuf() {}
+ImageBuf::~ImageBuf()
+{
+}
 
 
 
@@ -782,16 +778,16 @@ ImageBufImpl::new_pixels(ImageBuf::IBStorage storage, size_t size,
             m_bufspan = {};
         }
         m_allocated_size = size;
-        pvt::IB_local_mem_current += m_allocated_size;
-        atomic_max(pvt::IB_local_mem_peak,
-                   static_cast<long long>(pvt::IB_local_mem_current));
+        OIIO::pvt::IB_local_mem_current += m_allocated_size;
+        atomic_max(OIIO::pvt::IB_local_mem_peak,
+                   static_cast<long long>(OIIO::pvt::IB_local_mem_current));
     }
 
     if (data && size)
         memcpy(m_pixels.get(), data, size);
-    if (pvt::oiio_print_debug > 1)
+    if (OIIO::pvt::oiio_print_debug > 1)
         OIIO::debugfmt("IB allocated {} MB, global IB memory now {} MB\n",
-                       size >> 20, pvt::IB_local_mem_current >> 20);
+                       size >> 20, OIIO::pvt::IB_local_mem_current >> 20);
     eval_contiguous();
     return m_pixels.get();
 }
@@ -801,16 +797,18 @@ void
 ImageBufImpl::free_pixels()
 {
     if (m_allocated_size) {
-        if (pvt::oiio_print_debug > 1)
+        if (OIIO::pvt::oiio_print_debug > 1)
             OIIO::debugfmt("IB freed {} MB, global IB memory now {} MB\n",
                            m_allocated_size >> 20,
-                           pvt::IB_local_mem_current >> 20);
-        pvt::IB_local_mem_current -= m_allocated_size;
+                           OIIO::pvt::IB_local_mem_current >> 20);
+        OIIO::pvt::IB_local_mem_current -= m_allocated_size;
         m_allocated_size = 0;
     }
     m_pixels.reset();
     // print("IB Freed pixels of length {}\n", m_bufspan.size());
-    m_bufspan = {};
+    m_bufspan             = {};
+    m_contiguous          = false;
+    m_contiguous_scanline = false;
     m_deepdata.free();
     m_storage = ImageBuf::UNINITIALIZED;
     m_blackpixel.clear();
@@ -892,18 +890,20 @@ ImageBufImpl::clear()
     m_name.clear();
     m_fileformat.clear();
     m_nsubimages       = 0;
+    m_nmiplevels       = 0;
     m_current_subimage = -1;
     m_current_miplevel = -1;
     m_spec             = ImageSpec();
     m_nativespec       = ImageSpec();
     m_pixels.reset();
-    m_bufspan      = {};
-    m_spec_valid   = false;
-    m_pixels_valid = false;
-    m_badfile      = false;
-    m_pixels_read  = false;
-    m_pixelaspect  = 1;
-    m_contiguous   = false;
+    m_bufspan             = {};
+    m_spec_valid          = false;
+    m_pixels_valid        = false;
+    m_badfile             = false;
+    m_pixels_read         = false;
+    m_pixelaspect         = 1;
+    m_contiguous          = false;
+    m_contiguous_scanline = false;
     m_imagecache.reset();
     m_deepdata.free();
     m_blackpixel.clear();
@@ -934,7 +934,7 @@ ImageBufImpl::reset(string_view filename, int subimage, int miplevel,
 {
     clear();
     m_name = ustring(filename);
-    if (m_imagecache || pvt::imagebuf_use_imagecache) {
+    if (m_imagecache || OIIO::pvt::imagebuf_use_imagecache) {
         // Invalidate the image in cache. Do so unconditionally if there's a
         // chance that configuration hints may have changed.
         invalidate(m_name, config || m_configspec);
@@ -1008,6 +1008,7 @@ ImageBufImpl::reset(string_view filename, const ImageSpec& spec,
     }
     if (nativespec)
         m_nativespec = *nativespec;
+    sanitize_channel_designations();
 }
 
 
@@ -1016,7 +1017,7 @@ void
 ImageBuf::reset(const ImageSpec& spec, InitializePixels zero)
 {
     m_impl->reset("", spec);
-    if (zero == InitializePixels::Yes && !deep())
+    if (zero == InitializePixels::Yes && !deep() && localpixels())
         ImageBufAlgo::zero(*this);
 }
 
@@ -1062,7 +1063,11 @@ ImageBuf::reset(const ImageSpec& spec, cspan<std::byte> buffer,
     image_span ispan((std::byte*)buforigin, spec.nchannels, spec.width,
                      spec.height, spec.depth, spec.format.size(), xstride,
                      ystride, zstride);
-    OIIO_ASSERT(image_span_within_span(ispan, buffer));
+    if (!image_span_within_span(ispan, buffer)) {
+        reset();
+        errorfmt("ImageBuf buffer span is too small for the image");
+        return;
+    }
     m_impl->reset("", spec, nullptr, ispan, true /*readonly*/);
 }
 
@@ -1078,7 +1083,11 @@ ImageBuf::reset(const ImageSpec& spec, span<std::byte> buffer,
     image_span ispan((std::byte*)buforigin, spec.nchannels, spec.width,
                      spec.height, spec.depth, spec.format.size(), xstride,
                      ystride, zstride);
-    OIIO_ASSERT(image_span_within_span(ispan, buffer));
+    if (!image_span_within_span(ispan, buffer)) {
+        reset();
+        errorfmt("ImageBuf buffer span is too small for the image");
+        return;
+    }
     m_impl->reset("", spec, nullptr, ispan, false /*readonly*/);
 }
 
@@ -1095,8 +1104,10 @@ ImageBufImpl::realloc()
                         0);
     // NB make it big enough for SSE
     if (m_allocated_size) {
-        m_pixels_valid = true;
-        m_storage      = ImageBuf::LOCALBUFFER;
+        // Don't set m_pixels_valid yet -- the buffer is allocated but not
+        // necessarily populated yet (e.g. a pending read() will fill it). The
+        // caller sets m_pixels_valid once the pixel data is actually ready.
+        m_storage = ImageBuf::LOCALBUFFER;
     }
     if (m_spec.deep) {
         m_deepdata.init(m_spec);
@@ -1126,9 +1137,12 @@ ImageBufImpl::alloc(const ImageSpec& spec, const ImageSpec* nativespec)
     m_spec.nchannels = std::max(1, m_spec.nchannels);
 
     m_nativespec = nativespec ? *nativespec : spec;
+    sanitize_channel_designations();
     realloc();
     // N.B. realloc sets m_bufspan
     m_spec_valid = true;
+    if (m_allocated_size)
+        m_pixels_valid = true;  // no pending read; buffer is ready as-is
 }
 
 
@@ -1146,13 +1160,13 @@ ImageBufImpl::init_spec(string_view filename, int subimage, int miplevel,
         && m_current_subimage == subimage && m_current_miplevel == miplevel)
         return true;  // Already done
 
-    pvt::LoggedTimer logtime("IB::init_spec");
+    OIIO::pvt::LoggedTimer logtime("IB::init_spec");
 
     m_name = filename;
 
     // If we weren't given an imagecache but "imagebuf:use_imagecache"
     // attribute was set, use a shared IC.
-    if (!m_imagecache && pvt::imagebuf_use_imagecache)
+    if (!m_imagecache && OIIO::pvt::imagebuf_use_imagecache)
         m_imagecache = ImageCache::create(true);
 
     if (m_imagecache) {
@@ -1208,16 +1222,15 @@ ImageBufImpl::init_spec(string_view filename, int subimage, int miplevel,
         m_spec  = m_nativespec;
         ok &= m_imagecache->get_cache_dimensions(m_name, m_spec, subimage,
                                                  miplevel);
+        sanitize_channel_designations();
         if (!ok || m_nativespec.format == TypeUnknown) {
             std::string cacheerr = m_imagecache->geterror();
-            error("Unable to find subimage={}, miplevel={}{}{}",
-                  cacheerr.size() ? ": " : "", cacheerr);
+            error("Unable to find subimage={}, miplevel={}{}{}", subimage,
+                  miplevel, cacheerr.size() ? ": " : "", cacheerr);
             return false;
         }
 
-        m_bufspan = image_span<std::byte>(nullptr, m_spec.nchannels,
-                                          m_spec.width, m_spec.height,
-                                          m_spec.depth, m_spec.format.size());
+        set_bufspan(nullptr);
         m_blackpixel.resize(round_to_multiple(m_spec.pixel_bytes(),
                                               OIIO_SIMD_MAX_SIZE_BYTES),
                             0);
@@ -1227,8 +1240,11 @@ ImageBufImpl::init_spec(string_view filename, int subimage, int miplevel,
         if (m_spec["thumbnail_width"].get<int>()
             && m_spec["thumbnail_height"].get<int>()) {
             m_thumbnail.reset(new ImageBuf);
-            m_imagecache->get_thumbnail(m_name, *m_thumbnail, subimage);
-            m_has_thumbnail = true;
+            m_has_thumbnail = m_imagecache->get_thumbnail(m_name, *m_thumbnail,
+                                                          subimage);
+            // Don't keep a thumbnail buffer we failed to fill in.
+            if (!m_has_thumbnail)
+                m_thumbnail.reset();
         }
 
         // Subtlety: m_nativespec will have the true formats of the file, but
@@ -1273,35 +1289,33 @@ ImageBufImpl::init_spec(string_view filename, int subimage, int miplevel,
         m_pixels_read      = false;
         m_nsubimages       = 0;
         m_nmiplevels       = 0;
-        m_badfile          = false;
         m_current_subimage = -1;
         m_current_miplevel = -1;
         auto input = ImageInput::open(filename, m_configspec.get(), m_rioproxy);
         if (!input) {
             error("Could not open file: {}", OIIO::geterror());
-            atomic_fetch_add(pvt::IB_total_open_time, float(timer()));
+            atomic_fetch_add(OIIO::pvt::IB_total_open_time, float(timer()));
             return false;
         }
         m_spec       = input->spec(subimage, miplevel);
         m_nativespec = m_spec;
         if (input->has_error()) {
             errorfmt("Error reading: {}", input->geterror());
-            atomic_fetch_add(pvt::IB_total_open_time, float(timer()));
+            atomic_fetch_add(OIIO::pvt::IB_total_open_time, float(timer()));
             return false;
         }
         if (m_spec.format == TypeUnknown) {
             errorfmt("Could not seek to subimage={} miplevel={}", subimage,
                      miplevel);
-            atomic_fetch_add(pvt::IB_total_open_time, float(timer()));
+            atomic_fetch_add(OIIO::pvt::IB_total_open_time, float(timer()));
             return false;
         }
         m_badfile    = false;
-        m_spec_valid = true;
         m_fileformat = ustring(input->format_name());
+        OIIO::pvt::set_source_provenance(m_spec, m_fileformat, filename);
         m_nativespec = m_spec;
-        m_bufspan    = image_span<std::byte>(nullptr, m_spec.nchannels,
-                                          m_spec.width, m_spec.height,
-                                          m_spec.depth, m_spec.format.size());
+        sanitize_channel_designations();
+        set_bufspan(nullptr);
         m_blackpixel.resize(
             round_to_multiple(m_spec.pixel_bytes(), OIIO_SIMD_MAX_SIZE_BYTES));
         // ^^^ NB make it big enough for SIMD
@@ -1315,12 +1329,18 @@ ImageBufImpl::init_spec(string_view filename, int subimage, int miplevel,
             m_thumbnail.reset(new ImageBuf);
             m_has_thumbnail = input->get_thumbnail(*m_thumbnail.get(),
                                                    subimage);
+            // Don't keep a thumbnail buffer we failed to fill in.
+            if (!m_has_thumbnail)
+                m_thumbnail.reset();
         }
 
         m_current_subimage = subimage;
         m_current_miplevel = miplevel;
         m_pixelaspect = m_spec.get_float_attribute("pixelaspectratio", 1.0f);
-        atomic_fetch_add(pvt::IB_total_open_time, float(timer()));
+        atomic_fetch_add(OIIO::pvt::IB_total_open_time, float(timer()));
+        // Set last, after every field above is written -- see the comment
+        // on m_spec_valid's declaration.
+        m_spec_valid = true;
     }
     return !m_badfile;
 }
@@ -1374,7 +1394,7 @@ ImageBufImpl::read(int subimage, int miplevel, int chbegin, int chend,
         return false;
     }
 
-    pvt::LoggedTimer logtime("IB::read");
+    OIIO::pvt::LoggedTimer logtime("IB::read");
     m_current_subimage = subimage;
     m_current_miplevel = miplevel;
     if (chend < 0 || chend > nativespec().nchannels)
@@ -1399,7 +1419,7 @@ ImageBufImpl::read(int subimage, int miplevel, int chbegin, int chend,
         } else {
             error(input->geterror());
         }
-        atomic_fetch_add(pvt::IB_total_image_read_time, float(timer()));
+        atomic_fetch_add(OIIO::pvt::IB_total_image_read_time, float(timer()));
         return ok;
     }
 
@@ -1417,10 +1437,7 @@ ImageBufImpl::read(int subimage, int miplevel, int chbegin, int chend,
         if (!localpixels() && !force && !use_channel_subset
             && (convert == m_cachedpixeltype || convert == TypeDesc::UNKNOWN)) {
             m_spec.format = m_cachedpixeltype;
-            m_bufspan     = image_span<std::byte>(nullptr, m_spec.nchannels,
-                                              m_spec.width, m_spec.height,
-                                              m_spec.depth,
-                                              m_spec.format.size());
+            set_bufspan(nullptr);
             m_blackpixel.resize(round_to_multiple(m_spec.pixel_bytes(),
                                                   OIIO_SIMD_MAX_SIZE_BYTES));
             // NB make it big enough for SSE
@@ -1451,6 +1468,11 @@ ImageBufImpl::read(int subimage, int miplevel, int chbegin, int chend,
                 m_spec.channelformats[c]
                     = m_nativespec.channelformats[c + chbegin];
         }
+        auto remap = [&](int c) {
+            return (c >= chbegin && c < chend) ? c - chbegin : -1;
+        };
+        m_spec.alpha_channel = remap(m_nativespec.alpha_channel);
+        m_spec.z_channel     = remap(m_nativespec.z_channel);
     }
 
     if (convert != TypeDesc::UNKNOWN)
@@ -1511,7 +1533,7 @@ ImageBufImpl::read(int subimage, int miplevel, int chbegin, int chend,
             m_pixels_valid = false;
             error(OIIO::geterror());
         }
-        atomic_fetch_add(pvt::IB_total_image_read_time, float(timer()));
+        atomic_fetch_add(OIIO::pvt::IB_total_image_read_time, float(timer()));
         // Since we have read in the entire image now, if we are using an
         // IOProxy, we invalidate any cache entry to avoid lifetime issues
         // related to the IOProxy. This helps to eliminate trouble emerging
@@ -1623,7 +1645,7 @@ ImageBuf::write(ImageOutput* out, ProgressCallback progress_callback,
     }
     bool ok = true;
     ok &= m_impl->validate_pixels();
-    pvt::LoggedTimer logtime("IB::write inner");
+    OIIO::pvt::LoggedTimer logtime("IB::write inner");
     if (out->supports("thumbnail") && has_thumbnail()) {
         auto thumb = get_thumbnail();
         // Strutil::print("IB::write: has thumbnail ROI {}\n", thumb->roi());
@@ -1697,9 +1719,9 @@ ImageBuf::write(ImageOutput* out, ProgressCallback progress_callback,
                                        && outspec.get_string_attribute(
                                               "openexr:lineOrder")
                                               == "decreasingY";
-            const int numChunks  = outspec.height > 0
-                                       ? 1 + ((outspec.height - 1) / chunk)
-                                       : 0;
+            const int numChunks      = outspec.height > 0
+                                           ? 1 + ((outspec.height - 1) / chunk)
+                                           : 0;
             const int yLoopStart = isDecreasingY ? (numChunks - 1) * chunk : 0;
             const int yDelta     = isDecreasingY ? -chunk : chunk;
             const int yLoopEnd   = yLoopStart + numChunks * yDelta;
@@ -1749,7 +1771,7 @@ ImageBuf::write(string_view _filename, TypeDesc dtype, string_view _fileformat,
                 ProgressCallback progress_callback,
                 void* progress_callback_data) const
 {
-    pvt::LoggedTimer logtime("IB::write");
+    OIIO::pvt::LoggedTimer logtime("IB::write");
     string_view filename   = _filename.size() ? _filename : string_view(name());
     string_view fileformat = _fileformat.size() ? _fileformat : filename;
     if (filename.size() == 0) {
@@ -1848,7 +1870,10 @@ ImageBuf::write(string_view _filename, TypeDesc dtype, string_view _fileformat,
     }
     if (!write(out.get(), progress_callback, progress_callback_data))
         return false;
-    out->close();
+    if (!out->close()) {
+        error(out->geterror());
+        return false;
+    }
     if (progress_callback)
         progress_callback(progress_callback_data, 0);
     return true;
@@ -2013,6 +2038,10 @@ ImageBufImpl::set_thumbnail(const ImageBuf& thumb, DoLock do_lock)
     clear_thumbnail(DoLock(false) /* we already hold the lock */);
     if (thumb.initialized()) {
         m_thumbnail.reset(new ImageBuf(thumb));
+        m_spec.attribute("thumbnail_width", thumb.spec().width);
+        m_spec.attribute("thumbnail_height", thumb.spec().height);
+        m_spec.attribute("thumbnail_nchannels", thumb.spec().nchannels);
+        m_has_thumbnail = true;
     }
 }
 
@@ -2118,7 +2147,18 @@ ImageBuf::miplevel() const
 int
 ImageBuf::nmiplevels() const
 {
-    m_impl->validate_spec();
+    if (!m_impl->validate_spec()) {
+        // Spec is invalid. Unnamed means no file to refer to (for example,
+        // default-constructed), so 1 as documented. Named means the file
+        // failed, so 0.
+        m_impl->m_nmiplevels = m_impl->m_name.empty() ? 1 : 0;
+    } else if (m_impl->m_name.empty() || m_impl->m_fileformat.empty()) {
+        // No direct reference to a file, so 1 as documented.
+        m_impl->m_nmiplevels = 1;
+    } else if (m_impl->m_nmiplevels == 0) {
+        m_impl->m_nmiplevels
+            = m_impl->m_spec.get_int_attribute("oiio:miplevels", 1);
+    }
     return m_impl->m_nmiplevels;
 }
 
@@ -2134,7 +2174,6 @@ ImageBuf::nchannels() const
 int
 ImageBuf::orientation() const
 {
-    m_impl->validate_spec();
     return m_impl->spec().get_int_attribute("Orientation", 1);
 }
 
@@ -2181,6 +2220,22 @@ ImageBuf::localpixels()
 
 
 
+image_span<const std::byte>
+ImageBuf::localpixels_as_byte_image_span() const
+{
+    return m_impl->m_bufspan;
+}
+
+
+
+image_span<std::byte>
+ImageBuf::localpixels_as_writable_byte_image_span()
+{
+    return m_impl->m_readonly ? image_span<std::byte>() : m_impl->m_bufspan;
+}
+
+
+
 const void*
 ImageBuf::localpixels() const
 {
@@ -2217,7 +2272,17 @@ ImageBuf::z_stride() const
 bool
 ImageBuf::contiguous() const
 {
+    m_impl->validate_pixels();
     return m_impl->m_contiguous;
+}
+
+
+
+bool
+ImageBuf::contiguous_scanline() const
+{
+    m_impl->validate_pixels();
+    return m_impl->m_contiguous_scanline;
 }
 
 
@@ -2373,9 +2438,11 @@ ImageBuf::copy_pixels(const ImageBuf& src)
     m_impl->m_nsubimages       = 1;
     m_impl->m_current_subimage = 0;
     m_impl->m_current_miplevel = 0;
-    m_impl->m_nmiplevels       = 0;
+    m_impl->m_nmiplevels       = 1;
     m_impl->m_spec.erase_attribute("oiio:subimages");
     m_impl->m_nativespec.erase_attribute("oiio:subimages");
+    m_impl->m_spec.erase_attribute("oiio:miplevels");
+    m_impl->m_nativespec.erase_attribute("oiio:miplevels");
 
     return ok;
 }
@@ -2397,7 +2464,7 @@ ImageBuf::copy(const ImageBuf& src, TypeDesc format)
         m_impl->m_deepdata = src.m_impl->m_deepdata;
         return true;
     }
-    if (format.basetype == TypeDesc::UNKNOWN || src.deep())
+    if (format.basetype == TypeDesc::UNKNOWN)
         m_impl->reset(src.name(), src.spec(), &src.nativespec());
     else {
         ImageSpec newspec(src.spec());
@@ -2669,7 +2736,7 @@ get_pixels_(const ImageBuf& buf, const ImageBuf& /*dummy*/, ROI whole_roi,
                 imagesize_t offset = (p.z() - whole_roi.zbegin) * zstride
                                      + (p.y() - whole_roi.ybegin) * ystride
                                      + (p.x() - whole_roi.xbegin) * xstride;
-                D* rc = (D*)((char*)r + offset);
+                D* rc              = (D*)((char*)r + offset);
                 for (int c = 0; c < nchans; ++c)
                     rc[c] = p[c + roi.chbegin];
             }
@@ -2697,6 +2764,10 @@ ImageBuf::get_pixels(ROI roi, TypeDesc format, span<std::byte> buffer,
                      void* buforigin, stride_t xstride, stride_t ystride,
                      stride_t zstride) const
 {
+    if (format.basetype == TypeDesc::UNKNOWN) {
+        errorfmt("get_pixels: requested format may not be UNKNOWN");
+        return false;
+    }
     if (!roi.defined())
         roi = this->roi();
     roi.chend = std::min(roi.chend, nchannels());
@@ -2763,7 +2834,7 @@ set_pixels_(ImageBuf& buf, ROI roi, const void* data_, stride_t xstride,
         imagesize_t offset = (p.z() - roi.zbegin) * zstride
                              + (p.y() - roi.ybegin) * ystride
                              + (p.x() - roi.xbegin) * xstride;
-        const S* src = (const S*)((const char*)data + offset);
+        const S* src       = (const S*)((const char*)data + offset);
         for (int c = 0; c < nchans; ++c)
             p[c + roi.chbegin] = src[c];
     }
@@ -2811,6 +2882,9 @@ bool
 ImageBuf::set_pixels(ROI roi, TypeDesc format, const void* data,
                      stride_t xstride, stride_t ystride, stride_t zstride)
 {
+    if (!roi.defined())
+        roi = this->roi();
+    roi.chend = std::min(roi.chend, nchannels());
     image_span<const std::byte> s(reinterpret_cast<const std::byte*>(data),
                                   roi.nchannels(), roi.width(), roi.height(),
                                   roi.depth(), format.size(), xstride, ystride,
@@ -3700,4 +3774,4 @@ ImageBuf::unlock() const
 }
 
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

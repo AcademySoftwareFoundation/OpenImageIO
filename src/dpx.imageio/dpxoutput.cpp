@@ -12,10 +12,13 @@
 #include "libdpx/DPX.h"
 #include "libdpx/DPXColorConverter.h"
 
+#include <OpenImageIO/color.h>
 #include <OpenImageIO/fmath.h>
 #include <OpenImageIO/imageio.h>
 #include <OpenImageIO/strutil.h>
 #include <OpenImageIO/typedesc.h>
+
+#include "imageio_pvt.h"
 
 OIIO_PLUGIN_NAMESPACE_BEGIN
 
@@ -45,9 +48,6 @@ public:
     bool close() override;
     bool write_scanline(int y, int z, TypeDesc format, const void* data,
                         stride_t xstride) override;
-    bool write_tile(int x, int y, int z, TypeDesc format, const void* data,
-                    stride_t xstride, stride_t ystride,
-                    stride_t zstride) override;
 
 private:
     OutStream* m_stream = nullptr;
@@ -68,7 +68,6 @@ private:
     std::vector<ImageSpec> m_subimage_specs;
     bool m_write_pending;  // subimage buffer needs to be written
     unsigned int m_dither;
-    std::vector<unsigned char> m_tilebuffer;
 
     // Initialize private members to pre-opened state
     void init(void)
@@ -100,7 +99,7 @@ private:
 
     /// Helper function - retrieve libdpx descriptor given nchannels and
     /// the channel names.
-    dpx::Descriptor get_image_descriptor();
+    dpx::Descriptor get_image_descriptor(const ImageSpec& spec);
 
     /// Helper function - set keycode values from int array
     ///
@@ -126,7 +125,10 @@ OIIO_PLUGIN_EXPORTS_END
 
 
 
-DPXOutput::DPXOutput() { init(); }
+DPXOutput::DPXOutput()
+{
+    init();
+}
 
 
 
@@ -146,6 +148,17 @@ DPXOutput::open(const std::string& name, int subimages, const ImageSpec* specs)
                  MAX_DPX_IMAGE_ELEMENTS);
         return false;
     };
+    // All DPX image elements share one image size.
+    for (int s = 1; s < subimages; ++s) {
+        if (specs[s].width != specs[0].width
+            || specs[s].height != specs[0].height) {
+            errorfmt(
+                "{} subimages must all have the same resolution (subimage 0 was {}x{}, versus subimage {} with {}x{})",
+                format_name(), specs[0].width, specs[0].height, s,
+                specs[s].width, specs[s].height);
+            return false;
+        }
+    }
     m_subimages_to_write = subimages;
     m_subimage_specs.clear();
     m_subimage_specs.insert(m_subimage_specs.begin(), specs, specs + subimages);
@@ -179,7 +192,7 @@ DPXOutput::open(const std::string& name, const ImageSpec& userspec,
     if (is_opened())
         close();  // Close any already-opened file
 
-    if (!check_open(mode, userspec, { 0, 1 << 20, 0, 1 << 20, 0, 1, 0, 256 }))
+    if (!check_open(mode, userspec, { 0, 1 << 30, 0, 1 << 30, 0, 1, 0, 256 }))
         return false;
 
     // From here out, all the heavy lifting is done for Create
@@ -239,7 +252,10 @@ DPXOutput::open(const std::string& name, const ImageSpec& userspec,
     m_dpx.SetImageInfo(spec0.width, spec0.height);
 
     for (int s = 0; s < m_subimages_to_write; ++s) {
-        prep_subimage(s, false);
+        if (!prep_subimage(s, false)) {
+            close();
+            return false;
+        }
         m_dpx.header.SetBitDepth(s, m_bitdepth);
         ImageSpec& spec(m_subimage_specs[s]);
         bool datasign = (spec.format == TypeDesc::INT8
@@ -252,8 +268,7 @@ DPXOutput::open(const std::string& name, const ImageSpec& userspec,
             spec.get_int_attribute("dpx:HighData", 0xFFFFFFFF),
             spec.get_float_attribute("dpx:HighQuantity",
                                      std::numeric_limits<float>::quiet_NaN()),
-            spec.get_int_attribute("dpx:EndOfLinePadding", 0),
-            spec.get_int_attribute("dpx:EndOfImagePadding", 0));
+            0, 0);
         std::string desc = spec.get_string_attribute("ImageDescription", "");
         m_dpx.header.SetDescription(s, desc.c_str());
         // TODO: Writing RLE compressed files seem to be broken.
@@ -416,11 +431,6 @@ DPXOutput::open(const std::string& name, const ImageSpec& userspec,
                    ? spec0.get_int_attribute("oiio:dither", 0)
                    : 0;
 
-    // If user asked for tiles -- which this format doesn't support, emulate
-    // it by buffering the whole image.
-    if (spec0.tile_width && spec0.tile_height)
-        m_tilebuffer.resize(spec0.image_bytes());
-
     return prep_subimage(m_subimage, true);
 }
 
@@ -432,17 +442,18 @@ DPXOutput::prep_subimage(int s, bool allocate)
     ImageSpec& spec_s(m_subimage_specs[s]);  // reference the spec
 
     // determine descriptor
-    m_desc = get_image_descriptor();
+    m_desc = get_image_descriptor(spec_s);
 
     // transfer function
-    std::string colorspace = spec_s.get_string_attribute("oiio:ColorSpace", "");
-    if (Strutil::iequals(colorspace, "Linear"))
-        m_transfer = dpx::kLinear;
-    else if (Strutil::istarts_with(colorspace, "Gamma"))
-        m_transfer = dpx::kUserDefined;
-    else if (Strutil::iequals(colorspace, "Rec709"))
+    const float gamma = pvt::get_colorspace_rec709_gamma(spec_s);
+    if (is_colorspace_srgb(spec_s, false))
         m_transfer = dpx::kITUR709;
-    else if (Strutil::iequals(colorspace, "KodakLog"))
+    else if (gamma == 1.0f)
+        m_transfer = dpx::kLinear;
+    else if (gamma != 0.0f)
+        m_transfer = dpx::kUserDefined;
+    else if (ColorConfig::default_colorconfig().equivalent(
+                 spec_s.get_string_attribute("oiio:ColorSpace"), "KodakLog"))
         m_transfer = dpx::kLogarithmic;
     else {
         std::string dpxtransfer = spec_s.get_string_attribute("dpx:Transfer",
@@ -529,7 +540,7 @@ DPXOutput::prep_subimage(int s, bool allocate)
         m_bytes    = spec_s.scanline_bytes();
         m_rawcolor = true;
     } else {
-        OIIO_ASSERT(0 && "Unsupported color space");
+        errorfmt("DPX writer does not support {} channels", spec_s.nchannels);
         return false;
 #if 0  /* NOT USED IN OIIO */
         m_bytes = dpx::QueryNativeBufferSize(m_desc, m_datasize, spec_s.width,
@@ -567,6 +578,17 @@ DPXOutput::write_buffer()
 
     bool ok = true;
     if (m_write_pending && m_buf.size()) {
+        // WriteElement takes the element size from the header, not m_buf
+        size_t needed
+            = size_t(m_dpx.header.Width()) * size_t(m_dpx.header.Height())
+              * size_t(m_dpx.header.ImageElementComponentCount(m_subimage))
+              * size_t((m_dpx.header.BitDepth(m_subimage) + 7) / 8);
+        if (m_buf.size() < needed) {
+            errorfmt("DPX subimage {} pixel data does not match the header",
+                     m_subimage);
+            m_write_pending = false;
+            return false;
+        }
         ok = m_dpx.WriteElement(m_subimage, m_buf.data(), m_datasize);
         if (!ok) {
             const char* err = strerror(errno);
@@ -588,16 +610,7 @@ DPXOutput::close()
         return true;
     }
 
-    bool ok = true;
-    const ImageSpec& spec_s(m_subimage_specs[m_subimage]);
-    if (spec_s.tile_width && m_tilebuffer.size()) {
-        // Handle tile emulation -- output the buffered pixels
-        ok &= write_scanlines(spec_s.y, spec_s.y + spec_s.height, 0,
-                              spec_s.format, &m_tilebuffer[0]);
-        std::vector<unsigned char>().swap(m_tilebuffer);
-    }
-
-    ok &= write_buffer();
+    bool ok = write_buffer();
     m_dpx.Finish();
     init();  // Reset to initial state
     return ok;
@@ -614,9 +627,13 @@ DPXOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
         return false;
     }
 
-    m_write_pending = true;
-
     const ImageSpec& spec_s(m_subimage_specs[m_subimage]);
+    if (y < spec_s.y || y >= spec_s.y + spec_s.height) {
+        errorfmt("Attempt to write out-of-range scanline {}", y);
+        return false;
+    }
+
+    m_write_pending = true;
     spec_s.auto_stride(xstride, format, spec_s.nchannels);
     const void* origdata = data;
     data = to_native_scanline(format, data, xstride, m_scratch, m_dither, y, z);
@@ -635,22 +652,6 @@ DPXOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
         return false;
 
     return true;
-}
-
-
-
-bool
-DPXOutput::write_tile(int x, int y, int z, TypeDesc format, const void* data,
-                      stride_t xstride, stride_t ystride, stride_t zstride)
-{
-    if (!is_opened()) {
-        errorfmt("write_tile called but file is not open.");
-        return false;
-    }
-
-    // Emulate tiles by buffering the whole image
-    return copy_tile_to_image_buffer(x, y, z, format, data, xstride, ystride,
-                                     zstride, &m_tilebuffer[0]);
 }
 
 
@@ -693,16 +694,14 @@ DPXOutput::get_characteristic_from_string(const std::string& str)
 
 
 dpx::Descriptor
-DPXOutput::get_image_descriptor()
+DPXOutput::get_image_descriptor(const ImageSpec& spec)
 {
-    const ImageSpec& spec0(m_subimage_specs[0]);
-    switch (spec0.nchannels) {
+    switch (spec.nchannels) {
     case 1: {
-        std::string name = spec0.channelnames.size() ? spec0.channelnames[0]
-                                                     : "";
-        if (spec0.z_channel == 0 || name == "Z")
+        std::string name = spec.channelnames.size() ? spec.channelnames[0] : "";
+        if (spec.z_channel == 0 || name == "Z")
             return dpx::kDepth;
-        else if (spec0.alpha_channel == 0 || name == "A")
+        else if (spec.alpha_channel == 0 || name == "A")
             return dpx::kAlpha;
         else if (name == "R")
             return dpx::kRed;
@@ -716,9 +715,9 @@ DPXOutput::get_image_descriptor()
     case 3: return dpx::kRGB;
     case 4: return dpx::kRGBA;
     default:
-        if (spec0.nchannels <= 8)
+        if (spec.nchannels <= 8)
             return (dpx::Descriptor)((int)dpx::kUserDefined2Comp
-                                     + spec0.nchannels - 2);
+                                     + spec.nchannels - 2);
         return dpx::kUndefinedDescriptor;
     }
 }

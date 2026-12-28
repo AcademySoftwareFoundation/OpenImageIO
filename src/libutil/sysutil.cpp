@@ -32,6 +32,13 @@
 #    include <unistd.h>
 #endif
 
+#ifdef __sun__
+#    include <libproc.h>
+#    include <stropts.h>
+#    include <sys/termios.h>
+#    include <unistd.h>
+#endif
+
 #ifdef __APPLE__
 #    include <TargetConditionals.h>
 #    include <crt_externs.h>
@@ -62,6 +69,11 @@
 #    include <unistd.h>
 #endif
 
+#ifdef __EMSCRIPTEN__
+#    include <chrono>
+#    include <unistd.h>
+#endif
+
 #include <OpenImageIO/dassert.h>
 #include <OpenImageIO/filesystem.h>
 #include <OpenImageIO/strutil.h>
@@ -73,12 +85,8 @@
 #    define HAVE_STACKTRACE 1
 #endif
 
-OIIO_INTEL_PRAGMA(warning disable 2196)
 
-
-OIIO_NAMESPACE_BEGIN
-
-using namespace Sysutil;
+OIIO_NAMESPACE_3_1_BEGIN
 
 
 size_t
@@ -128,12 +136,20 @@ Sysutil::memory_used(bool resident)
     else
         return 0;
 
+#elif defined(__sun__)
+    psinfo_t psp;
+    if (proc_get_psinfo(getpid(), &psp))
+        return 0;
+    return (resident ? psp.pr_rssize : psp.pr_size) * 1024;
+
 #elif defined(__FreeBSD__) || defined(__FreeBSD_kernel__) \
     || defined(__NetBSD__) || defined(__OpenBSD__)
 
     // FIXME -- does somebody know a good method for figuring this out for
     // FreeBSD?
     return 0;  // Punt
+#elif defined(__EMSCRIPTEN__)
+    return 0;
 #else
     // No idea what platform this is
     OIIO_ASSERT(0 && "Need to implement Sysutil::memory_used on this platform");
@@ -206,6 +222,11 @@ Sysutil::physical_memory()
     sysctl(mib, 2, &physical_memory, &length, NULL, 0);
     return physical_memory;
 
+#elif defined(__sun__)
+    return (size_t)sysconf(_SC_PHYS_PAGES) * (size_t)getpagesize();
+
+#elif defined(__EMSCRIPTEN__)
+    return 0;
 #else
     // No idea what platform this is
     OIIO_ASSERT(
@@ -272,7 +293,20 @@ Sysutil::this_program_path()
     size_t cb = sizeof(filename);
     int r     = 1;
     sysctl(mib, 4, filename, &cb, NULL, 0);
-#elif defined(__GNU__) || defined(__OpenBSD__) || defined(_WIN32)
+#elif defined(__sun__)
+    // getexecname() gives arg(0) not the whole path, Pexecname() does.
+    int Perr;
+    int r = 1;
+    struct ps_prochandle* ph;
+    ph = Pgrab(getpid(), PGRAB_RDONLY | PGRAB_NOSTOP | PGRAB_RETAIN, &Perr);
+    if (ph) {
+        if (!Pexecname(ph, filename, sizeof(filename)))
+            r = 0;
+        Prelease(ph, PRELEASE_RETAIN);
+    } else
+        r = 0;
+#elif defined(__GNU__) || defined(__OpenBSD__) || defined(_WIN32) \
+    || defined(__EMSCRIPTEN__)
     int r = 0;
 #else
     // No idea what platform this is
@@ -303,6 +337,8 @@ Sysutil::usleep(unsigned long useconds)
 {
 #ifdef _WIN32
     Sleep(useconds / 1000);  // Win32 Sleep() is milliseconds, not micro
+#elif defined(__EMSCRIPTEN__)
+    std::this_thread::sleep_for(std::chrono::microseconds(useconds));
 #else
     ::usleep(useconds);  // *nix usleep() is in microseconds
 #endif
@@ -317,7 +353,7 @@ Sysutil::terminal_columns()
 
 #if defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__) \
     || defined(__FreeBSD_kernel__) || defined(__NetBSD__)            \
-    || defined(__OpenBSD__) || defined(__GNU__)
+    || defined(__OpenBSD__) || defined(__GNU__) || defined(__sun__)
     struct winsize w;
     ioctl(0, TIOCGWINSZ, &w);
     columns = w.ws_col;
@@ -342,7 +378,7 @@ Sysutil::terminal_rows()
 
 #if defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__) \
     || defined(__FreeBSD_kernel__) || defined(__NetBSD__)            \
-    || defined(__OpenBSD__) || defined(__GNU__)
+    || defined(__OpenBSD__) || defined(__GNU__) || defined(__sun__)
     struct winsize w;
     ioctl(0, TIOCGWINSZ, &w);
     rows = w.ws_row;
@@ -367,9 +403,6 @@ isatty(int fd)
     return _isatty(fd);
 }
 #endif
-
-
-Term::Term(FILE* file) { m_is_console = isatty(fileno((file))); }
 
 
 
@@ -402,6 +435,14 @@ enableVTMode()
 }
 #endif
 
+
+
+namespace Sysutil {
+
+Term::Term(FILE* file)
+{
+    m_is_console = isatty(fileno((file)));
+}
 
 
 Term::Term(const std::ostream& stream)
@@ -525,12 +566,14 @@ Term::ansi_bgcolor(int r, int g, int b)
     return ret;
 }
 
+}  // end namespace Sysutil
+
 
 
 bool
 Sysutil::put_in_background()
 {
-#if defined(__linux__) || defined(__GLIBC__)
+#if defined(__linux__) || defined(__GLIBC__) || defined(__sun__)
     // Simplest case:
     // daemon returns 0 if successful, thus return true if successful
     return daemon(1, 1) == 0;
@@ -598,7 +641,8 @@ Sysutil::max_open_files()
 
 
 
-void*
+// Backward link compatibility
+OIIO_UTIL_API void*
 aligned_malloc(std::size_t size, std::size_t align)
 {
 #if defined(_WIN32)
@@ -609,9 +653,8 @@ aligned_malloc(std::size_t size, std::size_t align)
 #endif
 }
 
-
-
-void
+// Backward link compatibility
+OIIO_UTIL_API void
 aligned_free(void* ptr)
 {
 #if defined(_WIN32)
@@ -685,4 +728,4 @@ Sysutil::setup_crash_stacktrace(string_view filename)
 }
 
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

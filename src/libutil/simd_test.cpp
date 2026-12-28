@@ -43,8 +43,10 @@ getargs(int argc, char* argv[])
              OIIO_INTRO_STRING)
       .usage("simd_test [options]");
 
-    ap.arg("--iterations %d", &iterations)
+    ap.arg("--iters %d", &iterations)
       .help(Strutil::fmt::format("Number of iterations (default: {})", iterations));
+    ap.arg("--iterations %d", &iterations)
+      .hidden();  // obsolete synonym for --iters
     ap.arg("--trials %d", &ntrials)
       .help("Number of trials");
 
@@ -556,6 +558,44 @@ void test_vint_to_uint8s ()
 
     benchmark2 ("load from uint8", [](VEC& a, unsigned char *s){ a.load(s); return 1; }, ival, buf, VEC::elements);
     benchmark2 ("convert to uint16", [](const VEC& a, unsigned char *s){ a.store(s); return 1; }, ival, buf, VEC::elements);
+}
+
+
+
+// Partial/converting stores must work to addresses aligned only for the
+// element type, not the wider type the SIMD store might use internally.
+// Run under UBSan to catch misaligned typed stores (issue #5560).
+void test_unaligned_stores ()
+{
+    test_heading ("unaligned partial stores");
+    alignas(16) unsigned char buf[32];
+
+    // uint8: offset 1, misaligned for any wider type
+    std::fill (std::begin(buf), std::end(buf), 0);
+    vint4(1, 2, 3, 4).store (buf + 1);
+    for (int i = 0; i < 4; ++i)
+        OIIO_CHECK_EQUAL (int(buf[1 + i]), i + 1);
+
+    // uint16: offset 2, aligned for ushort but not for 8-byte stores
+    unsigned short us[4];
+    vint4(1, 2, 3, 4).store ((unsigned short*)(buf + 2));
+    memcpy (us, buf + 2, sizeof(us));
+    for (int i = 0; i < 4; ++i)
+        OIIO_CHECK_EQUAL (int(us[i]), i + 1);
+
+    // half: offset 2
+    half h[4];
+    vfloat4(1, 2, 3, 4).store ((half*)(buf + 2));
+    memcpy (h, buf + 2, sizeof(h));
+    for (int i = 0; i < 4; ++i)
+        OIIO_CHECK_EQUAL (float(h[i]), float(i + 1));
+
+    // 2 floats: offset 4, aligned for float but not for 8-byte stores
+    float f[2];
+    vfloat4(1, 2, 3, 4).store ((float*)(buf + 4), 2);
+    memcpy (f, buf + 4, sizeof(f));
+    OIIO_CHECK_EQUAL (f[0], 1.0f);
+    OIIO_CHECK_EQUAL (f[1], 2.0f);
 }
 
 
@@ -1970,6 +2010,12 @@ main(int argc, char* argv[])
     iterations /= 10;
     ntrials = 1;
 #endif
+#if !defined(NDEBUG)
+    // For debug+CI combination runs, reduce to truly one iteration.
+    if (Strutil::stoi(Sysutil::getenv("OpenImageIO_CI")) != 0)
+        iterations = 1;
+#endif
+
     for (int i = 0; i < 16; ++i) {
         dummy_float[i] = 1.0f;
         dummy_int[i]   = 1;
@@ -2116,6 +2162,7 @@ main(int argc, char* argv[])
     test_metaprogramming();
     test_matrix();
     test_trivially_copyable();
+    test_unaligned_stores();
 
     std::cout << "\nTotal time: " << Strutil::timeintervalformat(timer())
               << "\n";

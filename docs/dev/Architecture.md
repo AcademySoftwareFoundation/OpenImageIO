@@ -117,6 +117,10 @@ objects. These algorithms include simple operations like copying, resizing,
 and compositing images, as well as more complex operations like color
 conversions, resizing, filtering, etc.
 
+Some performance-critical `ImageBufAlgo` implementations have SIMD-accelerated
+paths using Google Highway. For implementation details and guidance for adding
+new kernels, see `docs/dev/ImageBufAlgo_Highway.md`.
+
 ## Image caching: TextureSystem and ImageCache
 
 There are situations where ImageBuf is still not the right abstraction,
@@ -161,6 +165,18 @@ an image file), `iconvert` (which converts between different file formats),
 and `maketx` (which generates tiled mipmaps in an efficient arrangement for
 texture mapping in a renderer).
 
+## Fuzzing
+
+`src/fuzz/` holds a libFuzzer-based harness (`oiio_fuzz_image`) that exercises
+every compiled-in format reader's `ImageInput` implementation against
+malformed input, dispatching to a single format per process at runtime rather
+than building one binary per format. It shares its per-input read loop
+(`OIIO::pvt::test_read_image()` / `test_read_all_images()`, also reachable via
+`oiiotool --testread`) with the rest of the library rather than duplicating
+read logic in the harness. Gated behind the `OIIO_BUILD_FUZZ_TARGETS` CMake
+option (off by default) and requires clang. See `docs/dev/fuzzing.md` for the
+developer workflow.
+
 ## Language Bindings
 
 The main APIs, and the underlying implementation, are in C++ (currently
@@ -197,3 +213,7 @@ image- and file-oriented classes described above. The most important ones are:
   sequence point to the same character memory. In addition to saving memory,
   this makes string assignment and equality comparison as inexpensive as
   integer operations.
+
+
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!-- Copyright Contributors to the OpenImageIO Project. -->

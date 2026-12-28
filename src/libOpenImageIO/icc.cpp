@@ -3,6 +3,7 @@
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
 
+#include <cstring>
 #include <string>
 #include <unordered_map>
 
@@ -171,9 +172,10 @@ icc_primary_platform_name(const std::string& platform)
 static const char*
 icc_rendering_intent_name(uint32_t intent)
 {
-    static const char* rendering_intents[]
-        = { "Perceptual", "Media-relative colorimetric", "Saturation",
-            "ICC-absolute colorimetric" };
+    static const char* rendering_intents[] = { "Perceptual",
+                                               "Media-relative colorimetric",
+                                               "Saturation",
+                                               "ICC-absolute colorimetric" };
     return intent < 4 ? rendering_intents[intent] : "Unknown";
 }
 
@@ -203,11 +205,16 @@ template<typename T>
 bool
 extract(cspan<uint8_t> iccdata, size_t& offset, T& result, std::string& error)
 {
-    if (offset + sizeof(T) > std::size(iccdata)) {
+    // Use subtraction rather than `offset + sizeof(T)` so a large offset can
+    // never overflow, and read via memcpy so an arbitrary (file-controlled)
+    // offset can never produce a misaligned load (UBSan alignment).
+    if (offset > std::size(iccdata)
+        || sizeof(T) > std::size(iccdata) - offset) {
         error = "ICC profile too small";
         return false;
     }
-    result = *(const T*)(iccdata.data() + offset);
+    // It could be unaligned, so use memcpy instead of `=`
+    memcpy(&result, iccdata.data() + offset, sizeof(T));
     offset += sizeof(T);
     if (littleendian())
         swap_endian(&result);
@@ -219,20 +226,37 @@ bool
 extract(cspan<uint8_t> iccdata, size_t& offset, ICCTag& result,
         std::string& error)
 {
-    if (offset + sizeof(result) > std::size(iccdata)) {
+    if (offset > std::size(iccdata)
+        || sizeof(result) > std::size(iccdata) - offset) {
         error = "ICC profile too small";
         return false;
     }
-    result = *(const ICCTag*)(iccdata.data() + offset);
+    // It could be unaligned, so use memcpy instead of `=`
+    memcpy(&result, iccdata.data() + offset, sizeof(ICCTag));
     offset += sizeof(ICCTag);
     if (littleendian())
         result.swap_endian();
     return true;
 }
 
+
+// Return true if the half-open byte range [offset, offset+len) lies entirely
+// within a buffer of `size` bytes. All arithmetic is done in 64 bits so a
+// pair of in-range uint32 fields (offset, len) can never overflow, and no
+// out-of-bounds pointer is ever formed to perform the check (which would be
+// undefined behavior, and unsafe on 32-bit platforms).
+inline bool
+range_in_bounds(uint64_t offset, uint64_t len, uint64_t size)
+{
+    return offset <= size && len <= size - offset;
+}
+
 }  // namespace
 
+OIIO_NAMESPACE_END
 
+
+OIIO_NAMESPACE_3_1_BEGIN
 
 bool
 decode_icc_profile(cspan<uint8_t> iccdata, ImageSpec& spec, std::string& error)
@@ -242,7 +266,8 @@ decode_icc_profile(cspan<uint8_t> iccdata, ImageSpec& spec, std::string& error)
         error = "ICC profile too small";
         return false;
     }
-    ICCHeader header = *(const ICCHeader*)iccdata.data();
+    ICCHeader header;
+    memcpy(&header, iccdata.data(), sizeof(ICCHeader));
     header.swap_endian();
     if (header.magic != 0x61637370) {
         error = "ICC profile has bad magic number";
@@ -299,13 +324,31 @@ decode_icc_profile(cspan<uint8_t> iccdata, ImageSpec& spec, std::string& error)
     uint32_t tag_count;
     if (!extract(iccdata, offset, tag_count, error))
         return false;
+    // Tags may share or overlap their data, so cap the tag count and the
+    // total bytes decoded to keep time and memory linear in profile size.
+    const uint32_t max_tags = 1024;
+    if (tag_count > max_tags) {
+        error = format("ICC profile has too many tags ({}, max {})", tag_count,
+                       max_tags);
+        return false;
+    }
+    uint64_t budget = 2 * uint64_t(iccdata.size());
+    auto charge     = [&](uint64_t nbytes, string_view signature) {
+        if (nbytes > budget) {
+            error = format("ICC profile tag {} exceeds decoding budget",
+                           signature);
+            return false;
+        }
+        budget -= nbytes;
+        return true;
+    };
     for (uint32_t i = 0; i < tag_count; ++i) {
         ICCTag tag;
         if (!extract(iccdata, offset, tag, error))
             return false;
         string_view signature(tag.signature, 4);
-        if (!check_span(iccdata, iccdata.data() + tag.offset,
-                        std::max(4U, tag.size))) {
+        if (!range_in_bounds(tag.offset, std::max<uint64_t>(4, tag.size),
+                             iccdata.size())) {
             error = format(
                 "ICC profile tag {} appears to contain corrupted/invalid data",
                 signature);
@@ -327,6 +370,8 @@ decode_icc_profile(cspan<uint8_t> iccdata, ImageSpec& spec, std::string& error)
                     signature);
                 return false;
             }
+            if (!charge(tag.size, signature))
+                return false;
             spec.attribute(tagname, string_view((const char*)iccdata.data()
                                                     + tag.offset + 8,
                                                 tag.size - 8));
@@ -340,6 +385,8 @@ decode_icc_profile(cspan<uint8_t> iccdata, ImageSpec& spec, std::string& error)
                     signature);
                 return false;
             }
+            if (!charge(tag.size, signature))
+                return false;
             spec.attribute(tagname, string_view((const char*)iccdata.data()
                                                     + tag.offset + 12,
                                                 tag.size - 12));
@@ -360,6 +407,14 @@ decode_icc_profile(cspan<uint8_t> iccdata, ImageSpec& spec, std::string& error)
                 || recordsize != 12) {
                 return false;
             }
+            if (tag.size < 16 || nrecords > (tag.size - 16) / 12) {
+                error = format(
+                    "ICC profile tag {} appears to contain corrupted/invalid data",
+                    signature);
+                return false;
+            }
+            if (!charge(16 + 12 * uint64_t(nrecords), signature))
+                return false;
             for (uint32_t r = 0; r < nrecords; ++r) {
                 uint16_t language = 0, country = 0;
                 uint32_t len = 0, stroffset = 0;
@@ -374,18 +429,23 @@ decode_icc_profile(cspan<uint8_t> iccdata, ImageSpec& spec, std::string& error)
                     // Strutil::print(
                     //     "eng len={} stfoffset={} ({:x}) wcharsize={}\n", len,
                     //     stroffset, tag.offset + stroffset, sizeof(wchar_t));
-                    if (!check_span(iccdata,
-                                    iccdata.data() + tag.offset + stroffset,
-                                    len)) {
+                    if (!range_in_bounds(uint64_t(tag.offset) + stroffset, len,
+                                         iccdata.size())) {
                         error = format(
                             "ICC profile tag {} appears to contain corrupted/invalid data",
                             signature);
                         return false;  // Non-sensical: tag extends beyond icc data block
                     }
-                    const char* start = (const char*)iccdata.data() + tag.offset
-                                        + stroffset;
-                    // The actual data is UTF-16
-                    std::u16string wstr((const char16_t*)start, len / 2);
+                    if (!charge(len, signature))
+                        return false;
+                    const uint8_t* start = iccdata.data() + tag.offset
+                                           + stroffset;
+                    // The actual data is UTF-16. Copy it out byte-wise (memcpy)
+                    // because `start` is at a file-controlled offset and may
+                    // not be 2-byte aligned (UBSan alignment).
+                    std::u16string wstr(len / 2, u'\0');
+                    memcpy(wstr.data(), start,
+                           size_t(len / 2) * sizeof(char16_t));
                     if (littleendian())
                         swap_endian((uint16_t*)wstr.data(), int(wstr.size()));
                     spec.attribute(tagname, Strutil::utf16_to_utf8(wstr));
@@ -397,4 +457,4 @@ decode_icc_profile(cspan<uint8_t> iccdata, ImageSpec& spec, std::string& error)
     return true;
 }
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

@@ -21,7 +21,9 @@
 #include <OpenImageIO/strutil.h>
 #include <OpenImageIO/sysutil.h>
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
+// All of ArgParse is still in the v3_1 namespace until it needs to break ABI
+// compatibility.
 
 class ArgOption final : public ArgParse::Arg {
 public:
@@ -151,7 +153,7 @@ public:
         : m_argparse(parent)
         , m_argc(argc)
         , m_argv(argv)
-        , m_prog(Filesystem::filename(Sysutil::this_program_path()))
+        , m_prog(OIIO::Filesystem::filename(Sysutil::this_program_path()))
     {
     }
 
@@ -181,8 +183,7 @@ public:
 // The format may look like this: "%g:FOO", and in that case split
 // the formatting part (e.g. "%g") from the self-documenting
 // human-readable argument name ("FOO")
-ArgOption::ArgOption(ArgParse& ap, const char* argspec)
-    : ArgParse::Arg(ap)
+ArgOption::ArgOption(ArgParse& ap, const char* argspec) : ArgParse::Arg(ap)
 {
     std::vector<std::string> uglyargs;
     auto args = Strutil::splits(argspec, " ");
@@ -398,8 +399,7 @@ ArgOption::set_parameter(int i, const char* argv)
 
 
 
-ArgParse::ArgParse()
-    : m_impl(new Impl(*this, 0, nullptr))
+ArgParse::ArgParse() : m_impl(new Impl(*this, 0, nullptr))
 {
 }
 
@@ -412,7 +412,9 @@ ArgParse::ArgParse(int argc, const char** argv)
 
 
 
-ArgParse::~ArgParse() {}
+ArgParse::~ArgParse()
+{
+}
 
 
 
@@ -1195,4 +1197,4 @@ ArgParse::set_next_arg(int nextarg)
     m_impl->m_next_arg = nextarg;
 }
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

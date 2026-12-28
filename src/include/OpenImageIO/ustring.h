@@ -25,17 +25,14 @@
 #include <string>
 
 
-OIIO_NAMESPACE_BEGIN
-
 // Feature tests
-#define OIIO_USTRING_HAS_USTRINGHASH 1
+#define OIIO_USTRING_HAS_USTRINGHASH          1
 #define OIIO_USTRING_HAS_CTR_FROM_USTRINGHASH 1
-#define OIIO_USTRING_HAS_STDHASH 1
-#define OIIO_HAS_USTRINGHASH_FORMATTER 1
+#define OIIO_USTRING_HAS_STDHASH              1
+#define OIIO_HAS_USTRINGHASH_FORMATTER        1
 
 
-class ustringhash;  // forward declaration
-
+OIIO_NAMESPACE_3_1_BEGIN
 
 
 /// A ustring is an alternative to char* or std::string for storing
@@ -137,10 +134,7 @@ public:
     using const_reverse_iterator = std::string::const_reverse_iterator;
 
     /// Default ctr for ustring -- make an empty string.
-    constexpr ustring() noexcept
-        : m_chars(nullptr)
-    {
-    }
+    constexpr ustring() noexcept : m_chars(nullptr) {}
 
     /// Construct a ustring from a null-terminated C string (char *).
     explicit ustring(const char* str)
@@ -777,10 +771,7 @@ public:
     using hash_t = ustring::hash_t;  ///< The hash type
 
     // Default constructor
-    OIIO_HOSTDEVICE constexpr ustringhash() noexcept
-        : m_hash(0)
-    {
-    }
+    OIIO_HOSTDEVICE constexpr ustringhash() noexcept : m_hash(0) {}
 
     /// ustringhash destructor.
     ~ustringhash() noexcept = default;
@@ -792,10 +783,7 @@ public:
     ustringhash(ustringhash&& str) noexcept = default;
 
     /// Construct from a ustring
-    ustringhash(const ustring& str) noexcept
-        : m_hash(str.hash())
-    {
-    }
+    ustringhash(const ustring& str) noexcept : m_hash(str.hash()) {}
 
     /// Construct a ustringhash from a null-terminated C string (char *).
     OIIO_DEVICE_CONSTEXPR explicit ustringhash(const char* str)
@@ -1008,7 +996,11 @@ inline ustring::ustring(ustringhash hash)
 }
 #endif
 
+OIIO_NAMESPACE_3_1_END
 
+
+
+OIIO_NAMESPACE_BEGIN
 
 /// ustring string literal operator
 inline ustring
@@ -1025,7 +1017,10 @@ operator""_ush(const char* str, std::size_t len)
     return ustringhash(str, len);
 }
 
+OIIO_NAMESPACE_END
 
+
+OIIO_NAMESPACE_3_1_BEGIN
 
 /// Functor class to use for comparisons when sorting ustrings, if you
 /// want the strings sorted lexicographically.
@@ -1101,6 +1096,17 @@ to_string(const ustringhash& value)
 
 }  // end namespace Strutil
 
+OIIO_NAMESPACE_3_1_END
+
+
+
+// Compatibility
+OIIO_NAMESPACE_BEGIN
+#ifndef OIIO_DOXYGEN
+using v3_1::iequals;
+using v3_1::ustringLess;
+using v3_1::ustringPtrIsLess;
+#endif
 OIIO_NAMESPACE_END
 
 
@@ -1131,8 +1137,7 @@ FMT_BEGIN_NAMESPACE
 
 template<> struct formatter<OIIO::ustring> : formatter<fmt::string_view, char> {
     template<typename FormatContext>
-    auto format(const OIIO::ustring& u,
-                FormatContext& ctx) OIIO_FMT_CUSTOM_FORMATTER_CONST
+    auto format(const OIIO::ustring& u, FormatContext& ctx) const
     {
         return formatter<fmt::string_view, char>::format({ u.data(), u.size() },
                                                          ctx);
@@ -1142,8 +1147,7 @@ template<> struct formatter<OIIO::ustring> : formatter<fmt::string_view, char> {
 template<>
 struct formatter<OIIO::ustringhash> : formatter<fmt::string_view, char> {
     template<typename FormatContext>
-    auto format(const OIIO::ustringhash& h,
-                FormatContext& ctx) OIIO_FMT_CUSTOM_FORMATTER_CONST
+    auto format(const OIIO::ustringhash& h, FormatContext& ctx) const
     {
         OIIO::ustring u(h);
         return formatter<fmt::string_view, char>::format({ u.data(), u.size() },

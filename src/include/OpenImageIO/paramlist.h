@@ -22,7 +22,7 @@
 #include <OpenImageIO/ustring.h>
 
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
 
 /// ParamValue holds a named parameter and typed data. Usually, it owns the
 /// data (holding it in the struct itself if small enough, dynamically
@@ -76,7 +76,7 @@ OIIO_NAMESPACE_BEGIN
 ///     ParamValue A("foo", 42);           // single int
 ///     ParamValue B("foo", 42.0f);        // single float
 ///     ParamValue C("foo", "forty two");  // single string
-
+///
 class OIIO_UTIL_API ParamValue {
 public:
     /// Interpolation types
@@ -94,10 +94,12 @@ public:
     ParamValue() noexcept { m_data.ptr = nullptr; }
 
     /// Initialize a ParamValue with a typed span of data.
-    template<typename T, typename StringT>
+    template<typename T, typename StringT,
+             OIIO_ENABLE_IF(!std::is_same_v<std::remove_cv_t<T>, std::byte>)>
     ParamValue(const StringT& name, TypeDesc type, int nvalues, span<T> value,
                Copy copy = Copy(true), Interp interp = INTERP_CONSTANT) noexcept
     {
+        pvt::check_attrib_span_string_type<T>();
         OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
                      && type.size() * size_t(nvalues) == value.size_bytes());
         init_noclear(ustring(name), type, nvalues, interp,
@@ -107,14 +109,14 @@ public:
     ParamValue(ustring name, TypeDesc type, int nvalues, cspan<std::byte> value,
                Copy copy = Copy(true), Interp interp = INTERP_CONSTANT) noexcept
     {
-        init_noclear(name, type, nvalues, value, copy);
+        init_noclear(name, type, nvalues, interp, value, copy);
     }
 
     ParamValue(string_view name, TypeDesc type, int nvalues,
                cspan<std::byte> value, Copy copy = Copy(true),
                Interp interp = INTERP_CONSTANT) noexcept
     {
-        init_noclear(ustring(name), type, nvalues, value, copy);
+        init_noclear(ustring(name), type, nvalues, interp, value, copy);
     }
 
     // Deprecated versions that take raw pointers ////////////////////////
@@ -204,8 +206,10 @@ public:
     void init(const StringT& name, TypeDesc type, int nvalues, Interp interp,
               span<T> value, Copy copy = Copy(true)) noexcept
     {
+        pvt::check_attrib_span_string_type<T>();
         clear_value();
-        init_noclear(ustring(name), type, nvalues, interp, value, copy);
+        init_noclear(ustring(name), type, nvalues, interp,
+                     OIIO::as_bytes(value), copy);
     }
 
     // Deprecated versions that take raw pointers ////////////////////////
@@ -274,6 +278,7 @@ public:
     /// not the actual underlying base type, return an empty span.
     template<typename T> cspan<T> as_cspan() const noexcept
     {
+        pvt::check_attrib_span_string_type<T>();
         return BaseTypeFromC<T>::value == m_type.basetype
                    ? make_cspan(reinterpret_cast<const T*>(data()),
                                 size_t(m_nvalues * m_type.basevalues()))
@@ -284,6 +289,7 @@ public:
     /// not the actual underlying base type, return an empty span.
     template<typename T> span<T> as_span() noexcept
     {
+        pvt::check_attrib_span_string_type<T>();
         return BaseTypeFromC<T>::value == m_type.basetype
                    ? make_span(reinterpret_cast<T*>(const_cast<void*>(data())),
                                size_t(m_nvalues * m_type.basevalues()))
@@ -372,15 +378,17 @@ private:
     template<typename T> friend size_t pvt::heapsize(const T&);
 };
 
+
+
 /// heapsize specialization for `ParamValue`
-template<>
-OIIO_API size_t
-pvt::heapsize<ParamValue>(const ParamValue&);
+template<> OIIO_API size_t pvt::heapsize<ParamValue>(const ParamValue&);
+
+
 
 /// Factory for a ParamValue that holds a single value of any type supported
 /// by a corresponding ParamValue constructor (such as int, float, string).
 template<typename T>
-static ParamValue
+inline ParamValue
 make_pv(string_view name, const T& val)
 {
     return ParamValue(name, val);
@@ -390,7 +398,7 @@ make_pv(string_view name, const T& val)
 /// will be interpreted as a C string (TypeString), but all other pointer
 /// types will just get stored as an opaque pointer (TypePointer).
 template<typename T>
-static ParamValue
+inline ParamValue
 make_pv(string_view name, T* val)
 {
     return ParamValue(name, BaseTypeFromC<T*>::value, 1, span(&val, 1));
@@ -482,6 +490,7 @@ public:
     template<typename T>
     void attribute(string_view name, TypeDesc type, int nvalues, span<T> value)
     {
+        pvt::check_attrib_span_string_type<T>();
         if (!name.empty())
             add_or_replace(ParamValue(name, type, nvalues, value));
     }
@@ -549,6 +558,7 @@ public:
     bool getattribute(string_view name, TypeDesc type, span<T> value,
                       bool casesensitive = false) const
     {
+        pvt::check_attrib_span_string_type<T>();
         OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
                      && type.size() == value.size_bytes());
         // Just call the untyped bytes version underneath.
@@ -578,6 +588,7 @@ public:
     bool getattribute_indexed(string_view name, int index, TypeDesc type,
                               span<T> value, bool casesensitive = false) const
     {
+        pvt::check_attrib_span_string_type<T>();
         // Just call the untyped bytes version underneath.
         return getattribute_indexed(name, index, type, as_writable_bytes(value),
                                     casesensitive);
@@ -677,16 +688,10 @@ public:
 
     ParamValueSpan() = default;
 
-    ParamValueSpan(cspan<ParamValue> p)
-        : cspan<ParamValue>(p)
-    {
-    }
+    ParamValueSpan(cspan<ParamValue> p) : cspan<ParamValue>(p) {}
 
     // Trivially make a ParamValueSpan from a ParamValueList
-    ParamValueSpan(const ParamValueList& p)
-        : cspan<ParamValue>(p)
-    {
-    }
+    ParamValueSpan(const ParamValueList& p) : cspan<ParamValue>(p) {}
 
     /// Construct a span from an initializer_list.
     constexpr ParamValueSpan(std::initializer_list<ParamValue> il)
@@ -782,6 +787,7 @@ public:
     bool getattribute(string_view name, TypeDesc type, span<T> value,
                       bool casesensitive = false) const
     {
+        pvt::check_attrib_span_string_type<T>();
         OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
                      && type.size() == value.size_bytes());
         // Just call the untyped bytes version underneath.
@@ -808,11 +814,12 @@ public:
     bool getattribute_indexed(string_view name, int index, TypeDesc type,
                               span<T> value, bool casesensitive = false) const
     {
+        pvt::check_attrib_span_string_type<T>();
         OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
                      && type.size() == value.size_bytes());
         // Just call the untyped bytes version underneath.
-        return getattribute(name, type, as_writable_bytes(value),
-                            casesensitive);
+        return getattribute_indexed(name, index, type, as_writable_bytes(value),
+                                    casesensitive);
     }
     bool getattribute_indexed(string_view name, int index, TypeDesc type,
                               span<std::byte> value,
@@ -842,4 +849,15 @@ public:
 };
 
 
+OIIO_NAMESPACE_3_1_END
+
+
+
+// Compatibility
+OIIO_NAMESPACE_BEGIN
+#ifndef OIIO_DOXYGEN
+using v3_1::make_pv;
+using v3_1::ParamValue;
+using v3_1::ParamValueList;
+#endif
 OIIO_NAMESPACE_END

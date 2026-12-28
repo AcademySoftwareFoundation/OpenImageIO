@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 
 #include <OpenImageIO/half.h>
@@ -57,7 +58,43 @@
 ///////////////////////////////////////////////////////////////////////////
 
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
+
+
+// A local-buffer ImageBuf whose allocation failed has no pixel memory, and
+// must not be written to.
+static bool
+has_local_storage(ImageBuf& dst)
+{
+    if (dst.storage() == ImageBuf::LOCALBUFFER && !dst.deep()
+        && !dst.localpixels() && dst.spec().image_bytes()) {
+        if (!dst.has_error())
+            dst.errorfmt("ImageBuf has no allocated pixel memory");
+        return false;
+    }
+    return true;
+}
+
+
+
+// Pixel loops index by alpha_channel and z_channel, so reject any image
+// whose designations don't refer to an actual channel.
+static bool
+valid_channel_designations(ImageBuf& dst, const ImageBuf* img)
+{
+    if (!img || !img->initialized())
+        return true;
+    const ImageSpec& spec(img->spec());
+    if (spec.alpha_channel >= spec.nchannels
+        || spec.z_channel >= spec.nchannels) {
+        dst.errorfmt(
+            "Invalid alpha_channel ({}) or z_channel ({}) for a {}-channel image",
+            spec.alpha_channel, spec.z_channel, spec.nchannels);
+        return false;
+    }
+    return true;
+}
+
 
 
 bool
@@ -71,10 +108,16 @@ ImageBufAlgo::IBAprep(ROI& roi, ImageBuf* dst, const ImageBuf* A,
         dst->errorfmt("Uninitialized input image");
         return false;
     }
+    for (const ImageBuf* img : { (const ImageBuf*)dst, A, B, C })
+        if (!valid_channel_designations(*dst, img))
+            return false;
+    // Channel ranges never start below 0
+    if (roi.defined())
+        roi.chbegin = std::max(roi.chbegin, 0);
 
     int minchans, maxchans;
     if (dst || A || B || C) {
-        minchans = 10000;
+        minchans = std::numeric_limits<int>::max();
         maxchans = 1;
         if (dst->initialized()) {
             minchans = std::min(minchans, dst->spec().nchannels);
@@ -92,12 +135,12 @@ ImageBufAlgo::IBAprep(ROI& roi, ImageBuf* dst, const ImageBuf* A,
             minchans = std::min(minchans, C->spec().nchannels);
             maxchans = std::max(maxchans, C->spec().nchannels);
         }
-        if (minchans == 10000 && roi.defined()) {
+        if (minchans > maxchans && roi.defined()) {
             // no images, oops, hope roi makes sense
-            minchans = maxchans = roi.nchannels();
+            minchans = maxchans = roi.chend;
         }
     } else if (roi.defined()) {
-        minchans = maxchans = roi.nchannels();
+        minchans = maxchans = roi.chend;
     } else {
         minchans = maxchans = 1;
     }
@@ -115,6 +158,8 @@ ImageBufAlgo::IBAprep(ROI& roi, ImageBuf* dst, const ImageBuf* A,
         // to fully read it into allocated memory so that we're able
         // to write to it subsequently.
         dst->make_writable(true);
+        if (!has_local_storage(*dst))
+            return false;
         // Whatever we're about to do to the image, it is almost certain
         // to make any thumbnail wrong, so just clear it.
         dst->clear_thumbnail();
@@ -178,30 +223,35 @@ ImageBufAlgo::IBAprep(ROI& roi, ImageBuf* dst, const ImageBuf* A,
                 spec.default_channel_names();
                 spec.alpha_channel = -1;
                 spec.z_channel     = -1;
+                std::vector<std::string> names;
+                names.reserve(spec.nchannels);
                 for (int c = 0; c < spec.nchannels; ++c) {
+                    string_view name = spec.channel_name(c);
                     if (A && A->spec().channel_name(c) != "") {
-                        spec.channelnames[c] = A->spec().channel_name(c);
+                        name = A->spec().channel_name(c);
                         if (spec.alpha_channel < 0
                             && A->spec().alpha_channel == c)
                             spec.alpha_channel = c;
                         if (spec.z_channel < 0 && A->spec().z_channel == c)
                             spec.z_channel = c;
                     } else if (B && B->spec().channel_name(c) != "") {
-                        spec.channelnames[c] = B->spec().channel_name(c);
+                        name = B->spec().channel_name(c);
                         if (spec.alpha_channel < 0
                             && B->spec().alpha_channel == c)
                             spec.alpha_channel = c;
                         if (spec.z_channel < 0 && B->spec().z_channel == c)
                             spec.z_channel = c;
                     } else if (C && C->spec().channel_name(c) != "") {
-                        spec.channelnames[c] = C->spec().channel_name(c);
+                        name = C->spec().channel_name(c);
                         if (spec.alpha_channel < 0
                             && C->spec().alpha_channel == c)
                             spec.alpha_channel = c;
                         if (spec.z_channel < 0 && C->spec().z_channel == c)
                             spec.z_channel = c;
                     }
+                    names.emplace_back(name);
                 }
+                spec.channelnames = std::move(names);
             }
             // For multiple inputs, if they aren't the same data type, punt and
             // allocate a float buffer. If the user wanted something else,
@@ -221,6 +271,11 @@ ImageBufAlgo::IBAprep(ROI& roi, ImageBuf* dst, const ImageBuf* A,
         } else if (force_spec) {
             spec = *force_spec;
         } else {
+            if (roi.chend < 1) {
+                dst->errorfmt("Invalid channel range [{},{})", roi.chbegin,
+                              roi.chend);
+                return false;
+            }
             spec.set_format(TypeDesc::FLOAT);
             spec.nchannels = roi.chend;
             spec.default_channel_names();
@@ -258,6 +313,8 @@ ImageBufAlgo::IBAprep(ROI& roi, ImageBuf* dst, const ImageBuf* A,
         dst->reset(spec, (prepflags & IBAprep_FILL_ZERO_ALLOC)
                              ? InitializePixels::Yes
                              : InitializePixels::No);
+        if (!has_local_storage(*dst))
+            return false;
 
         // If we just allocated more channels than the caller will write,
         // clear the extra channels.
@@ -282,6 +339,10 @@ ImageBufAlgo::IBAprep(ROI& roi, ImageBuf* dst, const ImageBuf* A,
     if (prepflags & IBAprep_CLAMP_MUTUAL_NCHANNELS)
         roi.chend = std::min(roi.chend, minchans);
     roi.chend = std::min(roi.chend, maxchans);
+    // Clamping may leave no channels; never let the range go negative,
+    // and keep it within the images' channels.
+    roi.chend   = std::max(roi.chend, 0);
+    roi.chbegin = std::min(roi.chbegin, roi.chend);
     if (prepflags & IBAprep_REQUIRE_ALPHA) {
         if (dst->spec().alpha_channel < 0 || (A && A->spec().alpha_channel < 0)
             || (B && B->spec().alpha_channel < 0)
@@ -368,12 +429,16 @@ ImageBufAlgo::IBAprep(ROI& roi, ImageBuf& dst, cspan<const ImageBuf*> srcs,
         dst.errorfmt("Uninitialized input image");
         return false;
     }
+    if (!valid_channel_designations(dst, &dst)
+        || ANY_SRC(!valid_channel_designations(dst, s)))
+        return false;
+    // Channel ranges never start below 0
+    if (roi.defined())
+        roi.chbegin = std::max(roi.chbegin, 0);
 
     const ImageBuf* A = srcs.size() ? srcs[0] : nullptr;
-    int minchans = 10000, maxchans = 1;
-    if (srcs.size()) {
-        minchans = 10000;
-        maxchans = 1;
+    int minchans = std::numeric_limits<int>::max(), maxchans = 1;
+    if (srcs.size() || dst.initialized()) {
         if (dst.initialized()) {
             minchans = std::min(minchans, dst.spec().nchannels);
             maxchans = std::max(maxchans, dst.spec().nchannels);
@@ -384,13 +449,13 @@ ImageBufAlgo::IBAprep(ROI& roi, ImageBuf& dst, cspan<const ImageBuf*> srcs,
                 maxchans = std::max(maxchans, s->spec().nchannels);
             }
         }
-        if (minchans == 10000 && roi.defined()) {
+        if (minchans > maxchans && roi.defined()) {
             // no images, oops, hope roi makes sense
-            minchans = maxchans = roi.nchannels();
+            minchans = maxchans = roi.chend;
         }
     } else if (roi.defined()) {
         // No inputs, no dest, but an ROI -- use it
-        minchans = maxchans = roi.nchannels();
+        minchans = maxchans = roi.chend;
     } else {
         // Punt -- one channel
         minchans = maxchans = 1;
@@ -468,11 +533,15 @@ ImageBufAlgo::IBAprep(ROI& roi, ImageBuf& dst, cspan<const ImageBuf*> srcs,
                 spec.default_channel_names();
                 spec.alpha_channel = -1;
                 spec.z_channel     = -1;
+                std::vector<std::string> names;
+                names.reserve(spec.nchannels);
+                for (int c = 0; c < spec.nchannels; ++c)
+                    names.emplace_back(spec.channel_name(c));
                 for (const ImageBuf* s : srcs) {
                     const ImageSpec& sspec(s->spec());
                     for (int c = 0; c < spec.nchannels; ++c) {
                         if (sspec.channel_name(c) != "") {
-                            spec.channelnames[c] = sspec.channel_name(c);
+                            names[c] = sspec.channel_name(c);
                             if (spec.alpha_channel < 0
                                 && sspec.alpha_channel == c)
                                 spec.alpha_channel = c;
@@ -481,6 +550,7 @@ ImageBufAlgo::IBAprep(ROI& roi, ImageBuf& dst, cspan<const ImageBuf*> srcs,
                         }
                     }
                 }
+                spec.channelnames = std::move(names);
             }
             // For multiple inputs, if they aren't the same data type, punt and
             // allocate a float buffer. If the user wanted something else,
@@ -500,6 +570,11 @@ ImageBufAlgo::IBAprep(ROI& roi, ImageBuf& dst, cspan<const ImageBuf*> srcs,
         } else {
             // No input images, no force_spec -- make it float and the number
             // of channels specified by the ROI.
+            if (roi.chend < 1) {
+                dst.errorfmt("Invalid channel range [{},{})", roi.chbegin,
+                             roi.chend);
+                return false;
+            }
             spec.set_format(TypeFloat);
             spec.nchannels = roi.chend;
             spec.default_channel_names();
@@ -565,6 +640,10 @@ ImageBufAlgo::IBAprep(ROI& roi, ImageBuf& dst, cspan<const ImageBuf*> srcs,
     if (options.get_int("clamp_mutual_nchannels"))
         roi.chend = std::min(roi.chend, minchans);
     roi.chend = std::min(roi.chend, maxchans);
+    // Clamping may leave no channels; never let the range go negative,
+    // and keep it within the images' channels.
+    roi.chend   = std::max(roi.chend, 0);
+    roi.chbegin = std::min(roi.chbegin, roi.chend);
     if (options.get_int("require_alpha")) {
         if (dst.spec().alpha_channel < 0
             || ANY_SRC(s->spec().alpha_channel < 0)) {
@@ -689,7 +768,11 @@ ImageBufAlgo::perpixel_op(
     using namespace ImageBufAlgo;
     ImageBuf result;
     ROI roi;
-    if (!IBAprep(roi, result, { &srcA, &srcB }, options))
+    // The op may only see channels both inputs have
+    ParamValueList prepopts;
+    prepopts.assign(options.begin(), options.end());
+    prepopts.attribute("clamp_mutual_nchannels", 1);
+    if (!IBAprep(roi, result, { &srcA, &srcB }, prepopts))
         return result;
     int nthreads = options.get_int("nthreads", 0);
     bool ok      = true;
@@ -743,20 +826,29 @@ ImageBufAlgo::perpixel_op(
         });
 #endif
     } else {
-        // Input has non-float images, so do conversions in and out.
+        // Input has non-float images, so do conversions in and out. The
+        // iterators convert whole pixels, so size the scratch for the full
+        // images and hand the op only the channels both inputs have.
         parallel_image(roi, nthreads, [&](ROI roi) {
-            int nc      = roi.nchannels();
-            float* vals = OIIO_ALLOCA(float, 3 * nc);
-            span<float> sapel(vals, nc);
-            span<float> sbpel(vals + nc, nc);
-            span<float> dpel(vals + 2 * nc, nc);
+            int nca     = srcA.nchannels();
+            int ncb     = srcB.nchannels();
+            int ncd     = result.nchannels();
+            float* vals = OIIO_ALLOCA(float, nca + ncb + ncd);
+            span<float> sapel(vals, nca);
+            span<float> sbpel(vals + nca, ncb);
+            span<float> dpel(vals + nca + ncb, ncd);
+            size_t nc = size_t(roi.nchannels());
             ImageBuf::ConstIterator<float> sa(srcA, roi);
             ImageBuf::ConstIterator<float> sb(srcB, roi);
             ImageBuf::Iterator<float> d(result, roi);
+            // result is freshly allocated with its extra channels zeroed,
+            // and the op only writes the shared ones, so start from zero.
+            std::fill(dpel.begin(), dpel.end(), 0.0f);
             for (; !d.done(); ++sa, ++sb, ++d) {
                 sa.store<float>(sapel);
                 sb.store<float>(sbpel);
-                bool r = op(dpel, sapel, sbpel);
+                bool r = op(dpel.subspan(0, nc), sapel.subspan(0, nc),
+                            sbpel.subspan(0, nc));
                 if (!r)
                     ok = false;
                 d.load<float>(dpel);
@@ -819,7 +911,7 @@ ImageBufAlgo::convolve(ImageBuf& dst, const ImageBuf& src,
                        const ImageBuf& kernel, bool normalize, ROI roi,
                        int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::convolve");
+    OIIO::pvt::LoggedTimer logtime("IBA::convolve");
     if (!IBAprep(roi, &dst, &src, IBAprep_REQUIRE_SAME_NCHANNELS))
         return false;
     bool ok;
@@ -902,21 +994,17 @@ ImageBufAlgo::make_kernel(string_view name, float width, float height,
         for (ImageBuf::Iterator<float> p(dst); !p.done(); ++p)
             p[0] = (*filter)((float)p.x(), (float)p.y());
     } else if (name == "binomial") {
-        // Binomial filter
-        float* wfilter = OIIO_ALLOCA(float, width);
-        for (int i = 0; i < width; ++i)
-            wfilter[i] = binomial(width - 1, i);
-        float* hfilter = (height == width) ? wfilter
-                                           : OIIO_ALLOCA(float, height);
-        if (height != width)
-            for (int i = 0; i < height; ++i)
-                hfilter[i] = binomial(height - 1, i);
-        float* dfilter = OIIO_ALLOCA(float, depth);
-        if (depth == 1)
-            dfilter[0] = 1;
-        else
-            for (int i = 0; i < depth; ++i)
-                dfilter[i] = binomial(depth - 1, i);
+        // Binomial filter, sized to the odd-rounded kernel image
+        float *wfilter, *hfilter, *dfilter;
+        OIIO_ALLOCATE_STACK_OR_HEAP(wfilter, float, w);
+        OIIO_ALLOCATE_STACK_OR_HEAP(hfilter, float, h);
+        OIIO_ALLOCATE_STACK_OR_HEAP(dfilter, float, d);
+        for (int i = 0; i < w; ++i)
+            wfilter[i] = binomial(w - 1, i);
+        for (int i = 0; i < h; ++i)
+            hfilter[i] = binomial(h - 1, i);
+        for (int i = 0; i < d; ++i)
+            dfilter[i] = binomial(d - 1, i);
         for (ImageBuf::Iterator<float> p(dst); !p.done(); ++p)
             p[0] = wfilter[p.x() - spec.x] * hfilter[p.y() - spec.y]
                    * dfilter[p.z() - spec.z];
@@ -1130,7 +1218,7 @@ bool
 ImageBufAlgo::median_filter(ImageBuf& dst, const ImageBuf& src, int width,
                             int height, ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::median_filter");
+    OIIO::pvt::LoggedTimer logtime("IBA::median_filter");
     if (!IBAprep(roi, &dst, &src,
                  IBAprep_REQUIRE_SAME_NCHANNELS | IBAprep_NO_SUPPORT_VOLUME))
         return false;
@@ -1212,7 +1300,7 @@ bool
 ImageBufAlgo::dilate(ImageBuf& dst, const ImageBuf& src, int width, int height,
                      ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::dilate");
+    OIIO::pvt::LoggedTimer logtime("IBA::dilate");
     if (!IBAprep(roi, &dst, &src,
                  IBAprep_REQUIRE_SAME_NCHANNELS | IBAprep_NO_SUPPORT_VOLUME))
         return false;
@@ -1243,7 +1331,7 @@ bool
 ImageBufAlgo::erode(ImageBuf& dst, const ImageBuf& src, int width, int height,
                     ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::erode");
+    OIIO::pvt::LoggedTimer logtime("IBA::erode");
     if (!IBAprep(roi, &dst, &src,
                  IBAprep_REQUIRE_SAME_NCHANNELS | IBAprep_NO_SUPPORT_VOLUME))
         return false;
@@ -1308,7 +1396,7 @@ hfft_(ImageBuf& dst, const ImageBuf& src, bool inverse, bool unitary, ROI roi,
 bool
 ImageBufAlgo::fft(ImageBuf& dst, const ImageBuf& src, ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::fft");
+    OIIO::pvt::LoggedTimer logtime("IBA::fft");
     if (src.spec().depth > 1) {
         dst.errorfmt("ImageBufAlgo::fft does not support volume images");
         return false;
@@ -1379,7 +1467,7 @@ ImageBufAlgo::fft(ImageBuf& dst, const ImageBuf& src, ROI roi, int nthreads)
 bool
 ImageBufAlgo::ifft(ImageBuf& dst, const ImageBuf& src, ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::ifft");
+    OIIO::pvt::LoggedTimer logtime("IBA::ifft");
     if (src.nchannels() != 2 || src.spec().format != TypeDesc::FLOAT) {
         dst.errorfmt("ifft can only be done on 2-channel float images");
         return false;
@@ -1505,7 +1593,7 @@ bool
 ImageBufAlgo::polar_to_complex(ImageBuf& dst, const ImageBuf& src, ROI roi,
                                int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::polar_to_complex");
+    OIIO::pvt::LoggedTimer logtime("IBA::polar_to_complex");
     if (src.nchannels() != 2) {
         dst.errorfmt("polar_to_complex can only be done on 2-channel");
         return false;
@@ -1542,7 +1630,7 @@ bool
 ImageBufAlgo::complex_to_polar(ImageBuf& dst, const ImageBuf& src, ROI roi,
                                int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::complex_to_polar");
+    OIIO::pvt::LoggedTimer logtime("IBA::complex_to_polar");
     if (src.nchannels() != 2) {
         dst.errorfmt("complex_to_polar can only be done on 2-channel");
         return false;
@@ -1614,10 +1702,20 @@ ImageBufAlgo::fillholes_pushpull(ImageBuf& dst, const ImageBuf& src, ROI roi,
 
     // First, make a writable copy of the original image (converting
     // to float as a convenience) as the top level of the pyramid.
+    // Shift everything to origin (0,0) with full=data so that resize
+    // correctly maps the entire data extent between pyramid levels,
+    // even when the data window is offset from the display window.
     ImageSpec topspec = src.spec();
     topspec.set_format(TypeDesc::FLOAT);
-    ImageBuf* top = new ImageBuf(topspec);
-    paste(*top, topspec.x, topspec.y, topspec.z, 0, src);
+    topspec.full_x      = 0;
+    topspec.full_y      = 0;
+    topspec.full_width  = topspec.width;
+    topspec.full_height = topspec.height;
+    topspec.x           = 0;
+    topspec.y           = 0;
+    topspec.z           = 0;
+    ImageBuf* top       = new ImageBuf(topspec);
+    paste(*top, -src.spec().x, -src.spec().y, -src.spec().z, 0, src);
     pyramid.emplace_back(top);
 
     // Construct the rest of the pyramid by successive x/2 resizing and
@@ -1670,4 +1768,4 @@ ImageBufAlgo::fillholes_pushpull(const ImageBuf& src, ROI roi, int nthreads)
 }
 
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

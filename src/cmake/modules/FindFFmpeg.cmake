@@ -73,7 +73,15 @@ if (FFMPEG_INCLUDES)
        REGEX "^#define LIBAVCODEC_VERSION_MICRO .*$")
   string (REGEX MATCHALL "[0-9]+[.0-9]+" LIBAVCODEC_VERSION_MICRO "${TMP}")
   set (LIBAVCODEC_VERSION "${LIBAVCODEC_VERSION_MAJOR}.${LIBAVCODEC_VERSION_MINOR}.${LIBAVCODEC_VERSION_MICRO}")
-  if (LIBAVCODEC_VERSION VERSION_GREATER_EQUAL 61.3.100)
+  if (LIBAVCODEC_VERSION VERSION_GREATER_EQUAL 63.1.100)
+      set (FFMPEG_VERSION 9.0)
+  elseif (LIBAVCODEC_VERSION VERSION_GREATER_EQUAL 62.28.100)
+      set (FFMPEG_VERSION 8.1)
+  elseif (LIBAVCODEC_VERSION VERSION_GREATER_EQUAL 62.11.100)
+      set (FFMPEG_VERSION 8.0)
+  elseif (LIBAVCODEC_VERSION VERSION_GREATER_EQUAL 61.19.101)
+      set (FFMPEG_VERSION 7.1)
+  elseif (LIBAVCODEC_VERSION VERSION_GREATER_EQUAL 61.3.100)
       set (FFMPEG_VERSION 7.0)
   elseif (LIBAVCODEC_VERSION VERSION_GREATER_EQUAL 60.31.102)
       set (FFMPEG_VERSION 6.1)
@@ -112,6 +120,17 @@ if (FFMPEG_INCLUDES)
   else ()
       set (FFMPEG_VERSION 1.0)
   endif ()
+  # The ladder above is only a fallback. If the release version is
+  # available directly (libavutil/ffversion.h, e.g. "9.0.2" or "n9.0.2"),
+  # prefer it. Git snapshots and some distro builds use other strings, which
+  # do not match and leave the ladder's answer in place.
+  if (EXISTS "${FFMPEG_INCLUDES}/libavutil/ffversion.h")
+      file (STRINGS "${FFMPEG_INCLUDES}/libavutil/ffversion.h" TMP
+            REGEX "^#define FFMPEG_VERSION ")
+      if (TMP MATCHES "\"n?([0-9]+\\.[0-9]+(\\.[0-9]+)?)([^0-9.][^\"]*)?\"")
+          set (FFMPEG_VERSION "${CMAKE_MATCH_1}")
+      endif ()
+  endif ()
   set (FFmpeg_VERSION ${FFMPEG_VERSION})
 endif ()
 
@@ -130,6 +149,7 @@ if (FFmpeg_FOUND)
       ${FFMPEG_LIBAVFORMAT}
       ${FFMPEG_LIBAVUTIL}
       ${FFMPEG_LIBSWSCALE}
+      ${FFMPEG_EXTRA_LIBRARIES}
     )
 endif ()
 

@@ -48,6 +48,7 @@ private:
     int m_subimage;                    ///< Current subimage index
     std::vector<uint32_t> m_sot;       ///< Scanline offsets table
     int m_stride;                      ///< Number of bytes a contig pixel takes
+    int64_t m_header_offset;           ///< File offset of the current header
 
     /// Reset everything to initial state
     ///
@@ -55,6 +56,9 @@ private:
     {
         ioproxy_clear();
         m_buf.clear();
+        m_sot.clear();
+        m_subimage      = -1;
+        m_header_offset = -1;
     }
 
     /// Helper: read buf[0..nitems-1], swap endianness if necessary
@@ -78,7 +82,7 @@ private:
 
     /// Helper: read the RLA header and scanline offset table.
     ///
-    inline bool read_header();
+    bool read_header();
 
     /// Helper: read and decode a single channel group consisting of
     /// channels [first_channel .. first_channel+num_channels-1], which
@@ -86,11 +90,11 @@ private:
     bool decode_channel_group(int first_channel, short num_channels,
                               short num_bits, int y);
 
-    /// Helper: decode a span of n RLE-encoded bytes from encoded[0..elen-1]
+    /// Helper: decode a span of n RLE-encoded bytes from encoded[]
     /// into buf[0],buf[stride],buf[2*stride]...buf[(n-1)*stride].
     /// Return the number of encoded bytes we ate to fill buf.
-    size_t decode_rle_span(unsigned char* buf, int n, int stride,
-                           const char* encoded, size_t elen);
+    size_t decode_rle_span(span<unsigned char> buf, int n, int stride,
+                           cspan<char> encoded);
 
     /// Helper: determine channel TypeDesc
     inline TypeDesc get_channel_typedesc(short chan_type, short chan_bits);
@@ -165,22 +169,27 @@ RLAInput::open(const std::string& name, ImageSpec& newspec)
         return false;
     ioseek(0);
 
-    // set a bogus subimage index so that seek_subimage actually seeks
-    m_subimage = 1;
+    // no current subimage yet, so seek_subimage actually seeks
+    m_subimage = -1;
 
     bool ok = seek_subimage(0, 0);
+    if (!ok) {
+        close();
+        return false;
+    }
     newspec = spec();
-    return ok;
+    return true;
 }
 
 
 
-inline bool
+bool
 RLAInput::read_header()
 {
     // Read the image header, which should have the same exact layout as
     // the m_rla structure (except for endianness issues).
     static_assert(sizeof(m_rla) == 740, "Bad RLA struct size");
+    const int64_t header_offset = iotell();
     if (!read(&m_rla)) {
         errorfmt("RLA could not read the image header");
         return false;
@@ -201,6 +210,17 @@ RLAInput::read_header()
     if (m_rla.NumOfChannelBits == 0)
         m_rla.NumOfChannelBits = 8;  // apparently, this can happen
 
+    if (m_rla.NumOfMatteBits == 0 && m_rla.NumOfMatteChannels > 0) {
+        errorfmt("{} matte channels but 0 matte bits. Possible corrupt input?",
+                 m_rla.NumOfMatteChannels);
+        return false;
+    }
+    if (m_rla.NumOfAuxBits == 0 && m_rla.NumOfAuxChannels > 0) {
+        errorfmt("{} aux channels but 0 aux bits. Possible corrupt input?",
+                 m_rla.NumOfAuxChannels);
+        return false;
+    }
+
     // Immediately following the header is the scanline offset table --
     // one uint32_t for each scanline, giving absolute offsets (from the
     // beginning of the file) where the RLE records start for each
@@ -210,6 +230,7 @@ RLAInput::read_header()
         errorfmt("RLA could not read the scanline offset table");
         return false;
     }
+    m_header_offset = header_offset;
     return true;
 }
 
@@ -221,32 +242,48 @@ RLAInput::seek_subimage(int subimage, int miplevel)
     if (miplevel != 0 || subimage < 0)
         return false;
 
-    if (subimage == current_subimage())
+    if (subimage == m_subimage)
         return true;  // already on the right level
 
     // RLA images allow multiple subimages; they are simply concatenated
     // together, with image N's header field NextOffset giving the
     // absolute offset of the start of image N+1.
-    int diff = subimage - current_subimage();
-    if (subimage - current_subimage() < 0) {
-        // If we are requesting an image earlier than the current one,
-        // reset to the first subimage.
+
+    // We're about to overwrite the header and the scanline offset table, so
+    // give up the current subimage first -- failing partway then leaves us
+    // with none, rather than a mismatched header, table, and spec.
+    int cur    = m_subimage;
+    m_subimage = -1;
+    if (cur < 0 || subimage < cur) {
+        // No current subimage, or we want one earlier than the current:
+        // start over from the first subimage.
         ioseek(0);
         if (!read_header())
             return false;  // read_header always calls error()
-        diff = subimage;
+        cur = 0;
     }
     // forward scrolling -- skip subimages until we're at the right place
-    while (diff > 0 && m_rla.NextOffset != 0) {
+    while (cur < subimage && m_rla.NextOffset != 0) {
+        // Subimages are concatenated, so each NextOffset must point past the
+        // current header. Without this, a file whose NextOffset points at
+        // itself or backwards supplies subimages endlessly and any caller
+        // enumerating them never terminates.
+        int64_t min_next = m_header_offset + int64_t(sizeof(m_rla));
+        if (int64_t(m_rla.NextOffset) < min_next) {
+            errorfmt(
+                "Subimage offset {} does not advance past the header at {}. Corrupted file?",
+                m_rla.NextOffset, m_header_offset);
+            return false;
+        }
         if (!ioseek(m_rla.NextOffset)) {
             errorfmt("Could not seek to header offset. Corrupted file?");
             return false;
         }
         if (!read_header())
             return false;  // read_header always calls error()
-        --diff;
+        ++cur;
     }
-    if (diff > 0 && m_rla.NextOffset == 0) {  // no more subimages to read
+    if (cur < subimage) {  // no more subimages to read
         errorfmt("Unknown subimage");
         return false;
     }
@@ -254,15 +291,15 @@ RLAInput::seek_subimage(int subimage, int miplevel)
     // Now m_rla holds the header of the requested subimage.  Examine it
     // to fill out our ImageSpec.
 
-    if (m_rla.ColorChannelType < 0 || m_rla.ColorChannelType > CT_FLOAT) {
+    if (!rla_valid_channel_type(m_rla.ColorChannelType)) {
         errorfmt("Illegal color channel type: {}", m_rla.ColorChannelType);
         return false;
     }
-    if (m_rla.MatteChannelType < 0 || m_rla.MatteChannelType > CT_FLOAT) {
+    if (!rla_valid_channel_type(m_rla.MatteChannelType)) {
         errorfmt("Illegal matte channel type: {}", m_rla.MatteChannelType);
         return false;
     }
-    if (m_rla.AuxChannelType < 0 || m_rla.AuxChannelType > CT_FLOAT) {
+    if (!rla_valid_channel_type(m_rla.AuxChannelType)) {
         errorfmt("Illegal auxiliary channel type: {}", m_rla.AuxChannelType);
         return false;
     }
@@ -308,6 +345,20 @@ RLAInput::seek_subimage(int subimage, int miplevel)
     m_spec.full_depth  = 1;
     m_spec.full_x      = m_rla.WindowLeft;
     m_spec.full_y      = m_spec.full_height - 1 - m_rla.WindowTop;
+
+    // Check validity of resolutions. The width and height are the difference
+    // between left and right (and top/down) coordinates, which are both
+    // int16_t, giving a maximum of 2^16-1 resolution in each direction. And
+    // the max number of channels is up to 3 color, up to 3 matte, and up to
+    // 256 auxiliary channels.
+    if (!check_open(m_spec, { 0, (1 << 16) - 1, 0, (1 << 16) - 1, 0, 1, 0,
+                              3 + 3 + 256 }))
+        return false;
+
+    // Check for uncompressed size that is wildly out of proportion to
+    // file size.
+    if (!check_compression_ratio(m_spec, ioproxy()->size()))
+        return false;
 
     // set channel formats and stride
     int z_channel = -1;
@@ -397,11 +448,6 @@ RLAInput::seek_subimage(int subimage, int miplevel)
 
     float gamma = Strutil::from_string<float>(m_rla.Gamma);
     if (gamma > 0.f) {
-        // Round gamma to the nearest hundredth to prevent stupid
-        // precision choices and make it easier for apps to make
-        // decisions based on known gamma values. For example, you want
-        // 2.2, not 2.19998.
-        gamma = roundf(100.0 * gamma) / 100.0f;
         set_colorspace_rec709_gamma(m_spec, gamma);
     }
 
@@ -475,23 +521,33 @@ RLAInput::close()
 
 
 size_t
-RLAInput::decode_rle_span(unsigned char* buf, int n, int stride,
-                          const char* encoded, size_t elen)
+RLAInput::decode_rle_span(span<unsigned char> buf, int n, int stride,
+                          cspan<char> encoded)
 {
-    size_t e = 0;
+    size_t e    = 0;               // position we're reading in encoded
+    size_t elen = encoded.size();  // Number of encoded bytes to decode
+    size_t b    = 0;               // postition we're writing in buf
     while (n > 0 && e < elen) {
-        signed char count = (signed char)encoded[e++];
+        int count = (signed char)encoded[e++];
         if (count >= 0) {
             // run count positive: value repeated count+1 times
-            for (int i = 0; i <= count && n && e < elen;
-                 ++i, buf += stride, --n)
-                *buf = encoded[e];
-            ++e;
+            ++count;
+            if (count > n)
+                break;  // asking for a count that will overrun the buffer
+            if (e + 1 > elen)
+                break;  // asking for a count will run out of encoded bytes
+            for (int i = 0; i < count; ++i, b += stride, --n)
+                buf[b] = encoded[e];
+            ++e;  // we consumed exactly one encoded byte
         } else {
             // run count negative: repeat bytes literally
             count = -count;  // make it positive
-            for (; count && n > 0 && e < elen; --count, buf += stride, --n)
-                *buf = encoded[e++];
+            if (count > n)
+                break;  // asking for a count that will overrun the buffer
+            if (e + count > elen)
+                break;  // asking for a count will run out of encoded bytes
+            for (int i = 0; i < count; ++i, b += stride, --n)
+                buf[b] = encoded[e++];
         }
     }
     if (n != 0) {
@@ -499,6 +555,23 @@ RLAInput::decode_rle_span(unsigned char* buf, int n, int stride,
         return 0;
     }
     return e;
+}
+
+
+
+// With mixed per-channel formats, channels are packed at arbitrary byte
+// offsets, so multi-byte values in the pixel buffer may be unaligned. Apply
+// f to each of n consecutive T values starting at p, via memcpy.
+template<typename T, typename FUNC>
+static void
+modify_values(unsigned char* p, int n, FUNC f)
+{
+    for (int i = 0; i < n; ++i, p += sizeof(T)) {
+        T v;
+        memcpy(&v, p, sizeof(T));
+        v = T(f(v));
+        memcpy(p, &v, sizeof(T));
+    }
 }
 
 
@@ -525,7 +598,7 @@ RLAInput::decode_channel_group(int first_channel, short num_channels,
         offset    = 0;
         pixelsize = m_spec.pixel_bytes(true);
         for (int i = 0; i < first_channel; ++i)
-            offset += m_spec.channelformats[i].size();
+            offset += m_spec.channelformat(i).size();
     }
 
     // Read the big-endian values into the buffer.
@@ -558,8 +631,8 @@ RLAInput::decode_channel_group(int first_channel, short num_channels,
                 return false;
             }
             for (int x = 0; x < m_spec.width; ++x)
-                *((float*)&m_buf[offset + c * chsize + x * pixelsize])
-                    = ((float*)&encoded[0])[x];
+                memcpy(&m_buf[offset + c * chsize + x * pixelsize],
+                       &encoded[x * sizeof(float)], sizeof(float));
             continue;
         }
 
@@ -568,14 +641,23 @@ RLAInput::decode_channel_group(int first_channel, short num_channels,
         // and strides to decode_rle_span.
         size_t eoffset = 0;
         for (int bytes = 0; bytes < chsize && length > 0; ++bytes) {
-            size_t e = decode_rle_span(&m_buf[offset + c * chsize + bytes],
+            size_t e = decode_rle_span(make_span(m_buf).subspan(
+                                           offset + c * chsize + bytes),
                                        m_spec.width, pixelsize,
-                                       &encoded[eoffset], length);
+                                       make_span(encoded).subspan(eoffset));
             if (!e)
                 return false;
             eoffset += e;
             length -= e;
         }
+    }
+
+    int bytes_per_chan = ceil2(std::max(int(num_bits), 8)) / 8;
+    if (size_t(offset + (m_spec.width - 1) * pixelsize
+               + num_channels * bytes_per_chan)
+        > m_buf.size()) {
+        errorfmt("Probably corrupt file (buffer overrun avoided)");
+        return false;  // Probably corrupt? Would have overrun
     }
 
     // If we're little endian, swap endianness in place for 2- and
@@ -586,15 +668,19 @@ RLAInput::decode_channel_group(int first_channel, short num_channels,
                 swap_endian((uint16_t*)&m_buf[0], num_channels * m_spec.width);
             else
                 for (int x = 0; x < m_spec.width; ++x)
-                    swap_endian((uint16_t*)&m_buf[offset + x * pixelsize],
-                                num_channels);
+                    modify_values<uint16_t>(&m_buf[offset + x * pixelsize],
+                                            num_channels, [](uint16_t v) {
+                                                return byteswap(v);
+                                            });
         } else if (chsize == 4 && chantype != TypeDesc::FLOAT) {
             if (num_channels == m_spec.nchannels)
                 swap_endian((uint32_t*)&m_buf[0], num_channels * m_spec.width);
             else
                 for (int x = 0; x < m_spec.width; ++x)
-                    swap_endian((uint32_t*)&m_buf[offset + x * pixelsize],
-                                num_channels);
+                    modify_values<uint32_t>(&m_buf[offset + x * pixelsize],
+                                            num_channels, [](uint32_t v) {
+                                                return byteswap(v);
+                                            });
         }
     }
 
@@ -604,21 +690,13 @@ RLAInput::decode_channel_group(int first_channel, short num_channels,
     // OIIO conventions.
     if (num_bits == 8 || num_bits == 16 || num_bits == 32) {
         // ok -- no rescaling needed
-    }
-    int bytes_per_chan = ceil2(std::max(int(num_bits), 8)) / 8;
-    if (size_t(offset + (m_spec.width - 1) * pixelsize
-               + num_channels * bytes_per_chan)
-        > m_buf.size()) {
-        errorfmt("Probably corrupt file (buffer overrun avoided)");
-        return false;  // Probably corrupt? Would have overrun
-    }
-    if (num_bits == 10) {
+    } else if (num_bits == 10) {
         // fast, common case -- use templated hard-code
-        for (int x = 0; x < m_spec.width; ++x) {
-            uint16_t* b = (uint16_t*)(&m_buf[offset + x * pixelsize]);
-            for (int c = 0; c < num_channels; ++c)
-                b[c] = bit_range_convert<10, 16>(b[c]);
-        }
+        for (int x = 0; x < m_spec.width; ++x)
+            modify_values<uint16_t>(&m_buf[offset + x * pixelsize],
+                                    num_channels, [](uint16_t v) {
+                                        return bit_range_convert<10, 16>(v);
+                                    });
     } else if (num_bits < 8) {
         // rare case, use slow code to make this clause short and simple
         for (int x = 0; x < m_spec.width; ++x) {
@@ -628,18 +706,20 @@ RLAInput::decode_channel_group(int first_channel, short num_channels,
         }
     } else if (num_bits > 8 && num_bits < 16) {
         // rare case, use slow code to make this clause short and simple
-        for (int x = 0; x < m_spec.width; ++x) {
-            uint16_t* b = (uint16_t*)&m_buf[offset + x * pixelsize];
-            for (int c = 0; c < num_channels; ++c)
-                b[c] = bit_range_convert(b[c], num_bits, 16);
-        }
+        for (int x = 0; x < m_spec.width; ++x)
+            modify_values<uint16_t>(&m_buf[offset + x * pixelsize],
+                                    num_channels, [=](uint16_t v) {
+                                        return bit_range_convert(v, num_bits,
+                                                                 16);
+                                    });
     } else if (num_bits > 16 && num_bits < 32) {
         // rare case, use slow code to make this clause short and simple
-        for (int x = 0; x < m_spec.width; ++x) {
-            uint32_t* b = (uint32_t*)&m_buf[offset + x * pixelsize];
-            for (int c = 0; c < num_channels; ++c)
-                b[c] = bit_range_convert(b[c], num_bits, 32);
-        }
+        for (int x = 0; x < m_spec.width; ++x)
+            modify_values<uint32_t>(&m_buf[offset + x * pixelsize],
+                                    num_channels, [=](uint32_t v) {
+                                        return bit_range_convert(v, num_bits,
+                                                                 32);
+                                    });
     }
     return true;
 }
@@ -658,7 +738,19 @@ RLAInput::read_native_scanline(int subimage, int miplevel, int y, int /*z*/,
     y = m_spec.height - (y - m_spec.y) - 1;
 
     // Seek to scanline start, based on the scanline offset table
-    ioseek(m_sot[y]);
+    if (y < 0 || y >= m_spec.height) {
+        // Invalid scanline
+        return false;
+    }
+    // The table has one entry per scanline of the active window, but the
+    // spec height is halved for field-rendered images, so the two sizes
+    // legitimately differ -- bounds check rather than assume they match.
+    if (size_t(y) >= m_sot.size()) {
+        errorfmt("Scanline {} has no offset table entry. Corrupted file?", y);
+        return false;
+    }
+    if (!ioseek(m_sot[y]))
+        return false;
 
     // Now decode and interleave the channels.
     // The channels are non-interleaved (i.e. rrrrrgggggbbbbb...).
@@ -717,17 +809,15 @@ RLAInput::get_channel_typedesc(short chan_type, short chan_bits)
             case 2: return TypeDesc::UINT16;
             case 3:
             case 4: return TypeDesc::UINT32;
-            default: OIIO_ASSERT(!"Invalid colour channel type");
+            default: return TypeUnknown;
             }
         } else
             return TypeDesc::UINT8;
     case CT_WORD: return TypeDesc::UINT16;
     case CT_DWORD: return TypeDesc::UINT32;
     case CT_FLOAT: return TypeDesc::FLOAT;
-    default: OIIO_ASSERT(!"Invalid colour channel type");
+    default: return TypeUnknown;
     }
-    // shut up compiler
-    return TypeDesc::UINT8;
 }
 
 OIIO_PLUGIN_NAMESPACE_END

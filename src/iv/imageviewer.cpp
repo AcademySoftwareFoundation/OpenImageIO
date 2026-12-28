@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause and Apache-2.0
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #ifndef _WIN32
@@ -19,6 +20,7 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QKeyEvent>
 #include <QLabel>
@@ -28,9 +30,12 @@
 #include <QProgressBar>
 #include <QResizeEvent>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStatusBar>
+#include <QTextEdit>
 #include <QTimer>
+#include <QVBoxLayout>
 
 #if OIIO_QT_MAJOR < 6
 #    include <QDesktopWidget>
@@ -39,6 +44,7 @@
 #include <OpenImageIO/color.h>
 #include <OpenImageIO/dassert.h>
 #include <OpenImageIO/filesystem.h>
+#include <OpenImageIO/imagebufalgo.h>
 #include <OpenImageIO/imagecache.h>
 #include <OpenImageIO/strutil.h>
 #include <OpenImageIO/sysutil.h>
@@ -46,18 +52,6 @@
 
 
 #include "ivutils.h"
-
-
-namespace {
-
-inline bool
-IsSpecSrgb(const ImageSpec& spec)
-{
-    return Strutil::iequals(spec.get_string_attribute("oiio:ColorSpace"),
-                            "sRGB");
-}
-
-}  // namespace
 
 
 // clang-format off
@@ -168,6 +162,9 @@ ImageViewer::ImageViewer(bool use_ocio, const std::string& image_color_space,
 
 ImageViewer::~ImageViewer()
 {
+    // Wait for a still-running FLIP diff; it only touches local copies.
+    if (m_flip_thread.joinable())
+        m_flip_thread.join();
     for (auto i : m_images)
         delete i;
 }
@@ -402,6 +399,9 @@ ImageViewer::createActions()
     aboutAct = new QAction(tr("&About"), this);
     connect(aboutAct, SIGNAL(triggered()), this, SLOT(about()));
 
+    formatsAct = new QAction(tr("Image &Formats..."), this);
+    connect(formatsAct, SIGNAL(triggered()), this, SLOT(showImageFormats()));
+
     prevImageAct = new QAction(tr("Previous Image"), this);
     prevImageAct->setShortcut(tr("PgUp"));
     //    prevImageAct->setEnabled(true);
@@ -416,6 +416,43 @@ ImageViewer::createActions()
     toggleImageAct->setShortcut(tr("T"));
     //    toggleImageAct->setEnabled(true);
     connect(toggleImageAct, SIGNAL(triggered()), this, SLOT(toggleImage()));
+
+    comparisonAct = new QAction(tr("Wipe comparison"), this);
+    comparisonAct->setCheckable(true);
+    comparisonAct->setShortcut(tr("W"));
+    connect(comparisonAct, &QAction::toggled, this,
+            &ImageViewer::toggleComparison);
+
+    // Difference view submenu (issue #4711): a plain difference view of the
+    // two images, kept separate from the wipe comparison (#5480).
+    differenceMenu   = new QMenu(tr("&Difference"), this);
+    auto* diffGroup  = new QActionGroup(this);
+    differenceOffAct = new QAction(tr("&Off"), this);
+    differenceOffAct->setCheckable(true);
+    differenceOffAct->setChecked(true);
+    differenceAbsDiffAct = new QAction(tr("&Absolute difference"), this);
+    differenceAbsDiffAct->setCheckable(true);
+    differenceFlipDiffAct = new QAction(tr("&FLIP perceptual difference"),
+                                        this);
+    differenceFlipDiffAct->setCheckable(true);
+    diffGroup->addAction(differenceOffAct);
+    diffGroup->addAction(differenceAbsDiffAct);
+    diffGroup->addAction(differenceFlipDiffAct);
+    connect(differenceOffAct, &QAction::toggled, this,
+            &ImageViewer::differenceModeChanged);
+    connect(differenceAbsDiffAct, &QAction::toggled, this,
+            &ImageViewer::differenceModeChanged);
+    connect(differenceFlipDiffAct, &QAction::toggled, this,
+            &ImageViewer::differenceModeChanged);
+    differenceCycleAct = new QAction(tr("Cycle difference view"), this);
+    differenceCycleAct->setShortcut(tr("D"));
+    connect(differenceCycleAct, &QAction::triggered, this,
+            &ImageViewer::cycleDifference);
+    flipColormapAct = new QAction(tr("Color&map FLIP error map"), this);
+    flipColormapAct->setCheckable(true);
+    flipColormapAct->setChecked(true);
+    connect(flipColormapAct, &QAction::toggled, this,
+            &ImageViewer::flipColormapToggled);
 
     toggleWindowGuidesAct
         = new QAction(tr("Show display and data window borders"), this);
@@ -520,6 +557,22 @@ ImageViewer::createActions()
     closeupAvgPixelsBox->setToolTip(closeupAvgPixelsTooltip);
     closeupAvgPixelsLabel->setToolTip(closeupAvgPixelsTooltip);
 
+
+    rotateLeftAct = new QAction(tr("&Rotate Left"), this);
+    rotateLeftAct->setShortcut(tr("Ctrl+Shift+L"));
+    connect(rotateLeftAct, SIGNAL(triggered()), this, SLOT(rotateLeft()));
+
+    rotateRightAct = new QAction(tr("&Rotate Right"), this);
+    rotateRightAct->setShortcut(tr("Ctrl+Shift+R"));
+    connect(rotateRightAct, SIGNAL(triggered()), this, SLOT(rotateRight()));
+
+    flipHorizontalAct = new QAction(tr("&Flip Horizontal"), this);
+    connect(flipHorizontalAct, SIGNAL(triggered()), this,
+            SLOT(flipHorizontal()));
+
+    flipVerticalAct = new QAction(tr("&Flip Vertical"), this);
+    connect(flipVerticalAct, SIGNAL(triggered()), this, SLOT(flipVertical()));
+
     // Connect signals to ensure closeupAvgPixelsBox value is always <= closeupPixelsBox value
     connect(closeupPixelsBox, QOverload<int>::of(&QSpinBox::valueChanged),
             [this](int value) {
@@ -552,9 +605,11 @@ ImageViewer::createOCIOMenus(QMenu* parent)
         for (int i = 0; i < config.getNumColorSpaces(); i++) {
             const char* colorSpaceName = config.getColorSpaceNameByIndex(i);
 
-            if (colorSpaceName && *colorSpaceName) {
-                // If no color space provided via command line parameters, select the top color space in the list.
-                if (m_ocioColourSpace == "" && i == 0) {
+            if (colorSpaceName && *colorSpaceName
+                && config.isColorSpaceActive(colorSpaceName)) {
+                // If no color space provided via command line parameters,
+                // select the top active color space in the list.
+                if (m_ocioColourSpace == "") {
                     m_ocioColourSpace = colorSpaceName;
                 }
 
@@ -751,6 +806,15 @@ ImageViewer::createMenus()
     viewMenu->addAction(prevImageAct);
     viewMenu->addAction(nextImageAct);
     viewMenu->addAction(toggleImageAct);
+    viewMenu->addAction(comparisonAct);
+    differenceMenu->addAction(differenceOffAct);
+    differenceMenu->addAction(differenceAbsDiffAct);
+    differenceMenu->addAction(differenceFlipDiffAct);
+    differenceMenu->addSeparator();
+    differenceMenu->addAction(flipColormapAct);
+    differenceMenu->addSeparator();
+    differenceMenu->addAction(differenceCycleAct);
+    viewMenu->addMenu(differenceMenu);
     viewMenu->addAction(toggleWindowGuidesAct);
     viewMenu->addSeparator();
     viewMenu->addAction(zoomInAct);
@@ -780,6 +844,11 @@ ImageViewer::createMenus()
     toolsMenu->addAction(toggleAreaSampleAct);
     toolsMenu->addMenu(slideMenu);
     toolsMenu->addMenu(sortMenu);
+    toolsMenu->addSeparator();
+    toolsMenu->addAction(rotateLeftAct);
+    toolsMenu->addAction(rotateRightAct);
+    toolsMenu->addAction(flipHorizontalAct);
+    toolsMenu->addAction(flipVerticalAct);
 
     // Menus, toolbars, & status
     // Annotate
@@ -791,6 +860,8 @@ ImageViewer::createMenus()
     menuBar()->addMenu(toolsMenu);
 
     helpMenu = new QMenu(tr("&Help"), this);
+    helpMenu->addAction(formatsAct);
+    helpMenu->addSeparator();
     helpMenu->addAction(aboutAct);
     menuBar()->addMenu(helpMenu);
     // Bring up user's guide
@@ -833,7 +904,6 @@ ImageViewer::createStatusBar()
     mouseModeComboBox = new QComboBox;
     mouseModeComboBox->addItem(tr("Zoom"));
     mouseModeComboBox->addItem(tr("Pan"));
-    mouseModeComboBox->addItem(tr("Wipe"));
     mouseModeComboBox->addItem(tr("Select"));
     mouseModeComboBox->addItem(tr("Annotate"));
     // Note: the order of the above MUST match the order of enum MouseMode
@@ -1024,13 +1094,24 @@ ImageViewer::add_image(const std::string& filename)
     if (filename.empty())
         return;
     IvImage* newimage = nullptr;
+    ImageSpec config;
+    bool have_config = false;
     if (rawcolor()) {
-        ImageSpec config;
         config.attribute("oiio:RawColor", 1);
-        newimage = new IvImage(filename, &config);
-    } else {
-        newimage = new IvImage(filename);
+        have_config = true;
     }
+    if (tolerate_missing_pixels()) {
+        // Ask readers that support it (OpenEXR) to fill unreadable
+        // scanlines or tiles of a partially-written file with black
+        // instead of failing the read. Readers without that support
+        // ignore the option.
+        config.attribute("oiio:missingcolor", "0");
+        have_config = true;
+    }
+    if (have_config)
+        newimage = new IvImage(filename, &config);
+    else
+        newimage = new IvImage(filename);
     newimage->gamma(m_default_gamma);
     m_images.push_back(newimage);
     addRecentFile(filename);
@@ -1053,6 +1134,7 @@ ImageViewer::add_image(const std::string& filename)
         displayCurrentImage();
         fitWindowToImage(true, true);
     }
+    updateActions();
 }
 
 
@@ -1084,13 +1166,31 @@ ImageViewer::saveWindowAs()
     IvImage* img = cur();
     if (!img)
         return;
+    ROI roi;
+    glwin->get_visible_image_roi(roi);
+    if (!roi.defined() || roi.width() <= 0 || roi.height() <= 0) {
+        // TODO: May not be visible. This should be replaced with a GUI dialog.
+        OIIO::print(stderr,
+                    "Save failed: no pixels of the image are visible\n");
+        return;
+    }
     QString name;
     name = QFileDialog::getSaveFileName(this, tr("Save Window"),
                                         QString(img->uname().c_str()));
     if (name.isEmpty())
         return;
-    img->write(name.toStdString(), TypeUnknown, "", image_progress_callback,
-               this);
+    ImageBuf cropped;
+    if (!ImageBufAlgo::cut(cropped, *img, roi)) {
+        // TODO: May not be visible. This should be replaced with a GUI dialog.
+        OIIO::print(stderr, "Crop failed: {}\n", cropped.geterror());
+        return;
+    }
+    bool ok = cropped.write(name.toStdString(), TypeUnknown, "",
+                            image_progress_callback, this);
+    if (!ok) {
+        // TODO: May not be visible. This should be replaced with a GUI dialog.
+        OIIO::print(stderr, "Save failed: {}\n", cropped.geterror());
+    }
 }
 
 
@@ -1153,7 +1253,38 @@ ImageViewer::updateStatusBar()
     message = Strutil::fmt::format("({}/{}) : ", m_current_image + 1,
                                    (int)m_images.size());
     message += cur()->shortinfo();
+    if (cur()->partially_loaded()) {
+        message += "  [partially readable file: ";
+        message += cur()->partial_error();
+        message += "]";
+    }
     statusImgInfo->setText(message.c_str());
+    if (m_comparison_image) {
+        std::string first_name  = Filesystem::filename(cur()->name());
+        std::string second_name = Filesystem::filename(
+            m_comparison_image->name());
+        if (first_name == second_name) {
+            first_name  = cur()->name();
+            second_name = m_comparison_image->name();
+        }
+        if (m_diff_mode == DiffMode::AbsDiff)
+            message += Strutil::format("  |  absdiff: {} vs {}", first_name,
+                                       second_name);
+        else if (m_diff_mode == DiffMode::FlipDiff)
+            message += Strutil::format("  |  FLIP diff: {} vs {}", first_name,
+                                       second_name);
+        else {
+            const char* first_side  = glwin->wipe_horizontal() ? "top" : "left";
+            const char* second_side = glwin->wipe_horizontal() ? "bottom"
+                                                               : "right";
+            message += Strutil::format("  |  {}: {}  {}: {}  (inspecting {})",
+                                       first_side, first_name, second_side,
+                                       second_name, first_side);
+        }
+        if (m_flip_computing.load())
+            message += "  |  Computing FLIP difference...";
+        statusImgInfo->setText(message.c_str());
+    }
 
     message.clear();
     switch (m_color_mode) {
@@ -1207,12 +1338,8 @@ ImageViewer::updateStatusBar()
 
 
 bool
-ImageViewer::loadCurrentImage(int subimage, int miplevel)
+ImageViewer::loadImage(IvImage* img, int subimage, int miplevel)
 {
-    if (m_current_image < 0 || m_current_image >= (int)m_images.size()) {
-        m_current_image = 0;
-    }
-    IvImage* img = cur();
     if (img) {
         // We need the spec available to compare the image format with
         // opengl's capabilities.
@@ -1242,7 +1369,8 @@ ImageViewer::loadCurrentImage(int subimage, int miplevel)
                 //std::cerr << "Loading HALF-FLOAT as FLOAT\n";
                 read_format = TypeDesc::FLOAT;
             }
-            if (IsSpecSrgb(image_spec) && !glwin->is_srgb_capable()) {
+            if (is_colorspace_srgb(image_spec, false)
+                && !glwin->is_srgb_capable()) {
                 // If the image is in sRGB, but OpenGL can't load sRGB textures then
                 // we'll need to do the transformation on the CPU after loading the
                 // image. We (so far) can only do this with UINT8 images, so make
@@ -1257,7 +1385,8 @@ ImageViewer::loadCurrentImage(int subimage, int miplevel)
             read_format      = TypeDesc::UINT8;
             allow_transforms = true;
 
-            if (IsSpecSrgb(image_spec) && !glwin->is_srgb_capable())
+            if (is_colorspace_srgb(image_spec, false)
+                && !glwin->is_srgb_capable())
                 srgb_transform = true;
         }
 
@@ -1296,6 +1425,17 @@ ImageViewer::loadCurrentImage(int subimage, int miplevel)
 
 
 
+bool
+ImageViewer::loadCurrentImage(int subimage, int miplevel)
+{
+    if (m_current_image < 0 || m_current_image >= (int)m_images.size()) {
+        m_current_image = 0;
+    }
+    return loadImage(cur(), subimage, miplevel);
+}
+
+
+
 void
 ImageViewer::displayCurrentImage(bool update)
 {
@@ -1303,6 +1443,11 @@ ImageViewer::displayCurrentImage(bool update)
         m_current_image = 0;
     IvImage* img = cur();
     if (img) {
+        if (m_comparison_image == img && m_images.size() > 1) {
+            int previous       = (m_current_image + (int)m_images.size() - 1)
+                                 % (int)m_images.size();
+            m_comparison_image = m_images[previous];
+        }
         if (!img->image_valid()) {
             bool load_result = false;
 
@@ -1316,6 +1461,25 @@ ImageViewer::displayCurrentImage(bool update)
             if (load_result) {
                 update = true;
             } else {
+                return;
+            }
+        }
+        if (m_comparison_image && m_comparison_image != img
+            && !m_comparison_image->image_valid()) {
+            if (!loadImage(m_comparison_image,
+                           std::max(0, m_comparison_image->subimage()),
+                           std::max(0, m_comparison_image->miplevel()))) {
+                m_comparison_image = nullptr;
+                m_diff_mode        = DiffMode::Off;
+                m_flip_key.clear();
+                QSignalBlocker blocker(comparisonAct);
+                comparisonAct->setChecked(false);
+                syncDifferenceActions();
+                glwin->set_diff_mode(DiffMode::Off);
+                glwin->clear_flipdiff_map();
+                glwin->reset_wipe();
+                glwin->update();
+                updateActions();
                 return;
             }
         }
@@ -1337,6 +1501,10 @@ ImageViewer::displayCurrentImage(bool update)
     updateStatusBar();
     if (infoWindow)
         infoWindow->update(img);
+
+    // Recompute the FLIP error map if the displayed pair changed.
+    if (m_comparison_image && m_diff_mode == DiffMode::FlipDiff)
+        computeFlipDiff();
 
     //    printAct->setEnabled(true);
     //    fitImageToWindowAct->setEnabled(true);
@@ -1378,6 +1546,9 @@ ImageViewer::current_image(int newimage)
     if (m_images.empty() || newimage < 0 || newimage >= (int)m_images.size())
         m_current_image = 0;
     if (m_current_image != newimage) {
+        IvImage* old_image = cur();
+        if (m_comparison_image && old_image)
+            m_comparison_image = old_image;
         m_last_image    = (m_current_image >= 0) ? m_current_image : newimage;
         m_current_image = newimage;
         displayCurrentImage();
@@ -1421,7 +1592,251 @@ ImageViewer::nextImage()
 void
 ImageViewer::toggleImage()
 {
-    current_image(m_last_image);
+    if (m_comparison_image) {
+        auto found = std::find(m_images.begin(), m_images.end(),
+                               m_comparison_image);
+        if (found != m_images.end())
+            current_image(int(found - m_images.begin()));
+    } else {
+        current_image(m_last_image);
+    }
+}
+
+void
+ImageViewer::toggleComparison(bool enabled)
+{
+    if (enabled) {
+        if (!glwin->is_glsl_capable() || m_images.size() < 2 || !cur()) {
+            // FIXME: Output to stderr is not ideal. This should be a dialog box.
+            std::cerr << "iv: wipe comparison needs GLSL and at least two "
+                         "images\n";
+            QSignalBlocker blocker(comparisonAct);
+            comparisonAct->setChecked(false);
+            return;
+        }
+        // The wipe and the difference view are mutually exclusive; enabling
+        // the wipe turns the difference view off.
+        m_diff_mode = DiffMode::Off;
+        syncDifferenceActions();
+        m_comparison_image = pickComparisonImage();
+        glwin->set_diff_mode(DiffMode::Off);
+        glwin->clear_flipdiff_map();
+        glwin->reset_wipe();
+        displayCurrentImage();
+    } else {
+        m_comparison_image = nullptr;
+        m_flip_key.clear();
+        glwin->clear_flipdiff_map();
+        if (comparisonAct && comparisonAct->isChecked()) {
+            QSignalBlocker blocker(comparisonAct);
+            comparisonAct->setChecked(false);
+        }
+        displayCurrentImage();
+    }
+}
+
+
+
+void
+ImageViewer::startComparison(DiffMode mode)
+{
+    if (m_images.size() < 2) {
+        // FIXME: Output to stderr is not ideal. This should be a dialog box.
+        std::cerr << "iv: --compare needs at least two images\n";
+        return;
+    }
+    if (!glwin->is_glsl_capable()) {
+        // FIXME: Output to stderr is not ideal. This should be a dialog box.
+        std::cerr << "iv: comparison modes require GLSL, ignoring --compare\n";
+        return;
+    }
+    if (mode == DiffMode::Off)
+        comparisonAct->setChecked(true);  // triggers toggleComparison(true)
+    else
+        setDiffMode(mode);
+}
+
+
+
+void
+ImageViewer::setDiffMode(DiffMode mode)
+{
+    if (mode == m_diff_mode && (mode == DiffMode::Off || m_comparison_image))
+        return;
+    if (mode != DiffMode::Off) {
+        if (!glwin->is_glsl_capable() || m_images.size() < 2 || !cur()) {
+            // FIXME: Output to stderr is not ideal. This should be a dialog box.
+            std::cerr << "iv: difference view needs GLSL and at least two "
+                         "images\n";
+            syncDifferenceActions();  // snap the radio back to the real state
+            return;
+        }
+        // The wipe and the difference view are mutually exclusive; enabling
+        // the difference view turns the wipe off.
+        if (comparisonAct && comparisonAct->isChecked()) {
+            QSignalBlocker blocker(comparisonAct);
+            comparisonAct->setChecked(false);
+        }
+    }
+    m_diff_mode = mode;
+    syncDifferenceActions();
+    glwin->set_diff_mode(mode);
+    if (mode == DiffMode::Off) {
+        // Leaving the difference view: no wipe is active (mutual exclusion),
+        // so the pair goes away and the plain image returns.
+        m_comparison_image = nullptr;
+        m_flip_key.clear();
+        glwin->clear_flipdiff_map();
+    } else {
+        m_comparison_image = pickComparisonImage();
+        m_flip_key.clear();
+        glwin->clear_flipdiff_map();
+    }
+    displayCurrentImage();
+}
+
+
+
+void
+ImageViewer::syncDifferenceActions()
+{
+    if (!differenceOffAct)
+        return;
+    QSignalBlocker b1(differenceOffAct);
+    QSignalBlocker b2(differenceAbsDiffAct);
+    QSignalBlocker b3(differenceFlipDiffAct);
+    differenceOffAct->setChecked(m_diff_mode == DiffMode::Off);
+    differenceAbsDiffAct->setChecked(m_diff_mode == DiffMode::AbsDiff);
+    differenceFlipDiffAct->setChecked(m_diff_mode == DiffMode::FlipDiff);
+}
+
+
+
+IvImage*
+ImageViewer::pickComparisonImage() const
+{
+    // Compare against the image viewed most recently before this one (the
+    // same pairing the wipe uses); fall back to the previous image in the
+    // list. Callers guarantee at least two images and a current image.
+    int index = m_last_image;
+    if (index < 0 || index >= (int)m_images.size() || index == m_current_image)
+        index = (m_current_image + (int)m_images.size() - 1)
+                % (int)m_images.size();
+    return m_images[index];
+}
+
+
+
+void
+ImageViewer::differenceModeChanged()
+{
+    // Derive the new mode from whichever action is now checked.
+    DiffMode mode = DiffMode::Off;
+    if (differenceAbsDiffAct->isChecked())
+        mode = DiffMode::AbsDiff;
+    else if (differenceFlipDiffAct->isChecked())
+        mode = DiffMode::FlipDiff;
+    if (mode != m_diff_mode)
+        setDiffMode(mode);
+}
+
+
+
+void
+ImageViewer::cycleDifference()
+{
+    DiffMode mode = DiffMode::Off;
+    if (m_diff_mode == DiffMode::Off)
+        mode = DiffMode::AbsDiff;
+    else if (m_diff_mode == DiffMode::AbsDiff)
+        mode = DiffMode::FlipDiff;
+    setDiffMode(mode);
+}
+
+
+
+void
+ImageViewer::flipColormapToggled(bool checked)
+{
+    m_flip_colormap = checked;
+    if (m_comparison_image && m_diff_mode == DiffMode::FlipDiff) {
+        glwin->clear_flipdiff_map();
+        glwin->QWidget::update();
+        computeFlipDiff();
+    }
+}
+
+
+
+void
+ImageViewer::computeFlipDiff()
+{
+    if (!m_comparison_image || m_diff_mode != DiffMode::FlipDiff)
+        return;
+    IvImage* img = cur();
+    if (!img || !img->image_valid() || !m_comparison_image->image_valid())
+        return;
+
+    // Signature of the inputs, to skip redundant recomputes.
+    auto key = Strutil::format("{}|{}|{}|{}|{}", img->name(),
+                               m_comparison_image->name(), img->subimage(),
+                               img->miplevel(), m_flip_colormap);
+    if (m_flip_computing.load()) {
+        m_flip_pending = true;  // worker running; it will be re-kicked
+        return;
+    }
+    if (key == m_flip_key)
+        return;
+    m_flip_key = key;
+
+    // ImageBuf copies are cheap (they share the underlying buffer), so
+    // it's safe to hand these to the worker thread.
+    ImageBuf a(*img);
+    ImageBuf b(*m_comparison_image);
+    bool colormap = m_flip_colormap;
+    // Re-assigning a joinable std::thread would terminate(), so join the
+    // finished worker first (m_flip_computing == false implies it has
+    // delivered its result and is on its way out).
+    if (m_flip_thread.joinable())
+        m_flip_thread.join();
+    m_flip_computing.store(true);
+    // FLIP can take a while on large images; make it obvious that
+    // something is happening. The indicator goes through
+    // updateStatusBar() rather than QStatusBar::showMessage(), whose
+    // temporary label overprints the permanent status labels.
+    QApplication::setOverrideCursor(Qt::BusyCursor);
+    updateStatusBar();
+    m_flip_thread = std::thread([this, a, b, colormap]() {
+        ImageBuf err = ImageBufAlgo::FLIP_diff(a, b);
+        // FIXME: Output to stderr is not ideal. This should be a dialog box.
+        if (err.has_error())
+            OIIO::print(stderr, "iv: FLIP difference failed: {}\n",
+                        err.geterror());
+        if (colormap && err.initialized())
+            err = ImageBufAlgo::color_map(err, 0, "inferno");
+        // Deliver on the GUI thread.
+        QMetaObject::invokeMethod(
+            this, [this, err]() { flipDiffDone(err); }, Qt::QueuedConnection);
+    });
+}
+
+
+
+void
+ImageViewer::flipDiffDone(ImageBuf errmap)
+{
+    m_flip_computing.store(false);
+    if (QApplication::overrideCursor())
+        QApplication::restoreOverrideCursor();
+    if (errmap.initialized() && m_diff_mode == DiffMode::FlipDiff
+        && m_comparison_image)
+        glwin->set_flipdiff_map(errmap);
+    // IvGL::update only refreshes textures, not a repaint.
+    glwin->QWidget::update();
+    if (m_flip_pending.exchange(false))
+        computeFlipDiff();
+    else
+        updateStatusBar();
 }
 
 
@@ -1443,7 +1858,7 @@ ImageViewer::exposureMinusOneTenthStop()
     img->exposure(img->exposure() - 0.1);
     if (!glwin->is_glsl_capable()) {
         bool srgb_transform = (!glwin->is_srgb_capable()
-                               && IsSpecSrgb(img->spec()));
+                               && is_colorspace_srgb(img->spec(), false));
         img->pixel_transform(srgb_transform, (int)current_color_mode(),
                              current_channel());
         displayCurrentImage();
@@ -1462,7 +1877,7 @@ ImageViewer::exposureMinusOneHalfStop()
     img->exposure(img->exposure() - 0.5);
     if (!glwin->is_glsl_capable()) {
         bool srgb_transform = (!glwin->is_srgb_capable()
-                               && IsSpecSrgb(img->spec()));
+                               && is_colorspace_srgb(img->spec(), false));
         img->pixel_transform(srgb_transform, (int)current_color_mode(),
                              current_channel());
         displayCurrentImage();
@@ -1481,7 +1896,7 @@ ImageViewer::exposurePlusOneTenthStop()
     img->exposure(img->exposure() + 0.1);
     if (!glwin->is_glsl_capable()) {
         bool srgb_transform = (!glwin->is_srgb_capable()
-                               && IsSpecSrgb(img->spec()));
+                               && is_colorspace_srgb(img->spec(), false));
         img->pixel_transform(srgb_transform, (int)current_color_mode(),
                              current_channel());
         displayCurrentImage();
@@ -1500,7 +1915,7 @@ ImageViewer::exposurePlusOneHalfStop()
     img->exposure(img->exposure() + 0.5);
     if (!glwin->is_glsl_capable()) {
         bool srgb_transform = (!glwin->is_srgb_capable()
-                               && IsSpecSrgb(img->spec()));
+                               && is_colorspace_srgb(img->spec(), false));
         img->pixel_transform(srgb_transform, (int)current_color_mode(),
                              current_channel());
         displayCurrentImage();
@@ -1520,7 +1935,7 @@ ImageViewer::gammaMinus()
     img->gamma(img->gamma() - 0.05);
     if (!glwin->is_glsl_capable()) {
         bool srgb_transform = (!glwin->is_srgb_capable()
-                               && IsSpecSrgb(img->spec()));
+                               && is_colorspace_srgb(img->spec(), false));
         img->pixel_transform(srgb_transform, (int)current_color_mode(),
                              current_channel());
         displayCurrentImage();
@@ -1539,7 +1954,7 @@ ImageViewer::gammaPlus()
     img->gamma(img->gamma() + 0.05);
     if (!glwin->is_glsl_capable()) {
         bool srgb_transform = (!glwin->is_srgb_capable()
-                               && IsSpecSrgb(img->spec()));
+                               && is_colorspace_srgb(img->spec(), false));
         img->pixel_transform(srgb_transform, (int)current_color_mode(),
                              current_channel());
         displayCurrentImage();
@@ -1572,7 +1987,8 @@ ImageViewer::viewChannel(int c, COLOR_MODE colormode)
             IvImage* img = cur();
             if (img) {
                 bool srgb_transform = (!glwin->is_srgb_capable()
-                                       && IsSpecSrgb(img->spec()));
+                                       && is_colorspace_srgb(img->spec(),
+                                                             false));
                 img->pixel_transform(srgb_transform, (int)colormode, c);
             }
         } else {
@@ -1722,7 +2138,7 @@ DateTime_to_time_t(string_view datetime, time_t& timet)
         return false;
     // print("{}:{}:{} {}:{}:{}\n", year, month, day, hour, min, sec);
     struct tm tmtime;
-    time_t now;
+    time_t now = time(nullptr);
     Sysutil::get_local_time(&now, &tmtime);  // fill in defaults
     tmtime.tm_sec  = sec;
     tmtime.tm_min  = min;
@@ -2008,6 +2424,10 @@ ImageViewer::keyPressEvent(QKeyEvent* event)
     case Qt::Key_Down:
     case Qt::Key_PageDown: nextImage(); return;  //break;
     case Qt::Key_Escape:
+        if (m_comparison_image) {
+            toggleComparison(false);
+            return;
+        }
         if (m_fullscreen)
             fullScreenToggle();
         return;
@@ -2190,8 +2610,8 @@ ImageViewer::fitWindowToImage(bool zoomok, bool minsize)
     // (or we failed to open it).
     if (!img || !img->image_valid())
         return;
-        // FIXME -- figure out a way to make it exactly right, even for the
-        // main window border, etc.
+    // FIXME -- figure out a way to make it exactly right, even for the
+    // main window border, etc.
 #ifdef __APPLE__
     int extraw = 0;  //12; // width() - minimumWidth();
     int extrah = statusBar()->height()
@@ -2300,6 +2720,48 @@ ImageViewer::fullScreenToggle()
 
 
 
+static std::string
+format_list(OIIO::string_view attr)
+{
+    auto formats = OIIO::Strutil::splitsv(OIIO::get_string_attribute(attr),
+                                          ",");
+    std::sort(formats.begin(), formats.end());
+    return OIIO::Strutil::join(formats, ", ");
+}
+
+
+
+void
+ImageViewer::showImageFormats()
+{
+    QString text;
+    text += tr("Input formats:\n");
+    text += QString::fromStdString(format_list("input_format_list"));
+    text += "\n\n";
+    text += tr("Output formats:\n");
+    text += QString::fromStdString(format_list("output_format_list"));
+    text += "\n\n";
+    text += tr("Extensions by format:\n");
+    text += QString::fromStdString(
+        std::string(OIIO::get_string_attribute("extension_list")));
+    text += "\n";
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Supported Image Formats"));
+    auto* layout   = new QVBoxLayout(&dialog);
+    auto* textedit = new QTextEdit(&dialog);
+    textedit->setReadOnly(true);
+    textedit->setPlainText(text);
+    layout->addWidget(textedit);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.resize(640, 480);
+    dialog.exec();
+}
+
+
+
 void
 ImageViewer::about()
 {
@@ -2317,6 +2779,25 @@ ImageViewer::updateActions()
     //    zoomInAct->setEnabled(!fitImageToWindowAct->isChecked());
     //    zoomOutAct->setEnabled(!fitImageToWindowAct->isChecked());
     //    normalSizeAct->setEnabled(!fitImageToWindowAct->isChecked());
+    const bool can_compare = m_images.size() >= 2 && glwin->is_glsl_capable();
+    if (comparisonAct) {
+        comparisonAct->setEnabled(can_compare);
+        QSignalBlocker blocker(comparisonAct);
+        comparisonAct->setChecked(can_compare && m_comparison_image
+                                  && m_diff_mode == DiffMode::Off);
+    }
+    if (differenceMenu)
+        differenceMenu->setEnabled(can_compare);
+    if (!can_compare && m_comparison_image) {
+        m_comparison_image = nullptr;
+        m_diff_mode        = DiffMode::Off;
+        m_flip_key.clear();
+        glwin->set_diff_mode(DiffMode::Off);
+        glwin->clear_flipdiff_map();
+        syncDifferenceActions();
+        glwin->reset_wipe();
+        glwin->update();
+    }
 }
 
 
@@ -2327,7 +2808,7 @@ calc_subimage_from_zoom(const IvImage* img, int& subimage, float& zoom,
 {
     int rel_subimage = std::trunc(std::log2(1.0f / zoom));
     subimage         = clamp<int>(img->subimage() + rel_subimage, 0,
-                          img->nsubimages() - 1);
+                                  img->nsubimages() - 1);
     if (!(img->subimage() == 0 && zoom > 1)
         && !(img->subimage() == img->nsubimages() - 1 && zoom < 1)) {
         float pow_zoom = powf(2.0f, (float)rel_subimage);
@@ -2367,7 +2848,7 @@ ImageViewer::view(float xcenter, float ycenter, float newzoom, bool smooth,
         }
     }
 
-    if (img->auto_subimage()) {
+    if (img->auto_subimage() && !m_comparison_image) {
         int subimage = 0;
         calc_subimage_from_zoom(img, subimage, m_zoom, xcenter, ycenter);
         if (subimage != img->subimage()) {
@@ -2454,4 +2935,83 @@ bool
 ImageViewer::areaSampleMode() const
 {
     return m_areaSampleMode;
+}
+
+
+void
+ImageViewer::rotateLeft()
+{
+    IvImage* img = cur();
+    if (!img)
+        return;
+
+    ImageSpec* spec = curspecmod();
+
+    int curr_orientation = spec->get_int_attribute("Orientation", 1);
+
+    if (curr_orientation >= 1 && curr_orientation <= 8) {
+        static int next_orientation[] = { 0, 8, 5, 6, 7, 4, 1, 2, 3 };
+        curr_orientation              = next_orientation[curr_orientation];
+        spec->attribute("Orientation", curr_orientation);
+    }
+    displayCurrentImage();
+}
+
+
+void
+ImageViewer::rotateRight()
+{
+    IvImage* img = cur();
+    if (!img)
+        return;
+
+    ImageSpec* spec      = curspecmod();
+    int curr_orientation = spec->get_int_attribute("Orientation", 1);
+
+    if (curr_orientation >= 1 && curr_orientation <= 8) {
+        static int next_orientation[] = { 0, 6, 7, 8, 5, 2, 3, 4, 1 };
+        curr_orientation              = next_orientation[curr_orientation];
+        spec->attribute("Orientation", curr_orientation);
+    }
+    displayCurrentImage();
+}
+
+
+void
+ImageViewer::flipHorizontal()
+{
+    IvImage* img = cur();
+    if (!img)
+        return;
+
+    ImageSpec* spec = curspecmod();
+
+    int curr_orientation = spec->get_int_attribute("Orientation", 1);
+
+    if (curr_orientation >= 1 && curr_orientation <= 8) {
+        static int next_orientation[] = { 0, 2, 1, 4, 3, 6, 5, 8, 7 };
+        curr_orientation              = next_orientation[curr_orientation];
+        spec->attribute("Orientation", curr_orientation);
+    }
+    displayCurrentImage();
+}
+
+
+void
+ImageViewer::flipVertical()
+{
+    IvImage* img = cur();
+    if (!img)
+        return;
+
+    ImageSpec* spec = curspecmod();
+
+    int curr_orientation = spec->get_int_attribute("Orientation", 1);
+
+    if (curr_orientation >= 1 && curr_orientation <= 8) {
+        static int next_orientation[] = { 0, 4, 3, 2, 1, 8, 7, 6, 5 };
+        curr_orientation              = next_orientation[curr_orientation];
+        spec->attribute("Orientation", curr_orientation);
+    }
+    displayCurrentImage();
 }

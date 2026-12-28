@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import pickle
+
 import numpy
 import OpenImageIO as oiio
 
@@ -97,6 +99,12 @@ try:
                  (1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1))
     s.attribute ("smpte:TimeCode", oiio.TypeTimeCode, (18356486, 4294967295))
     s.attribute ("ucarr", "uint8[10]", numpy.array([49, 50, 51, 0, 0, 97, 98, 99, 1, 88], dtype='B'))
+    # uint8[2] attribute with a uint16 buffer: element type does not match, and
+    # 300 is not a uint8; the attribute should not be stored.
+    s.attribute ("u8_from_u16_probe", "uint8[2]",
+                 numpy.array([300, 2], dtype=numpy.uint16))
+    print ("get u8_from_u16_probe (reject uint16 buffer):",
+           s.get("u8_from_u16_probe", "REJECTED"))
     s["delfoo_str"] =  "egg"
     s["delfoo_int"] = 29
     s["delfoo_float"] = 99.5
@@ -109,6 +117,9 @@ try:
     print ("get_string_attribute('foo_str') retrieves", s.get_string_attribute ("foo_str"))
     print ("get_string_attribute('foo_str_no') retrieves", s.get_string_attribute ("foo_str_no"))
     print ("get_string_attribute('foo_str_no','xx') retrieves", s.get_string_attribute ("foo_str_no", "xx"))
+    gb = s.get_bytes_attribute ("foo_str", "")
+    print ("get_bytes_attribute('foo_str') type is bytes:", isinstance (gb, bytes))
+    print ("get_bytes_attribute('foo_str') == foo_str bytes:", gb == b"blah")
     print ()
     print ("getattribute('foo_int') retrieves", s.getattribute("foo_int"))
     print ("getattribute('foo_float') retrieves", s.getattribute("foo_float"))
@@ -119,6 +130,42 @@ try:
     print ("getattribute('smpte:TimeCode') retrieves", s.getattribute("smpte:TimeCode"))
     print ("getattribute('ucarr') retrieves", s.getattribute("ucarr"))
     print ("getattribute('unknown') retrieves", s.getattribute("unknown"))
+    print ()
+    print ("Conversion helper roundtrips (py_to_stdvector, C_to_tuple):")
+    s_conv = oiio.ImageSpec()
+    s_conv.attribute("foo_vector", oiio.TypeVector, (1.0, 0.0, 11.0))
+    vec = s_conv.getattribute("foo_vector")
+    if tuple(vec) == (1.0, 0.0, 11.0):
+        print ("Passed: C_to_tuple vector getattribute")
+    else:
+        print ("Failed: C_to_tuple vector getattribute expected (1.0, 0.0, 11.0) got", vec)
+    s_conv.attribute("float_buf_probe", oiio.TypeDesc("float[4]"),
+                      numpy.array([1.0, 2.0, 3.0, 4.0], dtype="f"))
+    fb = s_conv.getattribute("float_buf_probe")
+    if fb is not None and tuple(fb) == (1.0, 2.0, 3.0, 4.0):
+        print ("Passed: py_buffer_to_stdvector float numpy buffer")
+    else:
+        print ("Failed: py_buffer_to_stdvector float numpy buffer got", fb)
+    s_conv.attribute("float_from_int_probe", oiio.TypeDesc("float[2]"),
+                      numpy.array([3, 4], dtype="i"))
+    fi = s_conv.getattribute("float_from_int_probe")
+    if fi is not None and tuple(fi) == (3.0, 4.0):
+        print ("Passed: buffer_format int buffer to float[2]")
+    else:
+        print ("Failed: buffer_format int buffer to float[2] got", fi)
+    s_conv.attribute("list_float_probe", oiio.TypeDesc("float[4]"),
+                      [1.0, 2.0, 3.0, 4.0])
+    lf = s_conv.getattribute("list_float_probe")
+    if lf is not None and tuple(lf) == (1.0, 2.0, 3.0, 4.0):
+        print ("Passed: py_indexable list to float vector")
+    else:
+        print ("Failed: py_indexable list to float vector got", lf)
+    s_conv.attribute("tuple_float_probe", oiio.TypeDesc("float[2]"), (5.0, 6.0))
+    tf = s_conv.getattribute("tuple_float_probe")
+    if tf is not None and tuple(tf) == (5.0, 6.0):
+        print ("Passed: py_indexable tuple to float vector")
+    else:
+        print ("Failed: py_indexable tuple to float vector got", tf)
     print ("s.get('foo_int') =", s.get('foo_int'))
     print ("s.get('ucarr') retrieves", s.get("ucarr"))
     try :
@@ -153,6 +200,28 @@ try:
     print (s.serialize("text", "detailedhuman"))
     print ()
 
+    repl = oiio.ParamValueList ()
+    repl.attribute ("replaced", "yes")
+    s.extra_attribs = repl
+    print ("after extra_attribs assignment, len =", len (s.extra_attribs))
+    print ("  replaced =", s.get_string_attribute ("replaced", ""))
+
+    xml = s.to_xml ()
+    print ("to_xml starts with <ImageSpec:", xml.strip().startswith ("<ImageSpec"))
+    s2 = oiio.ImageSpec()
+    s2.from_xml (xml)
+    print ("from_xml preserved replaced:", s2.get_string_attribute ("replaced", ""))
+
+    print ("valid_tile_range aligned:", s.valid_tile_range (1, 641, 2, 482, 3, 4))
+    print ("valid_tile_range misaligned:", s.valid_tile_range (2, 640, 2, 480, 3, 4))
+
+    dimsrc = oiio.ImageSpec (11, 22, 1, oiio.HALF)
+    s3 = oiio.ImageSpec()
+    s3.attribute ("keep_me", "still_here")
+    s3.copy_dimensions (dimsrc)
+    print ("copy_dimensions:", s3.width, s3.height, s3.format, "keep_me =", s3.get_string_attribute ("keep_me", ""))
+    print ()
+
     s.attribute("dog", "Spot")
     print ("Added dog: ", s.getattribute("dog"))
     s.erase_attribute("dog")
@@ -180,7 +249,69 @@ try:
     print ("getattribute TypeFloat plugin_searchpath : ", oiio.getattribute ("plugin_searchpath", oiio.TypeFloat))
     print ("getattribute TypeString blahblah : ", oiio.getattribute ("blahblah", oiio.TypeString))
 
-    print ("Done.")
+    print("\nTesting ImageSpec pickling:")
+    sp = oiio.ImageSpec(64, 32, 3, oiio.FLOAT)
+    sp.x = 2
+    sp.y = 3
+    sp.z = 1
+    sp.full_x = 4
+    sp.full_y = 5
+    sp.full_z = 6
+    sp.full_width = 128
+    sp.full_height = 64
+    sp.full_depth = 2
+    sp.tile_width = 8
+    sp.tile_height = 8
+    sp.tile_depth = 1
+    sp.channelnames = ("R", "G", "B")
+    sp.channelformats = (oiio.UINT8, oiio.UINT8, oiio.FLOAT)
+    sp.alpha_channel = 2
+    sp.z_channel = 1
+    sp.deep = True
+    sp.attribute("str_attr", "hello")
+    sp.attribute("int_attr", 42)
+    sp.attribute("float_attr", 3.5)
+    sp.attribute("vector_attr", oiio.TypeVector, (1, 2, 3))
+    sp.attribute("matrix_attr", oiio.TypeMatrix,
+                 (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16))
+    sp.attribute("bytes_attr", "uint8[4]",
+                 numpy.array([1, 2, 3, 4], dtype="B"))
+
+    props = tuple(a.name for a in sp.extra_attribs)
+    spec_pickle_ok = True
+    for proto in range(2, pickle.HIGHEST_PROTOCOL + 1):
+        pp = pickle.loads(pickle.dumps(sp, proto))
+        fields_ok = ((pp.x, pp.y, pp.z, pp.width, pp.height, pp.depth,
+                      pp.full_x, pp.full_y, pp.full_z, pp.full_width,
+                      pp.full_height, pp.full_depth, pp.tile_width,
+                      pp.tile_height, pp.tile_depth, pp.nchannels,
+                      pp.alpha_channel, pp.z_channel, pp.deep)
+                     == (sp.x, sp.y, sp.z, sp.width, sp.height, sp.depth,
+                         sp.full_x, sp.full_y, sp.full_z, sp.full_width,
+                         sp.full_height, sp.full_depth, sp.tile_width,
+                         sp.tile_height, sp.tile_depth, sp.nchannels,
+                         sp.alpha_channel, sp.z_channel, sp.deep))
+        types_ok = (pp.format == sp.format
+                    and pp.channelformats == sp.channelformats
+                    and pp.channelnames == sp.channelnames)
+        attrs_ok = (tuple(a.name for a in pp.extra_attribs) == props
+                    and pp.get_string_attribute("str_attr") == "hello"
+                    and pp.get_int_attribute("int_attr") == 42
+                    and pp.get_float_attribute("float_attr") == 3.5
+                    and tuple(pp.getattribute("vector_attr")) == (1.0, 2.0, 3.0)
+                    and tuple(int(v) for v in pp.getattribute("bytes_attr")) == (1, 2, 3, 4))
+        spec_pickle_ok = spec_pickle_ok and fields_ok and types_ok and attrs_ok
+    print("  ImageSpec pickle round trip (all protocols):",
+           "ok" if spec_pickle_ok else "FAILED")
+
+    empty = oiio.ImageSpec()
+    pempty = pickle.loads(pickle.dumps(empty))
+    print("  empty ImageSpec pickle round trip:",
+           "ok" if (pempty.format == empty.format and pempty.nchannels == empty.nchannels
+                    and pempty.width == empty.width and pempty.channelnames == empty.channelnames)
+           else "FAILED")
+
+    print("Done.")
 except Exception as detail:
     print ("Unknown exception:", detail)
 

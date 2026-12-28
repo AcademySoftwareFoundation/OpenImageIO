@@ -27,12 +27,6 @@ public:
     bool close() override;
     bool write_scanline(int y, int z, TypeDesc format, const void* data,
                         stride_t xstride) override;
-    bool write_scanlines(int ybegin, int yend, int z, TypeDesc format,
-                         const void* data, stride_t xstride = AutoStride,
-                         stride_t ystride = AutoStride) override;
-    bool write_tile(int x, int y, int z, TypeDesc format, const void* data,
-                    stride_t xstride, stride_t ystride,
-                    stride_t zstride) override;
 
 private:
     std::string m_filename;  // Stash the filename
@@ -42,7 +36,7 @@ private:
 
     unsigned int m_dither;
     std::vector<unsigned char> m_scratch;
-    std::vector<unsigned char> m_tilebuffer;
+    int64_t m_data_start_offset = 0;  // File position where pixel data begins.
 
     void init(void) { ioproxy_clear(); }
 
@@ -239,7 +233,11 @@ PNMOutput::open(const std::string& name, const ImageSpec& userspec,
     bool p_binary = m_spec.get_int_attribute("pnm:binary", 1);
     DBG std::cerr << "p_binary: " << p_binary << "\n";
 
-    if (bits_per_sample == 1) {
+    if (m_spec.format.is_floating_point()) {
+        // Float data is always PFM, regardless of BitsPerSample (e.g. half
+        // carries BitsPerSample=16, which must not select 16-bit PGM/PPM).
+        m_pfn_type = (m_spec.nchannels == 1) ? "f" : "F";
+    } else if (bits_per_sample == 1) {
         // black and white
         m_pnm_type = p_binary ? 4 : 1;
     } else if (bits_per_sample == 8 || bits_per_sample == 16) {
@@ -310,10 +308,8 @@ PNMOutput::open(const std::string& name, const ImageSpec& userspec,
             ok &= iowritefmt("{}\n", scale);
         }
     }
-    // If user asked for tiles -- which this format doesn't support, emulate
-    // it by buffering the whole image.
-    if (m_spec.tile_width && m_spec.tile_height)
-        m_tilebuffer.resize(m_spec.image_bytes());
+
+    m_data_start_offset = iotell();
 
     return ok;
 }
@@ -326,17 +322,8 @@ PNMOutput::close()
     if (!ioproxy_opened())  // already closed
         return true;
 
-    bool ok = true;
-    if (m_spec.tile_width) {
-        // Handle tile emulation -- output the buffered pixels
-        OIIO_DASSERT(m_tilebuffer.size());
-        ok &= ImageOutput::write_scanlines(m_spec.y, m_spec.y + m_spec.height,
-                                           0, m_spec.format, &m_tilebuffer[0]);
-        m_tilebuffer.shrink_to_fit();
-    }
-
     init();
-    return ok;
+    return true;
 }
 
 
@@ -350,6 +337,11 @@ PNMOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
         return false;
     if (z)
         return false;
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Attempt to write out-of-range scanline {} to {}", y,
+                 m_filename);
+        return false;
+    }
 
     m_spec.auto_stride(xstride, format, spec().nchannels);
     const void* origdata = data;
@@ -360,10 +352,21 @@ PNMOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
 
     switch (m_pnm_type) {
     case 0:
-        if (m_pfn_type != "") {
-            return write_float(data, m_spec.format, xstride);
-        } else
+        if (m_pfn_type == "")
             return false;
+        if (m_spec.get_int_attribute("pnm:pfmflip", 1) == 1) {
+            // PFM stores rows bottom-first. Seek to this row's final file
+            // position, so any order or chunking of calls is correct.
+            int64_t row_bytes = int64_t(m_spec.width) * m_spec.nchannels
+                                * int64_t(sizeof(float));
+            int64_t file_row  = int64_t(m_spec.height) - 1 - (y - m_spec.y);
+            if (!ioseek(m_data_start_offset + file_row * row_bytes)) {
+                errorfmt(
+                    "PFM vertical flip requires a seekable output (pnm:pfmflip)");
+                return false;
+            }
+        }
+        return write_float(data, m_spec.format, xstride);
     case 1: return write_ascii_binary((unsigned char*)data, xstride);
     case 2:
     case 3:
@@ -386,50 +389,6 @@ PNMOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
     return false;
 }
 
-
-
-bool
-PNMOutput::write_scanlines(int ybegin, int yend, int z, TypeDesc format,
-                           const void* data, stride_t xstride, stride_t ystride)
-{
-    DBG std::cerr << "PNMOutput::write_scanlines()\n";
-
-    if (m_spec.get_int_attribute("pnm:pfmflip", 1) == 1
-        && format == TypeDesc::FLOAT) {
-        DBG std::cerr << "Flipping PFM vertically\n";
-
-        // Default implementation: write each scanline individually
-        stride_t native_pixel_bytes = (stride_t)m_spec.pixel_bytes(true);
-        if (format == TypeDesc::UNKNOWN && xstride == AutoStride)
-            xstride = native_pixel_bytes;
-        stride_t zstride = AutoStride;
-        m_spec.auto_stride(xstride, ystride, zstride, format, m_spec.nchannels,
-                           m_spec.width, yend - ybegin);
-
-        // start at the last scanline
-        data    = (char*)data + (yend - ybegin - 1) * ystride;
-        bool ok = true;
-        for (int y = ybegin; ok && y < yend; ++y) {
-            ok &= write_scanline(y, z, format, data, xstride);
-            data = (char*)data - ystride;
-        }
-        return ok;
-    }
-
-    return ImageOutput::write_scanlines(ybegin, yend, z, format, data, xstride,
-                                        ystride);
-}
-
-
-
-bool
-PNMOutput::write_tile(int x, int y, int z, TypeDesc format, const void* data,
-                      stride_t xstride, stride_t ystride, stride_t zstride)
-{
-    // Emulate tiles by buffering the whole image
-    return copy_tile_to_image_buffer(x, y, z, format, data, xstride, ystride,
-                                     zstride, &m_tilebuffer[0]);
-}
 
 
 OIIO_PLUGIN_NAMESPACE_END

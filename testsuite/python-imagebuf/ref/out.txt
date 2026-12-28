@@ -14,6 +14,10 @@ Resetting to be a writable 640x480,3 Float:
   alpha channel =  -1
   z channel =  -1
   deep =  False
+Constructing with ImageBuf(spec, zero):
+  zero=True pixel (0,0): (0.0, 0.0, 0.0)
+  zero=False then setpixel (0,0): (0.25, 0.5, 0.75)
+
 Constructing from a bare numpy array:
  from 3D, shape is float 0 2 0 3 0 1 0 4
   resolution 2x3+0+0
@@ -29,7 +33,9 @@ Constructing from a bare numpy array:
 
  from 4D, shape is float 0 2 0 2 0 2 0 4
 
+ from 0-d array has_error: True
 Testing read of ../common/textures/grid.tx:
+miplevel: 0  /  11
 channels: 4
 name: ../common/textures/grid.tx
 file_format_name: tiff
@@ -69,8 +75,11 @@ Printing the whole spec to be sure:
   planarconfig = "contig"
   compression = "zip"
   PixelAspectRatio = 1.0
+  oiio:miplevels = 11
   oiio:AverageColor = "0.608983,0.608434,0.608728,1"
   oiio:SHA-1 = "233A1D3412A54A5F49814AB7BFFD04F56F46D3D7"
+  oiio:SourceFileFormat = "tiff"
+  oiio:SourcePath = "../common/textures/grid.tx"
 
 Resetting to a different MIP level:
   resolution 256x256+0+0
@@ -97,8 +106,11 @@ Resetting to a different MIP level:
   planarconfig = "contig"
   compression = "zip"
   PixelAspectRatio = 1.0
+  oiio:miplevels = 11
   oiio:AverageColor = "0.608983,0.608434,0.608728,1"
   oiio:SHA-1 = "233A1D3412A54A5F49814AB7BFFD04F56F46D3D7"
+  oiio:SourceFileFormat = "tiff"
+  oiio:SourcePath = "../common/textures/grid.tx"
 
 Making 2x2 RGB image:
   resolution 2x2+0+0
@@ -115,11 +127,11 @@ Interpolating 1,0.5 -> (0.5, 0.5, 0.0)
 Interpolating NDC 0.25,0.5 -> (0.5, 0.0, 0.5)
 Interpolating bicubic 0.25,0.5 -> (0.31944, 0.31944, 0.079861)
 Interpolating NDC bicubic 0.25,0.5 -> (0.31944, 0.079861, 0.31944)
-The whole image is:  [[[ 1.  0.  0.]
-  [ 0.  1.  0.]]
+The whole image is:  [[[1. 0. 0.]
+  [0. 1. 0.]]
 
- [[ 0.  0.  1.]
-  [ 0.  0.  0.]]]
+ [[0. 0. 1.]
+  [0. 0. 0.]]]
 
 Saving file...
 
@@ -244,6 +256,22 @@ Testing error handling for out-of-range subimage, miplevel
   tahoe-tiny.tif subimage 1 mip 0: False Error reading: could not seek to subimage 1
   tahoe-tiny.tif subimage 0 mip 0: True 
   tahoe-tiny.tif subimage 0 mip 1: False Could not seek to subimage=0 miplevel=1
+
+Testing the number of miplevels
+  ../common/bayer.png nmiplevels: 1
+  ../common/grid-small.exr nmiplevels: 1
+  ../common/textures/grid.tx nmiplevels: 11
+  ../common/tahoe-tiny.tif nmiplevels: 1
+
+Testing get_pixels with UNKNOWN format
+  get_pixels(UNKNOWN) rejected with ValueError
+
+Testing ImageBuf pickling
+  ImageBuf pickle round trip (all protocols): ok
+  uninitialized ImageBuf pickle round trip: ok
+  file ImageBuf pickle round trip: ok
+  deep ImageBuf pickle round trip: ok
+  thumbnail ImageBuf pickle round trip: ok
 
 Done.
 Comparing "out.tif" and "ref/out.tif"

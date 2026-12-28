@@ -7,8 +7,30 @@
 redirect = " >> out.txt 2>&1 "
 
 # To avoid duplicating example images between the C++ and Python tests,
-# they all live with the C++ ones.
-refdirlist += [ "../docs-examples-cpp/ref" ]
+# they all live with the C++ ones. Normally docs-examples-cpp creates this
+# symlink itself (pointing at its own source ref/ dir) the first time it
+# runs, but if this ctest invocation filters to a subset that excludes it
+# (e.g. -R/TEST=py), the symlink may not exist yet. Create it ourselves so
+# this test doesn't depend on run order/selection.
+_cpp_ref_link = "../docs-examples-cpp/ref"
+_cpp_ref_src  = os.path.abspath (os.path.join (test_source_dir, "..",
+                                               "docs-examples-cpp", "ref"))
+if not os.path.lexists (_cpp_ref_link) :
+    # The link lives inside the docs-examples-cpp test's own build directory,
+    # which is not created at all when that test is skipped (as happens for
+    # static library builds). Windows then fails the symlink call with
+    # "path not found" because the destination's parent is missing.
+    os.makedirs (os.path.dirname (_cpp_ref_link), exist_ok = True)
+    try :
+        os.symlink (_cpp_ref_src, _cpp_ref_link)
+    except FileExistsError :
+        pass  # another concurrently-run test variant made it first
+    except (OSError, NotImplementedError) :
+        # Symlinks require Developer Mode or admin privileges on Windows,
+        # so fall back on copying the reference images.
+        import shutil
+        shutil.copytree (_cpp_ref_src, _cpp_ref_link)
+refdirlist += [ _cpp_ref_link ]
 
 # Prep:
 command += run_app("cmake -E copy " + test_source_dir + "/../common/grid-small.exr grid.exr")
@@ -19,6 +41,7 @@ command += run_app("cmake -E copy " + test_source_dir + "/../common/with_nans.ti
 command += run_app("cmake -E copy " + test_source_dir + "/../common/checker_with_alpha.exr checker_with_alpha.exr")
 command += run_app("cmake -E copy " + test_source_dir + "/../common/unpremult.tif unpremult.tif")
 command += run_app("cmake -E copy " + test_source_dir + "/../common/bayer.png bayer.png")
+command += run_app("cmake -E copy " + test_source_dir + "/../common/grid-small.exr input.exr")
 
 command += oiio_app("oiiotool") +  "--pattern fill:top=0:bottom=1 256x256 1 -o mono.exr > out.txt ;"
 

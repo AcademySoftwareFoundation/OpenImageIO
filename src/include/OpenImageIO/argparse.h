@@ -1,5 +1,5 @@
 // Copyright Contributors to the OpenImageIO project.
-// SPDX-License-Identifier: BSD-3-Clause and Apache-2.0
+// SPDX-License-Identifier: Apache-2.0
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
 
@@ -20,8 +20,12 @@
 #include <OpenImageIO/paramlist.h>
 #include <OpenImageIO/strutil.h>
 
+// Define symbols that let client applications determine if newly added
+// features are supported.
+#define OIIO_ARGPARSE_SUPPORTS_BRIEFUSAGE      1
+#define OIIO_ARGPARSE_SUPPORTS_HUMAN_PARAMNAME 1
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -173,7 +177,7 @@ OIIO_NAMESPACE_BEGIN
 
 class OIIO_UTIL_API ArgParse {
 public:
-    class Arg;  // Forward declarion of Arg
+    class Arg;  // Forward declaration of Arg
 
     // ------------------------------------------------------------------
     /// @defgroup Setting up an ArgParse
@@ -193,10 +197,7 @@ public:
     const ArgParse& operator=(const ArgParse&) = delete;
 
     /// Move constructor
-    ArgParse(ArgParse&& other)
-        : m_impl(std::move(other.m_impl))
-    {
-    }
+    ArgParse(ArgParse&& other) : m_impl(std::move(other.m_impl)) {}
 
     /// Set an optional "intro" message, printed first when --help is used
     /// or an error is found in the program arguments.
@@ -421,10 +422,7 @@ public:
     public:
         // Arg constructor. This should only be called by
         // ArgParse::add_argument().
-        Arg(ArgParse& ap)
-            : m_argparse(ap)
-        {
-        }
+        Arg(ArgParse& ap) : m_argparse(ap) {}
         // Disallow copy ctr and assignment
         Arg(const Arg&)                  = delete;
         const Arg& operator=(const Arg&) = delete;
@@ -782,11 +780,4 @@ public:
     void usage() const { print_help(); }
 };
 
-
-
-// Define symbols that let client applications determine if newly added
-// features are supported.
-#define OIIO_ARGPARSE_SUPPORTS_BRIEFUSAGE 1
-#define OIIO_ARGPARSE_SUPPORTS_HUMAN_PARAMNAME 1
-
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

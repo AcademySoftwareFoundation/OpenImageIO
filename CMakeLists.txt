@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # https://github.com/AcademySoftwareFoundation/OpenImageIO
 
-cmake_minimum_required (VERSION 3.18.2...4.0)
+cmake_minimum_required (VERSION 3.23.0...4.0)
 
-set (OpenImageIO_VERSION "3.1.4.0")
+set (OpenImageIO_VERSION "3.3.0.0")
 set (OpenImageIO_VERSION_OVERRIDE "" CACHE STRING
      "Version override (use with caution)!")
 mark_as_advanced (OpenImageIO_VERSION_OVERRIDE)
@@ -31,16 +31,7 @@ else ()
     set (${PROJECT_NAME}_DEV_RELEASE ON)
 endif ()
 
-# Set PROJECT_IS_TOP_LEVEL to ON if if this is the top level project (not
-# if this is included as a subproject of something else). Note that this is
-# handled automatically for CMake >= 3.21.
-if (CMAKE_VERSION VERSION_LESS 3.21)
-    if ("${CMAKE_PROJECT_NAME}" STREQUAL "${PROJECT_NAME}")
-        set (PROJECT_IS_TOP_LEVEL ON)
-    endif ()
-endif ()
-
-# Set up module path for our own cmake modules and add some esential ones
+# Set up module path for our own cmake modules and add some essential ones
 list (APPEND CMAKE_MODULE_PATH
       "${PROJECT_SOURCE_DIR}/src/cmake/modules"
       "${PROJECT_SOURCE_DIR}/src/cmake")
@@ -85,6 +76,7 @@ message (STATUS "Project install prefix = ${CMAKE_INSTALL_PREFIX}")
 message (STATUS "Configuration types    = ${CMAKE_CONFIGURATION_TYPES}")
 message (STATUS "Build type             = ${CMAKE_BUILD_TYPE}")
 message (STATUS "Supported release      = ${${PROJECT_NAME}_SUPPORTED_RELEASE}")
+message (STATUS "Project is top level   = ${PROJECT_IS_TOP_LEVEL}")
 
 # Make the build area layout look a bit more like the final dist layout
 if (PROJECT_IS_TOP_LEVEL)
@@ -110,15 +102,16 @@ if (VERBOSE)
 else ()
     set (CMAKE_MESSAGE_LOG_LEVEL "STATUS" CACHE STRING "CMake log level to display")
 endif ()
-option (${PROJ_NAME}_BUILD_TOOLS "Build the command-line tools" ON)
-option (${PROJ_NAME}_BUILD_TESTS "Build the unit tests" ON)
+set_option (${PROJ_NAME}_BUILD_TOOLS "Build the command-line tools" ON)
+set_option (${PROJ_NAME}_BUILD_TESTS "Build the unit tests" ON)
+set_option (OIIO_USE_HWY "Enable experimental Google Highway SIMD optimizations (if Highway is available)" OFF VERBOSE)
 set (OIIO_LIBNAME_SUFFIX "" CACHE STRING
      "Optional name appended to ${PROJECT_NAME} libraries that are built")
-option (BUILD_OIIOUTIL_ONLY "If ON, will build *only* libOpenImageIO_Util" OFF)
-option (BUILD_DOCS "If ON, build documentation and man pages." ON)
-option (INSTALL_DOCS "If ON, install documentation and man pages." ON)
-option (INSTALL_FONTS "If ON, install default fonts" ON)
-option (EMBEDPLUGINS "Embed format plugins in libOpenImageIO" ON)
+set_option (BUILD_OIIOUTIL_ONLY "If ON, will build *only* libOpenImageIO_Util" OFF)
+set_option (BUILD_DOCS "If ON, build documentation and man pages." ON)
+set_option (INSTALL_DOCS "If ON, install documentation and man pages." ON)
+set_option (INSTALL_FONTS "If ON, install default fonts" ON)
+set_option (EMBEDPLUGINS "Embed format plugins in libOpenImageIO" ON)
 set (PLUGIN_SEARCH_PATH "" CACHE STRING "Default plugin search path")
 file (TO_NATIVE_PATH "${PLUGIN_SEARCH_PATH}" PLUGIN_SEARCH_PATH_NATIVE)
 set (CMAKE_DEBUG_POSTFIX "_d" CACHE STRING "Library naming postfix for Debug builds")
@@ -141,6 +134,12 @@ if (TEX_BATCH_SIZE)
     add_compile_definitions (OIIO_TEXTURE_SIMD_BATCH_WIDTH=${TEX_BATCH_SIZE})
 endif ()
 
+# If we're building this just for CI, define a symbol so the code can
+# tell (and reduce complexity of some tests)
+set_option (OIIO_CI "Set if this build is for our GHA CI" OFF)
+if (OIIO_CI)
+    add_compile_definitions (OIIO_CI=1)
+endif ()
 
 # Namespace settings
 #
@@ -185,38 +184,6 @@ include (compiler)
 
 # Dependency finding utilities and all dependency-related options
 include (dependency_utils)
-
-option (IGNORE_HOMEBREWED_DEPS "If ON, will ignore homebrew-installed dependencies" OFF)
-if (IGNORE_HOMEBREWED_DEPS)
-    # Define the list of prefixes to ignore
-    set (HOMEBREW_PREFIXES
-         /opt/homebrew
-         /usr/local
-         /usr/X11
-         /usr/X11R6
-         /opt/X11
-    )
-    message (STATUS "Ignoring Homebrew dependencies and adjusted environment and CMake variables accordingly.")
-    foreach (_cmake_var
-             CMAKE_SYSTEM_INCLUDE_PATH
-             CMAKE_SYSTEM_LIBRARY_PATH
-             CMAKE_PREFIX_PATH)
-        remove_prefixes_from_variable (CMAKE ${_cmake_var} "${HOMEBREW_PREFIXES}")
-    endforeach ()
-
-    # Adjust CMAKE_IGNORE_PATH
-    foreach (_prefix IN LISTS HOMEBREW_PREFIXES)
-        list (APPEND CMAKE_IGNORE_PATH
-              "${_prefix}"
-              "${_prefix}/lib"
-              "${_prefix}/bin"
-              "${_prefix}/include"
-             )
-    endforeach ()
-
-    message (STATUS "CMAKE_IGNORE_PATH: ${CMAKE_IGNORE_PATH}")
-endif ()
-
 
 # Utilities and options related to finding python and making python bindings
 include (pythonutils)
@@ -271,7 +238,6 @@ endif ()
 # Disable building of certain tools when building Python wheels
 if (SKBUILD)
     set (ENABLE_iconvert OFF)
-    set (ENABLE_idiff OFF)
     set (ENABLE_igrep OFF)
     set (ENABLE_iinfo OFF)
     set (ENABLE_testtex OFF)
@@ -306,7 +272,14 @@ else ()
     set (_py_dev_found Python3_Development.Module_FOUND)
 endif ()
 if (USE_PYTHON AND ${_py_dev_found} AND NOT BUILD_OIIOUTIL_ONLY)
-    add_subdirectory (src/python)
+    if (OIIO_BUILD_PYTHON_PYBIND11
+            OR OIIO_PYTHON_BINDINGS_BACKEND STREQUAL "nanobind")
+        add_subdirectory (src/python)
+    endif ()
+    if (OIIO_BUILD_PYTHON_NANOBIND
+            AND OIIO_PYTHON_BINDINGS_BACKEND STREQUAL "both")
+        add_subdirectory (src/python-nanobind)
+    endif ()
 else ()
     message (STATUS "Not building Python bindings: USE_PYTHON=${USE_PYTHON}, Python3_Development.Module_FOUND=${Python3_Development.Module_FOUND}")
 endif ()
@@ -320,6 +293,10 @@ add_subdirectory (src/fonts)
 if (NUKE_FOUND)
     add_subdirectory (src/nuke/txReader)
     add_subdirectory (src/nuke/txWriter)
+endif ()
+
+if (OIIO_BUILD_FUZZ_TARGETS)
+    add_subdirectory (src/fuzz)
 endif ()
 
 # install pkgconfig file
@@ -371,6 +348,9 @@ install (EXPORT OIIO_EXPORTED_TARGETS
 
 
 if (PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND ${PROJ_NAME}_BUILD_TESTS)
+    if (NOT BUILD_OIIOUTIL_ONLY)
+        add_subdirectory (testsuite/texture-device)
+    endif ()
     oiio_setup_test_data()
     oiio_add_all_tests()
 endif ()

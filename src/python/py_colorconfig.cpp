@@ -4,6 +4,7 @@
 
 #include "py_oiio.h"
 #include <OpenImageIO/color.h>
+#include <optional>
 #include <utility>
 
 namespace PyOpenImageIO {
@@ -11,10 +12,8 @@ namespace PyOpenImageIO {
 
 // Declare the OIIO ColorConfig class to Python
 void
-declare_colorconfig(py::module& m)
+declare_colorconfig(py_module& m)
 {
-    using namespace pybind11::literals;
-
     py::class_<ColorConfig>(m, "ColorConfig")
 
         .def(py::init<>())
@@ -123,6 +122,24 @@ declare_colorconfig(py::module& m)
                  return self.getNamedTransformAliases(named_transform);
              })
         .def(
+            "isColorSpaceLinear",
+            [](const ColorConfig& self, const std::string& name) {
+                return self.isColorSpaceLinear(name);
+            },
+            "name"_a)
+        .def(
+            "isData",
+            [](const ColorConfig& self, const std::string& name) {
+                return self.isData(name);
+            },
+            "name"_a)
+        .def(
+            "isColorSpaceActive",
+            [](const ColorConfig& self, const std::string& name) {
+                return self.isColorSpaceActive(name);
+            },
+            "name"_a)
+        .def(
             "getColorSpaceFromFilepath",
             [](const ColorConfig& self, const std::string& filepath) {
                 return std::string(self.getColorSpaceFromFilepath(filepath));
@@ -160,10 +177,49 @@ declare_colorconfig(py::module& m)
                 return self.equivalent(color_space, other_color_space);
             },
             "color_space"_a, "other_color_space"_a)
+        .def("get_color_interop_id",
+             [](const ColorConfig& self, const std::string& colorspace) {
+                 return std::string(self.get_color_interop_id(colorspace));
+             })
+        .def("get_color_interop_id",
+             [](const ColorConfig& self, const std::array<int, 4> cicp) {
+                 return std::string(self.get_color_interop_id(cicp.data()));
+             })
+        .def("get_cicp",
+             [](const ColorConfig& self, const std::string& colorspace)
+                 -> std::optional<std::array<int, 4>> {
+                 cspan<int> cicp = self.get_cicp(colorspace);
+                 if (!cicp.empty()) {
+                     return std::array<int, 4>(
+                         { cicp[0], cicp[1], cicp[2], cicp[3] });
+                 }
+                 return std::nullopt;
+             })
+        .def(
+            "get_chromaticities",
+            [](const ColorConfig& self, const std::string& colorspace)
+                -> std::optional<std::array<float, 8>> {
+                cspan<float> xy = self.get_chromaticities(colorspace);
+                if (xy.empty())
+                    return std::nullopt;
+                std::array<float, 8> result;
+                std::copy(xy.begin(), xy.end(), result.begin());
+                return result;
+            },
+            "colorspace"_a)
+        .def(
+            "get_transfer_function_gamma",
+            [](const ColorConfig& self, const std::string& colorspace) {
+                return self.get_transfer_function_gamma(colorspace);
+            },
+            "colorspace"_a)
         .def("configname", &ColorConfig::configname)
-        .def_static("default_colorconfig", []() -> const ColorConfig& {
-            return ColorConfig::default_colorconfig();
-        });
+        .def_static(
+            "default_colorconfig",
+            []() -> const ColorConfig& {
+                return ColorConfig::default_colorconfig();
+            },
+            oiio_py::ref);
 
     m.attr("supportsOpenColorIO")     = ColorConfig::supportsOpenColorIO();
     m.attr("OpenColorIO_version_hex") = ColorConfig::OpenColorIO_version_hex();

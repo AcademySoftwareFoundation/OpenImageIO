@@ -178,13 +178,10 @@ try:
     write (b, "flop.tif")
 
     # reorient
-    image_small = ImageBuf()
-    ImageBufAlgo.resample (image_small, ImageBuf(OIIO_TESTSUITE_ROOT+"/oiiotool/src/image.tif"),  roi=oiio.ROI(0,160,0,120))
-    image_small = ImageBufAlgo.rotate90 (image_small)
-    image_small.specmod().attribute ("Orientation", 8)
-    b = test_iba (ImageBufAlgo.reorient, image_small)
-    write (b, "reorient1.tif")
-    image_small = ImageBuf()
+    orient1 = ImageBuf(OIIO_TESTSUITE_ROOT + "/oiiotool-xform/src/orientation1.tif")
+    orient1.specmod().attribute ("Orientation", 8)
+    b = test_iba (ImageBufAlgo.reorient, orient1)
+    write (b, "reorient8.tif")
 
     # transpose
     b = test_iba (ImageBufAlgo.transpose, ImageBuf(OIIO_TESTSUITE_ROOT+"/oiiotool/src/image.tif"))
@@ -361,6 +358,16 @@ try:
     b = test_iba (ImageBufAlgo.saturate, tahoetiny, scale = 2.0)
     write (b, "saturate-2.tif")
 
+    b = ImageBufAlgo.decorr_stretch (tahoetiny)
+    write (b, "decorr_stretch.tif")
+    b = test_iba (ImageBufAlgo.decorr_stretch, tahoetiny, scale = 2.0,
+                  mean = 0.5)
+    write (b, "decorr_stretch-scale2.tif")
+    b = test_iba (ImageBufAlgo.decorr_stretch, tahoetiny, percentile = 1.0)
+    write (b, "decorr_stretch-percentile.tif")
+    b = test_iba (ImageBufAlgo.decorr_stretch, tahoetiny, mode = "correlation")
+    write (b, "decorr_stretch-correlation.tif")
+
     b = ImageBuf (OIIO_TESTSUITE_ROOT+"/common/tahoe-small.tif")
     b = test_iba (ImageBufAlgo.rangecompress, b)
     write (b, "rangecompress.tif", oiio.UINT8)
@@ -374,9 +381,9 @@ try:
     b.setpixel(0, 1, (.5,.5,.5,1))
     b.setpixel(1, 1, (1,1,1,1))
     dumpimg (b, msg="linear src=")
-    r = test_iba (ImageBufAlgo.colorconvert, b, "Linear", "sRGB")
+    r = test_iba (ImageBufAlgo.colorconvert, b, "lin_rec709", "sRGB")
     dumpimg (r, msg="to srgb =")
-    r = ImageBufAlgo.colorconvert(r, "sRGB", "Linear")
+    r = ImageBufAlgo.colorconvert(r, "sRGB", "lin_rec709")
     dumpimg (r, msg="back to linear =")
     # Just to test, make a matrix that halves red, doubles green,
     # adds 0.1 to blue.
@@ -416,9 +423,30 @@ try:
     print ("Relative comparison: of flip.tif and flop.tif")
     print ("  warns", compresults.nwarn, "fails", compresults.nfail)
 
-    # compare_Yee,
-    # isConstantColor, isConstantChannel
+    # compare_Yee
+    yee = oiio.CompareResults()
+    ok = ImageBufAlgo.compare_Yee(ImageBuf("flip.tif"), ImageBuf("flop.tif"), yee)
+    print ("compare_Yee ok:", ok, "nfail:", yee.nfail, "mean:", yee.meanerror >= 0)
 
+    # FLIP_diff
+    black = make_constimage(64, 64, 3, oiio.FLOAT, (0, 0, 0))
+    white = make_constimage(64, 64, 3, oiio.FLOAT, (1, 1, 1))
+    same  = make_constimage(64, 64, 3, oiio.FLOAT, (0.5, 0.5, 0.5))
+    errmap = ImageBufAlgo.FLIP_diff(same, same)
+    print("FLIP_diff same vs same: mean=%.5g max=%.5g"
+          % (errmap.spec().get_float_attribute("FLIP:meanerror"),
+             errmap.spec().get_float_attribute("FLIP:maxerror")))
+    errmap = ImageBufAlgo.FLIP_diff(black, white)
+    print("FLIP_diff black vs white: mean=%.5g max=%.5g"
+          % (errmap.spec().get_float_attribute("FLIP:meanerror"),
+             errmap.spec().get_float_attribute("FLIP:maxerror")))
+    assert (errmap.spec().get_float_attribute("FLIP:meanerror") > 0
+            and errmap.spec().get_float_attribute("FLIP:maxerror") <= 1.0)
+    ppd = ImageBufAlgo.FLIP_ppd(0.7, 3840, 0.7)
+    print("FLIP_ppd = %.4g" % ppd)
+    assert 60 < ppd < 80
+
+    # isConstantColor, isConstantChannel
     b = ImageBuf (ImageSpec(256,256,3,oiio.UINT8))
     ImageBufAlgo.fill (b, (1,0.5,0.5))
     v = ImageBufAlgo.isConstantColor (b)
@@ -426,6 +454,10 @@ try:
     print ("isConstantColor on pink image is (%.5g %.5g %.5g)" % (v[0], v[1], v[2]))
     v = ImageBufAlgo.isConstantColor (checker)
     print ("isConstantColor on checker is ", v)
+    print ("isConstantChannel pink R=1:",
+            ImageBufAlgo.isConstantChannel(b, 0, 1.0))
+    print ("isConstantChannel checker G=0.5:",
+            ImageBufAlgo.isConstantChannel(checker, 1, 0.5))
 
     b = ImageBuf("cmul1.exr")
     print ("Is", b.name, "monochrome? ", ImageBufAlgo.isMonochrome(b))
@@ -504,8 +536,10 @@ try:
     write (b, "tahoe-laplacian.tif", oiio.UINT8)
 
     # computePixelHashSHA1
-    print ("SHA-1 of bsplinekernel.exr is: " +
-           ImageBufAlgo.computePixelHashSHA1(bsplinekernel))
+    sha1 = ImageBufAlgo.computePixelHashSHA1(bsplinekernel)
+    sha1_valid = (len(sha1) == 40
+                  and all(c in '0123456789ABCDEF' for c in sha1))
+    print ("SHA-1 of bsplinekernel.exr valid:", sha1_valid)
 
     # fft, ifft
     blue = ImageBufAlgo.channels (ImageBuf(OIIO_TESTSUITE_ROOT+"/common/tahoe-tiny.tif"), (2,))
@@ -532,7 +566,7 @@ try:
     bad.clear()
 
     # fillholes_pushpull
-    b = test_iba (ImageBufAlgo.fillholes_pushpull, ImageBuf(OIIO_TESTSUITE_ROOT+"/oiiotool/ref/hole.tif"))
+    b = test_iba (ImageBufAlgo.fillholes_pushpull, ImageBuf(OIIO_TESTSUITE_ROOT+"/oiiotool/src/hole.tif"))
     write (b, "tahoe-filled.tif", oiio.UINT8)
 
     # over
@@ -540,14 +574,28 @@ try:
                            ImageBuf(OIIO_TESTSUITE_ROOT+"/oiiotool-composite/src/b.exr"))
     write (b, "a_over_b.exr")
 
-    # FIXME - no test for zover (not in oiio-composite either)
+    # zover
+    zspec = ImageSpec(4, 4, 5, oiio.FLOAT)
+    zspec.channelnames = ("R", "G", "B", "A", "Z")
+    zspec.z_channel = 4
+    zA = ImageBuf(zspec)
+    ImageBufAlgo.fill(zA, (0.5, 0.5, 0.5, 1.0, 10.0))
+    zB = ImageBuf(zspec)
+    ImageBufAlgo.fill(zB, (0.0, 0.0, 0.0, 1.0, 15.0))
+    ImageBufAlgo.fill(zB, (1.0, 1.0, 1.0, 1.0, 5.0), oiio.ROI(2, 4, 1, 3))
+    b = test_iba(ImageBufAlgo.zover, zA, zB, True)
+    write(b, "zover.exr", oiio.FLOAT)
+    p = b.getpixel(3, 2)
+    print ("zover closer fg wins:", p[0] > 0.9 and p[4] < 10)
 
+    # render_text (default font only -- DroidSerif is not guaranteed)
     b = make_constimage (320, 240, 3, oiio.FLOAT)
-    ImageBufAlgo.render_text (b, 25, 50, "Hello, world",
-                              16, "DroidSerif", (1,1,1))
-    ImageBufAlgo.render_text (b, 50, 120, "Go Big Red!",
-                              42, "", (1,0,0))
+    ImageBufAlgo.render_text (b, 25, 50, "Hello, world", 16, "", (1,1,1))
+    ImageBufAlgo.render_text (b, 50, 120, "Go Big Red!", 42, "", (1,0,0))
     write (b, "text.tif", oiio.UINT8)
+    ts = ImageBufAlgo.text_size ("Hello, world", 16)
+    print ("text_size defined:", ts.defined,
+           "width>0:", ts.width > 0 if ts.defined else False)
 
     b = make_constimage (320, 240, 3, oiio.FLOAT)
     broi = b.roi
@@ -557,8 +605,41 @@ try:
         y = broi.ybegin + broi.height//2 - (textsize.ybegin + textsize.height//2)
         ImageBufAlgo.render_text (b, x, y, "Centered", 40)
     write (b, "textcentered.tif", oiio.UINT8)
+    print ("textcentered wrote:", not b.has_error)
 
-    # FIXME - need tests for render_point, render_line, render_box
+    # render_line, render_box (render_point tested above in normalize)
+    shapes = make_constimage (64, 64, 3, oiio.UINT8, (0, 0, 0))
+    ImageBufAlgo.render_line (shapes, 5, 5, 58, 58, (1, 0, 0))
+    ImageBufAlgo.render_box (shapes, 10, 10, 54, 54, (0, 1, 0))
+    write (shapes, "render-shapes.tif", oiio.UINT8)
+    nz = ImageBufAlgo.nonzero_region(shapes)
+    print ("render shapes nonzero:", nz.defined)
+
+    print ("\nTesting additional IBA bindings:")
+
+    # copy
+    src = ImageBuf(OIIO_TESTSUITE_ROOT+"/common/tahoe-tiny.tif")
+    b = test_iba(ImageBufAlgo.copy, src)
+    print ("copy size:", b.spec().width, b.spec().height, b.spec().nchannels)
+
+    # repremult
+    unprem = ImageBuf(OIIO_TESTSUITE_ROOT+"/common/unpremult.tif")
+    b = test_iba(ImageBufAlgo.repremult, unprem)
+    print ("repremult ok:", not b.has_error)
+
+    # deep_merge (tiny deep images)
+    deep_a = ImageBuf(OIIO_TESTSUITE_ROOT+"/oiiotool-deep/src/deep-onesample.exr")
+    deep_b = ImageBuf(OIIO_TESTSUITE_ROOT+"/oiiotool-deep/src/deep-nosamples.exr")
+    b = test_iba(ImageBufAlgo.deep_merge, deep_a, deep_b)
+    print ("deep_merge deep:", b.deep, "samples@0,0:", b.deep_samples(0, 0))
+    write (b, "deep_merge.exr")
+
+    # demosaic
+    bayer = ImageBuf(OIIO_TESTSUITE_ROOT+"/common/bayer.png")
+    b = test_iba(ImageBufAlgo.demosaic, bayer, layout="BGGR",
+                 white_balance_mode="manual", white_balance=(1.0, 1.0, 1.0, 1.0))
+    print ("demosaic size:", b.spec().width, "x", b.spec().height)
+    write (b, "demosaic.tif", oiio.UINT8)
 
     # histogram, histogram_draw,
     b = make_constimage (100, 100, 3, oiio.UINT8, (.1, .2, .3))

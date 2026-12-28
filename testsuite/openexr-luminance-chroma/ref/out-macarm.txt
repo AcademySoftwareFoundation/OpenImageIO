@@ -7,6 +7,7 @@ Reading ../openexr-images/Chromaticities/Rec709_YC.exr
     PixelAspectRatio: 1
     screenWindowCenter: 0, 0
     screenWindowWidth: 1
+    oiio:RowsPerChunk: 32
     oiio:subimages: 1
     openexr:lineOrder: "increasingY"
     openexr:luminancechroma: 1
@@ -22,6 +23,7 @@ Reading ../openexr-images/Chromaticities/XYZ_YC.exr
     PixelAspectRatio: 1
     screenWindowCenter: 0, 0
     screenWindowWidth: 1
+    oiio:RowsPerChunk: 32
     oiio:subimages: 1
     openexr:lineOrder: "increasingY"
     openexr:luminancechroma: 1
@@ -37,6 +39,7 @@ Reading ../openexr-images/LuminanceChroma/CrissyField.exr
     PixelAspectRatio: 1
     screenWindowCenter: 0, 0
     screenWindowWidth: 1
+    oiio:RowsPerChunk: 32
     oiio:subimages: 1
     openexr:lineOrder: "increasingY"
     openexr:luminancechroma: 1
@@ -51,6 +54,7 @@ Reading ../openexr-images/LuminanceChroma/Flowers.exr
     PixelAspectRatio: 1
     screenWindowCenter: 0, 0
     screenWindowWidth: 1
+    oiio:RowsPerChunk: 32
     oiio:subimages: 1
     openexr:lineOrder: "increasingY"
     openexr:luminancechroma: 1
@@ -65,6 +69,10 @@ Reading ../openexr-images/LuminanceChroma/MtTamNorth.exr
     PixelAspectRatio: 1
     screenWindowCenter: 0, 0
     screenWindowWidth: 1
+    thumbnail_height: 66
+    thumbnail_nchannels: 4
+    thumbnail_width: 100
+    oiio:RowsPerChunk: 32
     oiio:subimages: 1
     openexr:lineOrder: "increasingY"
     openexr:luminancechroma: 1
@@ -79,8 +87,16 @@ Reading ../openexr-images/LuminanceChroma/StarField.exr
     PixelAspectRatio: 1
     screenWindowCenter: 0, 0
     screenWindowWidth: 1
+    thumbnail_height: 80
+    thumbnail_nchannels: 4
+    thumbnail_width: 80
+    oiio:RowsPerChunk: 32
     oiio:subimages: 1
     openexr:lineOrder: "increasingY"
     openexr:luminancechroma: 1
 Comparing "../openexr-images/LuminanceChroma/StarField.exr" and "StarField.exr"
+PASS
+Comparing "subset-R.exr" and "full-R.exr"
+PASS
+Comparing "subset-GB.exr" and "full-GB.exr"
 PASS

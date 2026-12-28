@@ -9,10 +9,11 @@
 #include <OpenImageIO/dassert.h>
 #include <OpenImageIO/half.h>
 #include <OpenImageIO/paramlist.h>
+#include <OpenImageIO/strutil.h>
 #include <OpenImageIO/ustring.h>
 
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
 
 
 void
@@ -102,41 +103,22 @@ ParamValue::operator=(ParamValue&& p) noexcept
 
 
 
-namespace Strutil {
-template<>
-inline short
-from_string<short>(string_view s)
-{
-    return static_cast<short>(Strutil::stoi(s));
-}
-
-
-template<>
-inline unsigned short
-from_string<unsigned short>(string_view s)
-{
-    return static_cast<unsigned short>(Strutil::stoi(s));
-}
-}  // namespace Strutil
-
-
-
 // helper to parse a list from a string
 template<class T>
 static void
 parse_elements(string_view value, ParamValue& p)
 {
     auto data = p.as_span<T>();
-    value.remove_prefix(value.find_first_not_of(" \t"));
     for (auto&& d : data) {
+        Strutil::skip_whitespace(value);
         // Make a temporary copy so we for sure have a 0-terminated string.
         std::string temp = value;
         // Grab the first value from it
         d = Strutil::from_string<T>(temp);
         // Skip the value (eat until we find a delimiter -- space, comma, tab)
-        value.remove_prefix(value.find_first_of(" ,\t"));
-        // Skip the delimiter
-        value.remove_prefix(value.find_first_not_of(" ,\t"));
+        (void)Strutil::parse_until(value, " ,\t");
+        // Skip the comma delimiter, if it exists (and any leading whitespace)
+        (void)Strutil::parse_char(value, ',');
         if (value.empty())
             break;  // done if nothing left to parse
     }
@@ -148,7 +130,15 @@ parse_elements(string_view value, ParamValue& p)
 ParamValue::ParamValue(string_view name, TypeDesc type, string_view value)
     : ParamValue(name, type, 1, cspan<std::byte>())
 {
-    if (type.basetype == TypeDesc::INT) {
+    if (type == TypeRational || type == TypeURational) {
+        // Accept either "x,y" or "x/y" here
+        std::string rational_values(value);
+        std::replace(rational_values.begin(), rational_values.end(), '/', ',');
+        if (type.basetype == TypeDesc::INT)
+            parse_elements<int>(rational_values, *this);
+        else if (type.basetype == TypeDesc::UINT)
+            parse_elements<unsigned int>(rational_values, *this);
+    } else if (type.basetype == TypeDesc::INT) {
         parse_elements<int>(value, *this);
     } else if (type.basetype == TypeDesc::UINT) {
         parse_elements<unsigned int>(value, *this);
@@ -379,17 +369,6 @@ ParamValue::clear_value() noexcept
 
 
 
-template<>
-size_t
-pvt::heapsize<ParamValue>(const ParamValue& pv)
-{
-    return (pv.m_nonlocal && pv.m_copy)
-               ? pv.m_nvalues * static_cast<int>(pv.m_type.size())
-               : 0;
-}
-
-
-
 ParamValueList::const_iterator
 ParamValueList::find(ustring name, TypeDesc type, bool casesensitive) const
 {
@@ -557,10 +536,16 @@ bool
 ParamValueList::getattribute(string_view name, TypeDesc type,
                              span<std::byte> value, bool casesensitive) const
 {
+    if (value.size_bytes() < type.size()) {
+        OIIO::errorfmt(
+            "ParamValueList::getattribute given a {}-byte span as data for a {}-byte attribute {} {}",
+            value.size_bytes(), type.size(), type, name);
+        OIIO_DASSERT(value.size_bytes() >= type.size());
+        return false;
+    }
     auto p = find(name, TypeUnknown, casesensitive);
     if (p != cend()) {
-        return convert_type(p->type(), p->data(), type, value.data());
-        // FIXME: some day, change this to a span-based call
+        return convert_type(p->type(), p->as_bytes(), type, value);
     } else {
         return false;
     }
@@ -605,15 +590,22 @@ ParamValueList::getattribute_indexed(string_view name, int index, TypeDesc type,
                                      span<std::byte> value,
                                      bool casesensitive) const
 {
+    if (value.size_bytes() < type.size()) {
+        OIIO::errorfmt(
+            "ParamValueList::getattribute_indexed given a {}-byte span as data for a {}-byte attribute {} {}",
+            value.size_bytes(), type.size(), type, name);
+        OIIO_DASSERT(value.size_bytes() >= type.size());
+        return false;
+    }
     auto p = find(name, TypeUnknown, casesensitive);
     if (p != cend()) {
-        if (index >= int(p->type().basevalues()))
+        if (index < 0 || index >= int(p->type().basevalues()))
             return false;
         TypeDesc basetype = p->type().scalartype();
         return convert_type(basetype,
-                            (const char*)p->data() + index * basetype.size(),
-                            type, value.data());
-        // FIXME: some day, change this to a span-based call
+                            p->as_bytes().subspan(index * basetype.size(),
+                                                  basetype.size()),
+                            type, value);
     } else {
         return false;
     }
@@ -848,9 +840,16 @@ bool
 ParamValueSpan::getattribute(string_view name, TypeDesc type,
                              span<std::byte> value, bool casesensitive) const
 {
+    if (value.size_bytes() < type.size()) {
+        OIIO::errorfmt(
+            "ParamValueSpan::getattribute given a {}-byte span as data for a {}-byte attribute {} {}",
+            value.size_bytes(), type.size(), type, name);
+        OIIO_DASSERT(value.size_bytes() >= type.size());
+        return false;
+    }
     auto p = find(name, TypeUnknown, casesensitive);
     if (p != cend()) {
-        return convert_type(p->type(), p->data(), type, value.data());
+        return convert_type(p->type(), p->as_bytes(), type, value);
     } else {
         return false;
     }
@@ -895,14 +894,22 @@ ParamValueSpan::getattribute_indexed(string_view name, int index, TypeDesc type,
                                      span<std::byte> value,
                                      bool casesensitive) const
 {
+    if (value.size_bytes() < type.size()) {
+        OIIO::errorfmt(
+            "ParamValueSpan::getattribute_indexed given a {}-byte span as data for a {}-byte attribute {} {}",
+            value.size_bytes(), type.size(), type, name);
+        OIIO_DASSERT(value.size_bytes() >= type.size());
+        return false;
+    }
     auto p = find(name, TypeUnknown, casesensitive);
     if (p != cend()) {
-        if (index >= int(p->type().basevalues()))
+        if (index < 0 || index >= int(p->type().basevalues()))
             return false;
         TypeDesc basetype = p->type().scalartype();
         return convert_type(basetype,
-                            (const char*)p->data() + index * basetype.size(),
-                            type, value.data());
+                            p->as_bytes().subspan(index * basetype.size(),
+                                                  basetype.size()),
+                            type, value);
     } else {
         return false;
     }
@@ -953,4 +960,13 @@ ParamValueSpan::getattribute_indexed(string_view name, int index,
 
 
 
-OIIO_NAMESPACE_END
+template<>
+size_t
+pvt::heapsize<ParamValue>(const ParamValue& pv)
+{
+    return (pv.m_nonlocal && pv.m_copy)
+               ? pv.m_nvalues * static_cast<int>(pv.m_type.size())
+               : 0;
+}
+
+OIIO_NAMESPACE_3_1_END

@@ -1,0 +1,133 @@
+Reading src/separate.tif
+src/separate.tif     :  128 x  128, 3 channel, uint8 tiff
+    SHA-1: 486088DECAE711C444FDCAB009C378F7783AD9C5
+    channel list: R, G, B
+    compression: "zip"
+    DateTime: "2020:10:25 15:32:04"
+    Orientation: 1 (normal)
+    planarconfig: "separate"
+    Software: "OpenImageIO 2.3.0dev : oiiotool --pattern fill:topleft=0,0,0:topright=1,0,0:bottomleft=0,1,0:bottomright=1,1,1 128x128 3 --planarconfig separate -scanline -attrib tiff:rowsperstrip 17 -d uint8 -o separate.tif"
+    oiio:BitsPerSample: 8
+    oiio:RowsPerChunk: 7
+    tiff:Compression: 8
+    tiff:PhotometricInterpretation: 2
+    tiff:PlanarConfiguration: 2
+    tiff:RowsPerStrip: 7
+Comparing "src/separate.tif" and "separate.tif"
+PASS
+oiiotool ERROR: read : "src/corrupt1.tif": Invalid bits per sample (5)
+Full command line was:
+> oiiotool --oiioattrib try_all_readers 0 --info -v src/corrupt1.tif
+oiiotool ERROR: read : File does not exist: "src/crash-1633.tif"
+Full command line was:
+> oiiotool --oiioattrib try_all_readers 0 --info -v src/crash-1633.tif
+oiiotool ERROR: read : File does not exist: "src/crash-1643.tif"
+Full command line was:
+> oiiotool --oiioattrib try_all_readers 0 --info src/crash-1643.tif -o out.exr
+iconvert ERROR copying "src/crash-1709.tif" to "crash-1709.exr" :
+	
+Reading gps.tif
+gps.tif              :   64 x   64, 3 channel, uint8 tiff
+    channel list: R, G, B
+    compression: "zip"
+    Orientation: 1 (normal)
+    planarconfig: "contig"
+    Exif:ColorSpace: 1
+    Exif:SubjectDistance: 0 (0 m)
+    GPS:Altitude: 2377 (2377 m)
+    GPS:DestBearing: 0
+    GPS:DestBearingRef: "T" (true north)
+    GPS:DestDistance: 0
+    GPS:DestDistanceRef: "K" (km)
+    GPS:DestLatitude: 0, 0, 0
+    GPS:DestLatitudeRef: "N"
+    GPS:DestLongitude: 0, 0, 0
+    GPS:DestLongitudeRef: "E"
+    GPS:Latitude: 40, 2, 22.686
+    GPS:LatitudeRef: "N"
+    GPS:Longitude: 105, 15, 10.152
+    GPS:LongitudeRef: "W"
+    GPS:Track: 146.254
+    GPS:TrackRef: "T" (true north)
+    oiio:BitsPerSample: 8
+    oiio:ColorSpace: "srgb_rec709_scene"
+    oiio:RowsPerChunk: 32
+    tiff:Compression: 8
+    tiff:PhotometricInterpretation: 2
+    tiff:PlanarConfiguration: 1
+    tiff:RowsPerStrip: 32
+iconvert ERROR copying "src/crash-cmyk-e12b.tif" to "out.tif" :
+	Decoding error at scanline 0, invalid distance too far back
+Reading src/crash-cmyk-1bit.tif
+src/crash-cmyk-1bit.tif :   73 x   43, 3 channel, uint1 tiff
+    SHA-1: 7E9169CEC1B8ABD56C3604AAD37761DBD8FE0F2A
+    channel list: R, G, B
+    compression: "none"
+    DocumentName: "flower-separated-contig-08.tif"
+    Orientation: 1 (normal)
+    planarconfig: "contig"
+    ResolutionUnit: "in"
+    XResolution: 0
+    YResolution: 72
+    oiio:BitsPerSample: 1
+    oiio:RowsPerChunk: 28
+    tiff:ColorSpace: "CMYK"
+    tiff:Compression: 1
+    tiff:PhotometricInterpretation: 5
+    tiff:PlanarConfiguration: 1
+    tiff:RowsPerStrip: 28
+oiiotool ERROR: read : "src/crash-rawstrip-offset-past-eof.tif": TIFFReadRawStrip failed reading line y=0: Read error at scanline 4294967295; got 0 bytes, expected 28
+Full command line was:
+> oiiotool --oiioattrib try_all_readers 0 src/crash-rawstrip-offset-past-eof.tif -o out.exr
+Computing diff of "src/cmyk-1bit-tiled.tif" vs "src/cmyk-1bit-strip.tif"
+PASS
+Computing diff of "src/cmyk-4bit-planar-tiled.tif" vs "src/cmyk-4bit-planar-strip.tif"
+PASS
+Computing diff of "src/cmyk-8bit-tiled.tif" vs "src/cmyk-8bit-strip.tif"
+PASS
+Computing diff of "src/cmyk-12bit-tiled.tif" vs "src/cmyk-12bit-strip.tif"
+PASS
+Computing diff of "src/cmyk-16bit-tiled.tif" vs "src/cmyk-16bit-strip.tif"
+PASS
+Computing diff of "src/rgb-24bit-tiled.tif" vs "src/rgb-24bit-strip.tif"
+PASS
+RowsPerChunk=32 avg=0.499519
+Reading inks.tif
+inks.tif             :    4 x    4, 3 channel, uint8 tiff
+    channel list: Gold, Silver, Copper
+    compression: "zip"
+    Orientation: 1 (normal)
+    planarconfig: "contig"
+    oiio:BitsPerSample: 8
+    oiio:ColorSpace: "color separated"
+    oiio:RowsPerChunk: 4
+    tiff:ColorSpace: "color separated"
+    tiff:Compression: 8
+    tiff:PhotometricInterpretation: 5
+    tiff:PlanarConfiguration: 1
+    tiff:RowsPerStrip: 32
+Reading src/inknames-mismatch.tif
+src/inknames-mismatch.tif :    4 x    4, 3 channel, uint8 tiff
+    channel list: Gold, Silver, Copper
+    compression: "zip"
+    Orientation: 1 (normal)
+    planarconfig: "contig"
+    oiio:BitsPerSample: 8
+    oiio:ColorSpace: "color separated"
+    oiio:RowsPerChunk: 4
+    tiff:ColorSpace: "color separated"
+    tiff:Compression: 8
+    tiff:PhotometricInterpretation: 5
+    tiff:PlanarConfiguration: 1
+    tiff:RowsPerStrip: 32
+oiiotool ERROR: read : "src/shadow-many-channels.tif": 1100 channels exceeds "limits:channels" = 1024. Possible corrupt input?
+If you're sure this is a valid file, raise the OIIO global attribute "limits:channels".
+Full command line was:
+> oiiotool --info --hash src/shadow-many-channels.tif
+nchannels=4
+avg=0.501961,0.501961,0.501961
+nchannels=4
+avg=0.501961,0.501961,0.501961
+Keywords=alphabet ObjectName=Title
+Comparing "check1.tif" and "ref/check1.tif"
+PASS

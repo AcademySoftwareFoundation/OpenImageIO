@@ -16,7 +16,7 @@
 #include "imageio_pvt.h"
 
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
 
 
 template<class D, class S>
@@ -56,7 +56,14 @@ static bool
 deep_paste_(ImageBuf& dst, const ImageBuf& src, ROI dstroi, ROI srcroi,
             int nthreads)
 {
-    OIIO_ASSERT(dst.deep() && src.deep());
+    // Deep pixels are copied whole, so channel offsets and subsets can't
+    // be honored.
+    if (dstroi.chbegin != 0 || srcroi.chbegin != 0
+        || srcroi.chend < src.nchannels()) {
+        dst.errorfmt("paste: channel offsets and subsets are not supported "
+                     "for deep images");
+        return false;
+    }
     int relative_x = dstroi.xbegin - srcroi.xbegin;
     int relative_y = dstroi.ybegin - srcroi.ybegin;
     int relative_z = dstroi.zbegin - srcroi.zbegin;
@@ -69,8 +76,33 @@ deep_paste_(ImageBuf& dst, const ImageBuf& src, ROI dstroi, ROI srcroi,
     // be a slow series of allocations and copies. If this is a problem, we
     // can return to optimize it somehow.
     if (!dst.initialized()) {
-        dst.reset(src.spec());
+        // Like IBAprep for the flat case: dst takes the destination region.
+        ImageSpec spec = src.spec();
+        set_roi(spec, dstroi);
+        set_roi_full(spec, dstroi);
+        spec.tile_width  = 0;
+        spec.tile_height = 0;
+        spec.tile_depth  = 0;
+        dst.reset(spec);
+        if (!dst.initialized())
+            return false;  // reset already set the error
     }
+    OIIO_ASSERT(dst.deep() && src.deep());
+    if (dst.nchannels() != src.nchannels()) {
+        dst.errorfmt("paste: deep images must have the same number of "
+                     "channels ({} vs {})",
+                     dst.nchannels(), src.nchannels());
+        return false;
+    }
+
+    // Clip to the part of srcroi that lands within dst's data window.
+    srcroi = roi_intersection(
+        srcroi, ROI(dst.xbegin() - relative_x, dst.xend() - relative_x,
+                    dst.ybegin() - relative_y, dst.yend() - relative_y,
+                    dst.zbegin() - relative_z, dst.zend() - relative_z,
+                    srcroi.chbegin, srcroi.chend));
+    if (srcroi.width() <= 0 || srcroi.height() <= 0 || srcroi.depth() <= 0)
+        return true;  // nothing overlaps
     // std::cout << "Reset: " << t.lap() << "\n";
     for (int z = srcroi.zbegin; z < srcroi.zend; ++z) {
         for (int y = srcroi.ybegin; y < srcroi.yend; ++y) {
@@ -83,7 +115,11 @@ deep_paste_(ImageBuf& dst, const ImageBuf& src, ROI dstroi, ROI srcroi,
     }
     // std::cout << "set samples: " << t.lap() << "\n";
 
-    // Now we can do the deep pixel copies in parallel.
+    // Now we can do the deep pixel copies in parallel. Pixels outside
+    // src's data window were given zero samples above; nothing to copy.
+    srcroi = roi_intersection(srcroi, src.roi());
+    if (srcroi.width() <= 0 || srcroi.height() <= 0 || srcroi.depth() <= 0)
+        return true;
     using namespace ImageBufAlgo;
     parallel_image(srcroi, nthreads, [&](ROI roi) {
         for (int z = roi.zbegin; z < roi.zend; ++z) {
@@ -105,7 +141,7 @@ bool
 ImageBufAlgo::paste(ImageBuf& dst, int xbegin, int ybegin, int zbegin,
                     int chbegin, const ImageBuf& src, ROI srcroi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::paste");
+    OIIO::pvt::LoggedTimer logtime("IBA::paste");
     if (!srcroi.defined())
         srcroi = get_roi(src.spec());
 
@@ -189,23 +225,59 @@ bool
 ImageBufAlgo::copy(ImageBuf& dst, const ImageBuf& src, TypeDesc convert,
                    ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::copy");
+    OIIO::pvt::LoggedTimer logtime("IBA::copy");
     if (&dst == &src)  // trivial copy to self
         return true;
 
-    roi.chend = std::min(roi.chend, src.nchannels());
+    roi.chend           = std::min(roi.chend, src.nchannels());
+    bool dst_had_pixels = dst.initialized();
     if (!dst.initialized()) {
         ImageSpec newspec = src.spec();
         if (!roi.defined())
             roi = src.roi();
+        if (roi.chend < 1) {
+            dst.errorfmt("copy: invalid channel range [{},{})", roi.chbegin,
+                         roi.chend);
+            return false;
+        }
         set_roi(newspec, roi);
+        // Keep only the first roi.chend channels' descriptions
         newspec.nchannels = roi.chend;
+        newspec.channelnames.resize(roi.chend);
+        if (newspec.channelformats.size())
+            newspec.channelformats.resize(roi.chend);
+        if (newspec.alpha_channel >= roi.chend)
+            newspec.alpha_channel = -1;
+        if (newspec.z_channel >= roi.chend)
+            newspec.z_channel = -1;
         if (convert != TypeUnknown)
             newspec.set_format(convert);
         dst.reset(newspec);
     }
-    IBAprep(roi, &dst, &src, IBAprep_SUPPORT_DEEP);
+    if (!IBAprep(roi, &dst, &src,
+                 IBAprep_SUPPORT_DEEP | IBAprep_CLAMP_MUTUAL_NCHANNELS))
+        return false;
+    if (roi.chbegin >= roi.chend)
+        return true;  // no channels in common, nothing to do
     if (dst.deep()) {
+        // A deep pixel's sample count is shared by all its channels, so
+        // copying only some of them can't change it without clobbering the
+        // others. Refuse rather than lose data. (A dst we just allocated,
+        // or an empty dst pixel, has no data to lose.)
+        if (dst_had_pixels
+            && (roi.chbegin > 0 || roi.chend < dst.nchannels())) {
+            ImageBuf::ConstIterator<float> s(src, roi);
+            for (ImageBuf::ConstIterator<float> d(dst, roi); !d.done();
+                 ++d, ++s) {
+                if (d.deep_samples() != 0
+                    && d.deep_samples() != s.deep_samples()) {
+                    dst.errorfmt(
+                        "copy: can't copy a subset of deep channels into "
+                        "pixels with a different number of samples");
+                    return false;
+                }
+            }
+        }
         // If it's deep, figure out the sample allocations first, because
         // it's not thread-safe to do that simultaneously with copying the
         // values.
@@ -253,7 +325,7 @@ ImageBufAlgo::copy(const ImageBuf& src, TypeDesc convert, ROI roi, int nthreads)
 bool
 ImageBufAlgo::crop(ImageBuf& dst, const ImageBuf& src, ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::crop");
+    OIIO::pvt::LoggedTimer logtime("IBA::crop");
     dst.clear();
     roi.chend = std::min(roi.chend, src.nchannels());
     if (!IBAprep(roi, &dst, &src, IBAprep_SUPPORT_DEEP))
@@ -307,7 +379,7 @@ ImageBufAlgo::crop(const ImageBuf& src, ROI roi, int nthreads)
 bool
 ImageBufAlgo::cut(ImageBuf& dst, const ImageBuf& src, ROI roi, int nthreads)
 {
-    // pvt::LoggedTimer logtime("IBA::cut");
+    // OIIO::pvt::LoggedTimer logtime("IBA::cut");
     // Don't log, because all the work is inside crop, which already logs
     bool ok = crop(dst, src, roi, nthreads);
     if (!ok)
@@ -369,8 +441,8 @@ bool
 ImageBufAlgo::circular_shift(ImageBuf& dst, const ImageBuf& src, int xshift,
                              int yshift, int zshift, ROI roi, int nthreads)
 {
-    pvt::LoggedTimer logtime("IBA::circular_shift");
-    if (!IBAprep(roi, &dst, &src))
+    OIIO::pvt::LoggedTimer logtime("IBA::circular_shift");
+    if (!IBAprep(roi, &dst, &src, IBAprep_CLAMP_MUTUAL_NCHANNELS))
         return false;
     bool ok;
     OIIO_DISPATCH_COMMON_TYPES2(ok, "circular_shift", circular_shift_,
@@ -395,4 +467,4 @@ ImageBufAlgo::circular_shift(const ImageBuf& src, int xshift, int yshift,
 
 
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

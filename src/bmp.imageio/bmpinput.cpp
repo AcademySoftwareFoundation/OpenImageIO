@@ -41,8 +41,8 @@ private:
     std::vector<bmp_pvt::color_table> m_colortable;
     std::vector<unsigned char> fscanline;       // temp space: read from file
     std::vector<unsigned char> m_uncompressed;  // uncompressed palette image
-    uint32_t m_right_shifts[3];
-    uint32_t m_bit_counts[3];
+    uint32_t m_right_shifts[4];
+    uint32_t m_bit_counts[4];
     bool m_allgray;
 
     void init(void)
@@ -182,23 +182,23 @@ BmpInput::open(const std::string& name, ImageSpec& newspec,
     //     m_dib_header.size, m_dib_header.size, m_dib_header.width,
     //     m_dib_header.height, m_dib_header.cplanes, m_dib_header.bpp);
 
-    const int nchannels = (m_dib_header.bpp == 32) ? 4 : 3;
-    const int height    = (m_dib_header.height >= 0) ? m_dib_header.height
-                                                     : -m_dib_header.height;
-    m_spec = ImageSpec(m_dib_header.width, height, nchannels, TypeDesc::UINT8);
+    const int nchannels  = (m_dib_header.bpp == 32) ? 4 : 3;
+    const int64_t height = (m_dib_header.height >= 0)
+                               ? int64_t(m_dib_header.height)
+                               : -int64_t(m_dib_header.height);
+
+    m_spec = ImageSpec(m_dib_header.width, int(height), nchannels,
+                       TypeDesc::UINT8);
+    if (!check_open(m_spec, { 0, 1 << 16, 0, 1 << 16, 0, 1, 0, 4 })
+        || !check_compression_ratio(m_spec, ioproxy()->size())) {
+        close();
+        return false;
+    }
+
     if (m_dib_header.hres > 0 && m_dib_header.vres > 0) {
         m_spec.attribute("XResolution", (int)m_dib_header.hres);
         m_spec.attribute("YResolution", (int)m_dib_header.vres);
         m_spec.attribute("ResolutionUnit", "m");
-    }
-    if (m_spec.width < 1 || m_spec.height < 1 || m_spec.nchannels < 1
-        || m_spec.image_bytes() < 1
-        || m_spec.image_pixels() > std::numeric_limits<uint32_t>::max()) {
-        errorfmt(
-            "Invalid image size {} x {} ({} chans, {}), is likely corrupted",
-            m_spec.width, m_spec.height, m_spec.nchannels, m_spec.format);
-        close();
-        return false;
     }
 
     // Compute channel shifts & masks (only relevant for 16bpp case)
@@ -211,6 +211,7 @@ BmpInput::open(const std::string& name, ImageSpec& newspec,
     calc_shifts(m_dib_header.red_mask, m_bit_counts[0], m_right_shifts[0]);
     calc_shifts(m_dib_header.green_mask, m_bit_counts[1], m_right_shifts[1]);
     calc_shifts(m_dib_header.blue_mask, m_bit_counts[2], m_right_shifts[2]);
+    calc_shifts(m_dib_header.alpha_mask, m_bit_counts[3], m_right_shifts[3]);
 
     // computing size of one scanline - this is the size of one scanline that
     // is stored in the file, not in the memory
@@ -226,8 +227,10 @@ BmpInput::open(const std::string& name, ImageSpec& newspec,
         break;
     case 8:
         m_padded_scanline_size = (m_spec.width + 3) & ~3;
-        if (!read_color_table())
+        if (!read_color_table()) {
+            close();
             return false;
+        }
         m_allgray = monodetect && color_table_is_all_gray();
         if (m_allgray) {
             m_spec.nchannels = 1;  // make it look like a 1-channel image
@@ -237,17 +240,22 @@ BmpInput::open(const std::string& name, ImageSpec& newspec,
     case 4:
         swidth                 = (m_spec.width + 1) / 2;
         m_padded_scanline_size = (swidth + 3) & ~3;
-        if (!read_color_table())
+        if (!read_color_table()) {
+            close();
             return false;
+        }
         break;
     case 1:
         swidth                 = (m_spec.width + 7) / 8;
         m_padded_scanline_size = (swidth + 3) & ~3;
-        if (!read_color_table())
+        if (!read_color_table()) {
+            close();
             return false;
+        }
         break;
     default:
         errorfmt("Unsupported BMP bit depth: {}", m_dib_header.bpp);
+        close();
         return false;
     }
     if (m_dib_header.bpp <= 16)
@@ -259,10 +267,18 @@ BmpInput::open(const std::string& name, ImageSpec& newspec,
     case WINDOWS_V5: m_spec.attribute("bmp:version", 5); break;
     }
 
+    if (m_dib_header.cpalete && !m_colortable.size()) {
+        errorfmt(
+            "BMP error: bad BPP ({}) for palette image -- presumed corrupt file",
+            m_dib_header.bpp);
+        close();
+        return false;
+    }
+
     // Default presumption is that a BMP file is meant to look reasonable on a
     // display, so assume it's sRGB. This is not really correct -- see the
     // comments below.
-    m_spec.attribute("oiio:ColorSpace", "sRGB");
+    m_spec.attribute("oiio:ColorSpace", "srgb_rec709_scene");
 #if 0
     if (m_dib_header.size >= WINDOWS_V4
         && m_dib_header.cs_type == CSType::CalibratedRGB) {
@@ -302,8 +318,8 @@ BmpInput::read_rle_image()
     m_uncompressed.clear();
     m_uncompressed.resize(m_spec.image_pixels());
     // Note: the clear+resize zeroes out the buffer
-    bool ok = true;
-    int y = 0, x = 0;
+    bool ok   = true;
+    int64_t y = 0, x = 0;
     while (ok) {
         // Strutil::print("currently at {},{}\n", x, y);
         unsigned char rle_pair[2];
@@ -386,19 +402,36 @@ BmpInput::read_native_scanline(int subimage, int miplevel, int y, int /*z*/,
     if (!seek_subimage(subimage, miplevel))
         return false;
 
-    if (y < 0 || y > m_spec.height)
+    if (y < 0 || y >= m_spec.height)
         return false;
 
     size_t scanline_bytes = m_spec.scanline_bytes();
     uint8_t* mscanline    = (uint8_t*)data;
-    if (m_dib_header.compression == RLE4_COMPRESSION
-        || m_dib_header.compression == RLE8_COMPRESSION) {
-        for (int x = 0; x < m_spec.width; ++x) {
-            int p = m_uncompressed[(m_spec.height - 1 - y) * m_spec.width + x];
-            auto& c              = colortable(p);
-            mscanline[3 * x]     = c.r;
-            mscanline[3 * x + 1] = c.g;
-            mscanline[3 * x + 2] = c.b;
+    if ((m_dib_header.compression == RLE4_COMPRESSION
+         || m_dib_header.compression == RLE8_COMPRESSION)
+        && m_colortable.size()) {
+        if (m_spec.nchannels == 1) {
+            OIIO_CONTRACT_ASSERT(m_allgray);
+            for (int x = 0; x < m_spec.width; ++x) {
+                int p
+                    = m_uncompressed[int64_t(m_spec.height - 1 - y) * m_spec.width
+                                     + x];
+                auto& c      = colortable(p);
+                mscanline[x] = c.r;
+                // For the "all gray" case, rgb are equal and we're filling in
+                // a 1-channel data buffer.
+            }
+        } else {
+            OIIO_CONTRACT_ASSERT(m_spec.nchannels == 3);
+            for (int x = 0; x < m_spec.width; ++x) {
+                int p
+                    = m_uncompressed[int64_t(m_spec.height - 1 - y) * m_spec.width
+                                     + x];
+                auto& c              = colortable(p);
+                mscanline[3 * x]     = c.r;
+                mscanline[3 * x + 1] = c.g;
+                mscanline[3 * x + 2] = c.b;
+            }
         }
         return true;
     }
@@ -407,11 +440,49 @@ BmpInput::read_native_scanline(int subimage, int miplevel, int y, int /*z*/,
     if (m_dib_header.height >= 0)
         y = m_spec.height - y - 1;
     const int64_t scanline_off = y * m_padded_scanline_size;
+    const int64_t scanline_pos = int64_t(m_bmp_header.offset) + scanline_off;
+
+    // A corrupt header can place the scanline outside the file. The IOProxy
+    // will reject such a read, but validate the position explicitly so we
+    // fail cleanly instead of relying on a bad seek being caught downstream.
+    if (m_padded_scanline_size < 0 || scanline_pos < 0
+        || scanline_pos + m_padded_scanline_size > int64_t(ioproxy()->size())) {
+        errorfmt("Invalid scanline position in BMP file");
+        return false;
+    }
 
     fscanline.resize(m_padded_scanline_size);
-    ioseek(m_bmp_header.offset + scanline_off);
+    ioseek(scanline_pos);
     if (!ioread(fscanline.data(), m_padded_scanline_size)) {
         return false;  // Read failed
+    }
+
+    if (m_dib_header.bpp == 32 && m_dib_header.compression == 3
+        && (m_dib_header.size == WINDOWS_V4
+            || m_dib_header.size == WINDOWS_V5)) {
+        for (unsigned int i = 0, j = 0; j < scanline_bytes; i += 4, j += 4) {
+            uint32_t pixel = *(uint32_t*)&fscanline[i];
+            mscanline[j + 0]
+                = (uint8_t)bit_range_convert((pixel & m_dib_header.red_mask)
+                                                 >> m_right_shifts[0],
+                                             m_bit_counts[0], 8);
+            mscanline[j + 1]
+                = (uint8_t)bit_range_convert((pixel & m_dib_header.green_mask)
+                                                 >> m_right_shifts[1],
+                                             m_bit_counts[1], 8);
+            mscanline[j + 2]
+                = (uint8_t)bit_range_convert((pixel & m_dib_header.blue_mask)
+                                                 >> m_right_shifts[2],
+                                             m_bit_counts[2], 8);
+            if (m_dib_header.alpha_mask == 0) {
+                mscanline[j + 3] = 255;
+            } else {
+                mscanline[j + 3] = (uint8_t)bit_range_convert(
+                    (pixel & m_dib_header.alpha_mask) >> m_right_shifts[3],
+                    m_bit_counts[3], 8);
+            }
+        }
+        return true;
     }
 
     // in each case we process only first m_spec.scanline_bytes () bytes

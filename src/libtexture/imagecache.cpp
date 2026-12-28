@@ -36,7 +36,7 @@
 #include "imageio_pvt.h"
 
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
 using namespace pvt;
 using ImageDims    = ImageCacheFile::ImageDims;
 using LevelInfo    = ImageCacheFile::LevelInfo;
@@ -50,7 +50,17 @@ spin_mutex ImageCacheImpl::m_perthread_info_mutex;
 
 namespace {  // anonymous
 
-static thread_local tsl::robin_map<uint64_t, std::string> imcache_error_messages;
+// When a file can only be read in whole groups of scanlines, we make our
+// fake tiles hold a whole number of those groups (see the autotile logic in
+// ImageCacheFile::open). This caps how big that is allowed to make one tile.
+// Beyond this, so few tiles fit in the cache that the extra eviction costs
+// more than the redundant decompression it saves, so we stop aligning and
+// keep the tiles small.
+static const imagesize_t max_autotile_bytes = 16 * 1024 * 1024;
+
+
+OIIO_TLS_OBJECT(imcache_error_messages, tsl::robin_map<uint64_t, std::string>)
+
 static std::shared_ptr<ImageCache> shared_image_cache;
 static spin_mutex shared_image_cache_mutex;
 
@@ -60,7 +70,7 @@ static ustring s_textureformat("textureformat"), s_fileformat("fileformat");
 static ustring s_format("format"), s_cachedformat("cachedformat");
 static ustring s_channels("channels"), s_cachedpixeltype("cachedpixeltype");
 static ustring s_exists("exists"), s_broken("broken");
-static ustring s_UDIM("UDIM");
+static ustring s_UDIM("UDIM"), s_udim("udim");
 static ustring s_subimages("subimages"), s_miplevels("miplevels");
 static ustring s_datawindow("datawindow"), s_displaywindow("displaywindow");
 static ustring s_averagecolor("averagecolor"), s_averagealpha("averagealpha");
@@ -69,8 +79,8 @@ static ustring s_constantalpha("constantalpha");
 
 // constantly increasing, so we can avoid issues if an ImageCache pointer is re-used after being freed
 static std::atomic_int64_t imagecache_next_id = 0;
-static thread_local tsl::robin_map<uint64_t, ImageCachePerThreadInfo*>
-    imagecache_per_thread_infos;
+OIIO_TLS_OBJECT(imagecache_per_thread_infos,
+                tsl::robin_map<uint64_t, ImageCachePerThreadInfo*>)
 
 
 // Functor to compare filenames
@@ -301,10 +311,7 @@ has_one_tile(const T& s)
 
 
 LevelInfo::LevelInfo(ImageSpec* spec_, ImageDims* dims_)
-    : m_dims(dims_)
-    , nxtiles(1)
-    , nytiles(1)
-    , nztiles(1)
+    : m_dims(dims_), nxtiles(1), nytiles(1), nztiles(1)
 {
     OIIO_DASSERT(spec_);
     const ImageDims& dims = m_dims ? *m_dims : ImageDims::convert(*spec_);
@@ -312,6 +319,8 @@ LevelInfo::LevelInfo(ImageSpec* spec_, ImageDims* dims_)
     full_pixel_range      = has_full_pixel_range(dims);
     onetile               = has_one_tile(dims);
     polecolorcomputed     = false;
+    untiled               = false;
+    autotiled             = false;
     // Allocate bit field for which tiles have been read at least once.
     if (!onetile) {
         nxtiles = (dims.width + dims.tile_width - 1) / dims.tile_width;
@@ -337,6 +346,8 @@ LevelInfo::LevelInfo(const LevelInfo& src)
     , full_pixel_range(src.full_pixel_range)
     , onetile(src.onetile)
     , polecolorcomputed(src.polecolorcomputed)
+    , untiled(src.untiled)
+    , autotiled(src.autotiled)
 {
     if (src.polecolor) {
         polecolor.reset(new float[2 * nchannels]);
@@ -399,7 +410,10 @@ ImageCacheFile::ImageCacheFile(ImageCacheImpl& imagecache,
 
 
 
-ImageCacheFile::~ImageCacheFile() { close(); }
+ImageCacheFile::~ImageCacheFile()
+{
+    close();
+}
 
 
 
@@ -488,7 +502,7 @@ ImageCacheFile::SubimageInfo::init(ImageCacheFile& icfile, ImageSpec* spec_,
     // See if there's a constant color tag
     string_view software = spec.get_string_attribute("Software");
     bool from_maketx     = Strutil::istarts_with(software, "OpenImageIO")
-                       || Strutil::istarts_with(software, "maketx");
+                           || Strutil::istarts_with(software, "maketx");
 
     string_view constant_color = spec.get_string_attribute(
         "oiio:ConstantColor");
@@ -767,8 +781,8 @@ ImageCacheFile::open(ImageCachePerThreadInfo* thread_info)
         // an unnecessary file open.
         std::string fmt;
         if (m_imagecache.trust_file_extensions()
-            && m_filename.find('?') != m_filename.npos)
-            fmt = OIIO::Filesystem::extension(fmt, false);
+            && m_filename.find('?') == m_filename.npos)
+            fmt = OIIO::Filesystem::extension(m_filename.string(), false);
         else
             fmt = m_filename.string();
         inp = ImageInput::create(fmt, false, &configspec, nullptr,
@@ -840,12 +854,16 @@ ImageCacheFile::open(ImageCachePerThreadInfo* thread_info)
         ImageSpec* sispec       = nullptr;
         bool clamp_texture_dims = false;
         do {
+            bool lvl_untiled = false, lvl_autotiled = false;
             nativespec = inp->spec(nsubimages, nmip);
             if (nativespec.nchannels > std::numeric_limits<uint16_t>::max())
                 return invalid_file(
                     "Images with more than 65535 channels are not supported.");
+            OIIO::pvt::sanitize_channel_designations(nativespec);
             tempspec = nativespec;
             if (nmip == 0) {
+                OIIO::pvt::set_source_provenance(tempspec, inp->format_name(),
+                                                 m_filename.string());
                 sispec = find_or_create_spec(nsubimages, tempspec);
                 OIIO_DASSERT(sispec);
                 // Things to do on MIP level 0, i.e. once per subimage
@@ -860,15 +878,26 @@ ImageCacheFile::open(ImageCachePerThreadInfo* thread_info)
             }
             if (tempspec.tile_width == 0 || tempspec.tile_height == 0) {
                 si.untiled   = true;
+                lvl_untiled  = true;
                 int autotile = imagecache().autotile();
-                // Special consideration: for TIFF files, there is extra
-                // efficiency from making our fake tiles correspond to the
-                // strips. (N.B.: for non-TIFF files, this attribute will
-                // be absent and thus default to 0.)
-                int rps = tempspec["tiff:RowsPerStrip"].get<int>();
-                if (rps > 1)
-                    autotile = round_to_multiple(std::max(autotile, 64), rps);
-                si.autotiled = (autotile != 0);
+                // Special consideration: a file that reads groups of
+                // scanlines at a time (TIFF strips, EXR compressed chunks) is
+                // better to break into "tiles" of a reasonable multiple of
+                // that number of scanlines, and full image width. (N.B.: for
+                // files that don't read in groups, this attribute will be
+                // absent and thus default to 0.)
+                int rps = tempspec["oiio:RowsPerChunk"].get<int>();
+                if (rps > 1) {
+                    int target  = std::max(autotile, 64);
+                    int aligned = round_to_multiple(target, rps);
+                    // But not if that makes one tile so big that too few of
+                    // them fit in the cache.
+                    autotile = (imagesize_t(aligned) * tempspec.scanline_bytes()
+                                <= max_autotile_bytes)
+                                   ? aligned
+                                   : target;
+                }
+                lvl_autotiled = (autotile != 0);
                 if (autotile) {
                     // Automatically make it appear as if it's tiled
                     if (imagecache().autoscanline() || rps > 1) {
@@ -916,6 +945,8 @@ ImageCacheFile::open(ImageCachePerThreadInfo* thread_info)
                 OIIO_DASSERT(dims);
             }
             si.levels.emplace_back(LevelInfo(sispec, dims));
+            si.levels.back().untiled   = lvl_untiled;
+            si.levels.back().autotiled = lvl_autotiled;
             ++nmip;
         } while (inp->seek_subimage(nsubimages, nmip));
 
@@ -1048,7 +1079,7 @@ ImageCacheFile::init_from_spec()
     }
 
     // Squash some problematic texture metadata if we suspect it's wrong
-    pvt::check_texture_metadata_sanity(this->spec(0));
+    OIIO::pvt::check_texture_metadata_sanity(this->spec(0));
 
     // See if there's a SHA-1 hash in the image description
     string_view fing = spec.get_string_attribute("oiio:SHA-1");
@@ -1087,6 +1118,14 @@ ImageCacheFile::read_tile(ImageCachePerThreadInfo* thread_info,
     const SubimageInfo& si(subimageinfo(subimage));
     const ImageDims& dims(si.leveldims(miplevel));
 
+    if (si.spec().deep) {
+        if (errors_should_issue())
+            imagecache().error(
+                "\"{}\" is a deep image, which ImageCache cannot read as pixels",
+                filename());
+        return false;
+    }
+
     // Special case for un-MIP-mapped
     if (si.unmipped && miplevel != 0)
         return read_unmipped(thread_info, id, data);
@@ -1096,7 +1135,7 @@ ImageCacheFile::read_tile(ImageCachePerThreadInfo* thread_info,
         return false;
 
     // Special case for untiled images -- need to do tile emulation
-    if (si.untiled)
+    if (si.levelinfo(miplevel).untiled)
         return read_untiled(thread_info, inp.get(), id, data);
 
     // Ordinary tiled
@@ -1141,8 +1180,10 @@ ImageCacheFile::read_tile(ImageCachePerThreadInfo* thread_info,
         if (id.colortransformid() > 0) {
             // OIIO::print("CONVERT id {} {},{} to cs {}\n", filename(), id.x(), id.y(),
             //       id.colortransformid());
+            // The tile holds only channels [chbegin,chend).
             ImageSpec tilespec(dims.tile_width, dims.tile_height,
-                               dims.nchannels, format);
+                               id.nchannels(), format);
+            tilespec.depth = tilespec.full_depth = dims.tile_depth;
             ImageBuf wrapper(tilespec, make_cspan((const std::byte*)data,
                                                   tilespec.image_bytes()));
             ImageBufAlgo::colorconvert(
@@ -1289,7 +1330,7 @@ ImageCacheFile::read_untiled(ImageCachePerThreadInfo* thread_info,
     ImageSpec::auto_stride(xstride, ystride, zstride, format, nchans, tw, th);
 
     bool ok = true;
-    if (subimageinfo(subimage).autotiled) {
+    if (si.levelinfo(miplevel).autotiled) {
         // Auto-tile is on, with a tile size that isn't the whole image.
         // We're only being asked for one tile, but since it's a
         // scanline image, we are forced to read (at the very least) a
@@ -1318,6 +1359,7 @@ ImageCacheFile::read_untiled(ImageCachePerThreadInfo* thread_info,
             std::string err = inp->geterror();
             if (!err.empty() && errors_should_issue())
                 imagecache().error("{}", err);
+            return false;
         }
         size_t b = (y1 - y0 + 1) * si.get_scanline_bytes(miplevel);
         thread_info->m_stats.bytes_read += b;
@@ -1353,6 +1395,13 @@ ImageCacheFile::read_untiled(ImageCachePerThreadInfo* thread_info,
         }
     } else {
         // No auto-tile -- the tile is the whole image
+        if (tw < dims.width || th < dims.height
+            || std::max(dims.tile_depth, 1) < dims.depth) {
+            if (errors_should_issue())
+                imagecache().error("Invalid tile geometry for \"{}\"",
+                                   filename());
+            return false;
+        }
         ok = inp->read_image(subimage, miplevel, chbegin, chend, format, data,
                              xstride, ystride, zstride);
         if (!ok) {
@@ -1402,8 +1451,8 @@ ImageCacheFile::release()
         // pressure on the cache, it'll get freed next time around.
         return;
     }
-    if (m_used)
-        m_used = false;
+    if (m_used.load(std::memory_order_relaxed))
+        m_used.store(false, std::memory_order_relaxed);
     else if (m_allow_release)
         close();
     m_input_mutex.unlock();
@@ -1539,18 +1588,26 @@ ImageCacheImpl::find_file(ustring filename,
 #if IMAGECACHE_TIME_STATS
         Timer timer;
 #endif
-        size_t bin                  = m_files.lock_bin(filename);
-        FilenameMap::iterator found = m_files.find(filename, false);
-        if (found) {
-            tf = found->second.get();
-        } else {
-            // No such entry in the file cache.  Add it, but don't open yet.
-            tf = new ImageCacheFile(*this, thread_info, filename, creator,
-                                    config);
-            m_files.insert(filename, tf, false);
-            newfile = true;
+        bool found = false;
+        {
+            // Unlock the bin even if the ImageCacheFile ctor throws.
+            struct BinLock {
+                FilenameMap& map;
+                size_t bin;
+                ~BinLock() { map.unlock_bin(bin); }
+            } binlock { m_files, m_files.lock_bin(filename) };
+            FilenameMap::iterator it = m_files.find(filename, false);
+            if (it) {
+                found = true;
+                tf    = it->second.get();
+            } else {
+                // No such entry in the file cache. Add it, but don't open yet.
+                tf = new ImageCacheFile(*this, thread_info, filename, creator,
+                                        config);
+                m_files.insert(filename, tf, false);
+                newfile = true;
+            }
         }
-        m_files.unlock_bin(bin);
         if (replace && found) {
             invalidate(filename, true);
             tf->reset(creator, config);
@@ -1791,9 +1848,7 @@ ImageCacheImpl::set_min_cache_size(long long newsize)
 
 
 
-ImageCacheTile::ImageCacheTile(const TileID& id)
-    : m_id(id)
-    , m_valid(true)
+ImageCacheTile::ImageCacheTile(const TileID& id) : m_id(id), m_valid(true)
 {
     id.file().imagecache().incr_tiles(0);  // mem counted separately in read
 }
@@ -1884,7 +1939,7 @@ ImageCacheTile::read(ImageCachePerThreadInfo* thread_info)
                         + ((m_id.y() - dims.y) / dims.tile_height) * lev.nxtiles
                         + ((m_id.z() - dims.z) / dims.tile_depth)
                               * (lev.nxtiles * lev.nytiles);
-        int index       = whichtile / 64;
+        int index     = whichtile / 64;
         int64_t bitmask = int64_t(1ULL << (whichtile & 63));
         int64_t oldval  = lev.tiles_read[index].fetch_or(bitmask);
         if (oldval & bitmask)  // Was it previously read?
@@ -1892,6 +1947,8 @@ ImageCacheTile::read(ImageCachePerThreadInfo* thread_info)
     } else {
         // (! m_valid)
         m_used = false;  // Don't let it hold mem if invalid
+        // Never expose uninitialized or partially read pixels
+        memset(m_pixels.get(), 0, size);
         if (file.mod_time() != Filesystem::last_write_time(file.filename()))
             file.imagecache().error(
                 "File \"{}\" was modified after being opened by OIIO",
@@ -2018,7 +2075,7 @@ ImageCacheImpl::~ImageCacheImpl()
     // Erase any leftover errors from this thread
     // TODO: can we clear other threads' errors?
     // TODO: potentially unsafe due to the static destruction order fiasco
-    // imcache_error_messages.erase(imagecache_id);
+    // imcache_error_messages().erase(imagecache_id);
 }
 
 
@@ -2834,7 +2891,7 @@ ImageCacheImpl::find_tile_main_cache(const TileID& id, ImageCacheTileRef& tile,
             tile->use();
             OIIO_DASSERT(id == tile->id());
             OIIO_DASSERT(tile);
-            return true;
+            return tile->valid();
         }
     }
 
@@ -2987,20 +3044,22 @@ ImageCacheImpl::check_max_mem(ImageCachePerThreadInfo* /*thread_info*/)
 
 
 std::string
-ImageCacheImpl::resolve_filename(const std::string& filename) const
+ImageCacheImpl::resolve_filename(string_view filename) const
 {
     // Ask if the format can generate imagery procedurally. If so, don't
     // go looking for a file.
-    if (pvt::is_procedural_plugin(filename)
-        || pvt::is_procedural_plugin(Filesystem::extension(filename, false)))
-        return filename;
+    if (OIIO::pvt::is_procedural_plugin(filename)
+        || OIIO::pvt::is_procedural_plugin(
+            Filesystem::extension(filename, false)))
+        return std::string(filename);
     if (m_searchdirs.empty() || Filesystem::path_is_absolute(filename, true)) {
         // Don't bother with the searchpath_find call since it will do an
         // existence check that we don't need.
-        return filename;
+        return std::string(filename);
     }
-    std::string s = Filesystem::searchpath_find(filename, m_searchdirs, true);
-    return s.empty() ? filename : s;
+    std::string s = Filesystem::searchpath_find(std::string(filename),
+                                                m_searchdirs, true);
+    return s.empty() ? std::string(filename) : s;
 }
 
 
@@ -3044,7 +3103,7 @@ ImageCacheImpl::get_image_info(ImageCacheFile* file,
         // for the file to be nonexistent or broken!
         if ((*(int*)data = (file && !file->broken())) == 0) {
             // eat any error generated by find_file
-            imcache_error_messages.erase(imagecache_id);
+            imcache_error_messages().erase(imagecache_id);
             (void)OIIO::geterror(true);  // Suppress global errors
         }
         return true;
@@ -3072,7 +3131,7 @@ ImageCacheImpl::get_image_info(ImageCacheFile* file,
     if (file->broken()) {
         if (file->errors_should_issue()) {
             // eat any earlier messages
-            imcache_error_messages.erase(imagecache_id);
+            imcache_error_messages().erase(imagecache_id);
             error("Invalid image file \"{}\": {}", file->filename(),
                   file->broken_error_message());
         }
@@ -3080,7 +3139,7 @@ ImageCacheImpl::get_image_info(ImageCacheFile* file,
     }
     // No other queries below are expected to work with broken
 
-    if (dataname == s_UDIM && datatype == TypeInt) {
+    if ((dataname == s_udim || dataname == s_UDIM) && datatype == TypeInt) {
         // Just check for existence.  Need to do this before the invalid
         // file error below, since in this one case, it's not an error
         // for the file to be nonexistent or broken!
@@ -3127,6 +3186,11 @@ ImageCacheImpl::get_image_info(ImageCacheFile* file,
                         return false;
                 }
             }
+        }
+        if (first) {
+            // No tile was readable, so `common` was never written.
+            error("No readable tiles for UDIM file \"{}\"", file->filename());
+            return false;
         }
         // If we got this far, all the tiles we found had the attribute, and
         // they all had the same value. Copy to the user and return success.
@@ -3590,7 +3654,7 @@ ImageCacheImpl::get_pixels(ImageCacheFile* file,
     size_t formatsize           = format.size();
     stride_t result_pixelsize   = result_nchans * formatsize;
     bool xcontig                = (result_pixelsize == xstride
-                    && result_nchans == cache_nchans);
+                                   && result_nchans == cache_nchans);
     stride_t scanlinesize       = (xend - xbegin) * result_pixelsize;
     stride_t zplanesize         = (yend - ybegin) * scanlinesize;
     OIIO_DASSERT(dims.depth >= 1 && dims.tile_depth >= 1);
@@ -3654,8 +3718,13 @@ ImageCacheImpl::get_pixels(ImageCacheFile* file,
                     TileID tileid(*file, subimage, miplevel, tx, ty, tz,
                                   cache_chbegin, cache_chend);
                     ok &= find_tile(tileid, thread_info, npixelsread == 0);
-                    if (!ok)
-                        return false;  // Just stop if file read failed
+                    if (!ok) {
+                        // Just stop if file read failed. A tile that failed
+                        // earlier hasn't issued an error for this request.
+                        if (!has_error() && file->errors_should_issue())
+                            error("Invalid tile in \"{}\"", file->filename());
+                        return false;
+                    }
                     old_tx = tx;
                     old_ty = ty;
                     old_tz = tz;
@@ -3930,9 +3999,10 @@ ImageCacheImpl::add_tile(ustring filename, int subimage, int miplevel, int x,
         chend   = file->spec(subimage).nchannels;
     }
     TileID tileid(*file, subimage, miplevel, x, y, z, chbegin, chend);
-    ImageCacheTileRef tile
-        = new ImageCacheTile(tileid, buffer.data(), format, buffer.xstride(),
-                             buffer.ystride(), buffer.zstride(), copy);
+    ImageCacheTileRef tile = new ImageCacheTile(tileid, buffer.data(), format,
+                                                buffer.xstride(),
+                                                buffer.ystride(),
+                                                buffer.zstride(), copy);
     if (!tile || !tile->valid()) {
         if (file->errors_should_issue())
             error("Could not construct the tile; unknown reasons.");
@@ -4125,7 +4195,7 @@ ImageCacheFile::udim_setup()
     // that these markers will almost always be close to the end of the
     // full pathname.
     bool udim1   = (Strutil::rcontains(m_filename, "<UDIM>")
-                  || Strutil::rcontains(m_filename, "%(UDIM)d"));
+                    || Strutil::rcontains(m_filename, "%(UDIM)d"));
     bool udim2_0 = (Strutil::rcontains(m_filename, "<u>")
                     || Strutil::rcontains(m_filename, "<v>")
                     || Strutil::rcontains(m_filename, "<uvtile>")
@@ -4155,7 +4225,14 @@ ImageCacheFile::udim_setup()
     // 2-number kind of pattern, to populate the lookup map.
     std::vector<UdimInfo> udim_list;  // temporary -- we don't know extent
     udim_list.reserve(100);
-    std::regex decoder(pat);
+    std::regex decoder;
+    try {
+        decoder = std::regex(pat);
+    } catch (const std::exception& e) {
+        mark_broken(Strutil::format("Invalid UDIM pattern \"{}\": {}",
+                                    m_filename, e.what()));
+        return;
+    }
     for (auto udim_tile_name : filenames) {
         std::string fnpart = Filesystem::filename(udim_tile_name);
         std::match_results<std::string::const_iterator> match;
@@ -4198,8 +4275,7 @@ ImageCacheFile::udim_setup()
 std::string
 ImageCacheFile::udim_to_wildcard(string_view udimpattern)
 {
-    // dot, parens, brackets, and braces are special in regex and need to be
-    // preceded by a backslash to be matched literally.
+    // Backslash regex metacharacters so they are matched literally.
     std::string result = Filesystem::filename_to_regex(udimpattern);
     // Replace the udim specifiers with numeric wildcards, and surround the
     // number parts with regex parentheses, which will allow us later to
@@ -4312,7 +4388,7 @@ ImageCacheImpl::get_perthread_info(ImageCachePerThreadInfo* p)
     if (!p) {
         // user has not provided an ImageCachePerThreadInfo yet
         ImageCachePerThreadInfo*& ptr
-            = imagecache_per_thread_infos[imagecache_id];
+            = imagecache_per_thread_infos()[imagecache_id];
         p = ptr;
         if (!p) {
             // this thread doesn't have a ImageCachePerThreadInfo for this ImageCacheImpl yet
@@ -4348,8 +4424,8 @@ ImageCacheImpl::purge_perthread_microcaches()
 bool
 ImageCacheImpl::has_error() const
 {
-    auto iter = imcache_error_messages.find(imagecache_id);
-    if (iter == imcache_error_messages.end())
+    auto iter = imcache_error_messages().find(imagecache_id);
+    if (iter == imcache_error_messages().end())
         return false;
     return iter.value().size() > 0;
 }
@@ -4360,11 +4436,11 @@ std::string
 ImageCacheImpl::geterror(bool clear) const
 {
     std::string e;
-    auto iter = imcache_error_messages.find(imagecache_id);
-    if (iter != imcache_error_messages.end()) {
+    auto iter = imcache_error_messages().find(imagecache_id);
+    if (iter != imcache_error_messages().end()) {
         e = iter.value();
         if (clear)
-            imcache_error_messages.erase(iter);
+            imcache_error_messages().erase(iter);
     }
     return e;
 }
@@ -4376,7 +4452,7 @@ ImageCacheImpl::append_error(string_view message) const
 {
     if (message.size() && message.back() == '\n')
         message.remove_suffix(1);
-    std::string& err_str = imcache_error_messages[imagecache_id];
+    std::string& err_str = imcache_error_messages()[imagecache_id];
     OIIO_DASSERT(
         err_str.size() < 1024 * 1024 * 16
         && "Accumulated error messages > 16MB. Try checking return codes!");
@@ -4390,8 +4466,8 @@ ImageCacheImpl::append_error(string_view message) const
 size_t
 ImageCacheImpl::heapsize() const
 {
-    using OIIO::pvt::footprint;
-    using OIIO::pvt::heapsize;
+    using pvt::footprint;
+    using pvt::heapsize;
 
     size_t size = 0;
     // strings
@@ -4419,13 +4495,13 @@ ImageCacheImpl::heapsize() const
 size_t
 ImageCacheImpl::footprint(ImageCacheFootprint& output) const
 {
-    using OIIO::pvt::footprint;
-    using OIIO::pvt::heapsize;
+    using pvt::footprint;
+    using pvt::heapsize;
 
     // strings
     output.ic_str_count = m_searchdirs.size() + 2;
     output.ic_str_mem   = heapsize(m_searchdirs) + heapsize(m_searchpath)
-                        + heapsize(m_plugin_searchpath);
+                          + heapsize(m_plugin_searchpath);
 
     // thread info
     output.ic_thdi_count = m_all_perthread_info.size();
@@ -4440,8 +4516,8 @@ ImageCacheImpl::footprint(ImageCacheFootprint& output) const
     // finger prints; we only account for references, this map does not own the files.
     constexpr size_t sizeofFingerprintPair = sizeof(ustring)
                                              + sizeof(ImageCacheFileRef);
-    output.ic_fgpt_count = m_fingerprints.size();
-    output.ic_fgpt_mem   = output.ic_fgpt_count * sizeofFingerprintPair;
+    output.ic_fgpt_count                   = m_fingerprints.size();
+    output.ic_fgpt_mem = output.ic_fgpt_count * sizeofFingerprintPair;
 
     // files; count the footprint of files, subimages, level infos, image inputs, image specs
     for (FilenameMap::iterator t = m_files.begin(), e = m_files.end(); t != e;
@@ -4501,14 +4577,15 @@ ImageCache::impl_deleter(ImageCacheImpl* todel)
 
 
 
-ImageCache::ImageCache()
-    : m_impl(new ImageCacheImpl, &impl_deleter)
+ImageCache::ImageCache() : m_impl(new ImageCacheImpl, &impl_deleter)
 {
 }
 
 
 
-ImageCache::~ImageCache() {}
+ImageCache::~ImageCache()
+{
+}
 
 
 
@@ -4554,11 +4631,11 @@ ImageCache::destroy(std::shared_ptr<ImageCache>& cache, bool teardown)
 bool
 ImageCache::attribute(string_view name, TypeDesc type, cspan<std::byte> value)
 {
-    if (value.size_bytes() != type.size()) {
-        errorfmt(
-            "ImageCache::attribute given a {}-byte span as data for a {}-byte attribute {} {}",
-            value.size(), type.size(), type, name);
-        OIIO_DASSERT(value.size_bytes() == type.size());
+    if (value.size_bytes() < type.size()) {
+        m_impl->error(
+            "ImageCache::attribute given a {}-byte span, too small for a {}-byte attribute {} {}",
+            value.size_bytes(), type.size(), type, name);
+        OIIO_CONTRACT_ASSERT(value.size_bytes() >= type.size());
         return false;
     }
     return m_impl->attribute(name, type, value.data());
@@ -4578,11 +4655,11 @@ bool
 ImageCache::getattribute(string_view name, TypeDesc type,
                          span<std::byte> value) const
 {
-    if (value.size_bytes() != type.size()) {
-        errorfmt(
-            "ImageCache::getattribute given a {}-byte span as data for a {}-byte attribute {} {}",
-            value.size(), type.size(), type, name);
-        OIIO_DASSERT(value.size_bytes() == type.size());
+    if (value.size_bytes() < type.size()) {
+        m_impl->error(
+            "ImageCache::getattribute given a {}-byte span, too small for a {}-byte attribute {} {}",
+            value.size_bytes(), type.size(), type, name);
+        OIIO_CONTRACT_ASSERT(value.size_bytes() >= type.size());
         return false;
     }
     return m_impl->getattribute(name, type, value.data());
@@ -4656,6 +4733,14 @@ ImageCache::filename_from_handle(ImageHandle* handle)
 
 
 std::string
+ImageCache::resolve_filename(string_view filename) const
+{
+    return m_impl->resolve_filename(filename);
+}
+
+
+
+std::string
 ImageCache::resolve_filename(const std::string& filename) const
 {
     return m_impl->resolve_filename(filename);
@@ -4680,6 +4765,42 @@ ImageCache::get_image_info(ImageHandle* file, Perthread* thread_info,
 {
     return m_impl->get_image_info(file, thread_info, subimage, miplevel,
                                   dataname, datatype, data);
+}
+
+
+
+bool
+ImageCache::get_image_info(ustring filename, int subimage, int miplevel,
+                           ustring dataname, TypeDesc datatype,
+                           span<std::byte> data)
+{
+    if (data.size_bytes() < datatype.size()) {
+        m_impl->error(
+            "ImageCache::get_image_info given a {}-byte span, too small for a {}-byte attribute {} {}",
+            data.size_bytes(), datatype.size(), datatype, dataname);
+        OIIO_CONTRACT_ASSERT(data.size_bytes() >= datatype.size());
+        return false;
+    }
+    return m_impl->get_image_info(filename, subimage, miplevel, dataname,
+                                  datatype, data.data());
+}
+
+
+
+bool
+ImageCache::get_image_info(ImageHandle* file, Perthread* thread_info,
+                           int subimage, int miplevel, ustring dataname,
+                           TypeDesc datatype, span<std::byte> data)
+{
+    if (data.size_bytes() < datatype.size()) {
+        m_impl->error(
+            "ImageCache::get_image_info given a {}-byte span, too small for a {}-byte attribute {} {}",
+            data.size_bytes(), datatype.size(), datatype, dataname);
+        OIIO_CONTRACT_ASSERT(data.size_bytes() >= datatype.size());
+        return false;
+    }
+    return m_impl->get_image_info(file, thread_info, subimage, miplevel,
+                                  dataname, datatype, data.data());
 }
 
 
@@ -4950,4 +5071,4 @@ ImageCache::reset_stats()
 }
 
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

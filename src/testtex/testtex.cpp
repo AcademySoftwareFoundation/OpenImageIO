@@ -86,6 +86,7 @@ static bool test_derivs            = false;
 static bool test_statquery         = false;
 static bool invalidate_before_iter = true;
 static bool close_before_iter      = false;
+static bool legacy_texture_blur    = false;
 static bool runstats               = false;
 static bool udim_tests             = false;
 static bool do_gettextureinfo      = true;
@@ -200,6 +201,8 @@ getargs(int argc, const char* argv[])
       .help("Do not warp the image->texture mapping");
     ap.arg("--tube", &tube)
       .help("Make a tube projection");
+    ap.arg("--legacy-texture-blur", &legacy_texture_blur)
+      .help("Use the legacy texture blur (incorrect) instead of the mathematically correct one");
     ap.arg("--ctr", &test_construction)
       .help("Test TextureOpt construction time");
     ap.arg("--gettexels", &test_gettexels)
@@ -578,7 +581,7 @@ map_filtertest(const int& x, const int& y, float& s, float& t, float& dsdx,
     float minoraxis = 1.0f / 256;
     float majoraxis = minoraxis
                       * lerp(1.0f, 32.0f, (float)x / (output_xres - 1));
-    float angle = (float)(2.0 * M_PI * (double)y / (output_yres - 1));
+    float angle     = (float)(2.0 * M_PI * (double)y / (output_yres - 1));
     float sinangle, cosangle;
     sincos(angle, &sinangle, &cosangle);
     s = 0.5f;
@@ -641,7 +644,7 @@ map_env_latlong(const int& x, const int& y, Imath::Vec3<float>& R,
     float dphi_dy   = float(M_PI) * dv_dy;  // dphi_dx = 0
 
     R    = Imath::Vec3<float>(fast_sin(phi) * fast_sin(theta), fast_cos(phi),
-                           -fast_sin(phi) * fast_cos(theta));
+                              -fast_sin(phi) * fast_cos(theta));
     dRdx = Imath::Vec3<float>(fast_sin(phi) * fast_cos(theta) * dtheta_dx,
                               float(0.0f),
                               fast_sin(phi) * fast_sin(theta) * dtheta_dx);
@@ -1037,19 +1040,20 @@ tex3d_region_batch(ImageBuf& image, ustring filename, Mapping3DWide mapping,
             RunMask mask = RunMaskOn >> (BatchWidth - npoints);
 
             // Call the texture system to do the filtering.
-            bool ok
-                = use_handle
-                      ? texsys->texture3d(texture_handle, perthread_info, opt,
-                                          mask, (float*)&P, (float*)&dPdx,
-                                          (float*)&dPdy, (float*)&dPdz,
-                                          nchannels, (float*)result,
-                                          (float*)dresultds, (float*)dresultdt,
-                                          (float*)dresultdr)
-                      : texsys->texture3d(filename, opt, mask, (float*)&P,
-                                          (float*)&dPdx, (float*)&dPdy,
-                                          (float*)&dPdz, nchannels,
-                                          (float*)result, (float*)dresultds,
-                                          (float*)dresultdt, (float*)dresultdr);
+            bool ok = use_handle
+                          ? texsys->texture3d(texture_handle, perthread_info,
+                                              opt, mask, (float*)&P,
+                                              (float*)&dPdx, (float*)&dPdy,
+                                              (float*)&dPdz, nchannels,
+                                              (float*)result, (float*)dresultds,
+                                              (float*)dresultdt,
+                                              (float*)dresultdr)
+                          : texsys->texture3d(filename, opt, mask, (float*)&P,
+                                              (float*)&dPdx, (float*)&dPdy,
+                                              (float*)&dPdz, nchannels,
+                                              (float*)result, (float*)dresultds,
+                                              (float*)dresultdt,
+                                              (float*)dresultdr);
             if (!ok) {
                 std::string e = texsys->geterror();
                 if (!e.empty())
@@ -1215,20 +1219,21 @@ env_region_batch(ImageBuf& image, ustring filename, MappingEnvWide mapping,
             // Call the texture system to do the filtering.
             // if (y == 0 && x == 0)
             //     Strutil::print("R = {}\n", R);
-            bool ok
-                = use_handle
-                      ? texsys->environment(texture_handle, perthread_info, opt,
-                                            mask, (const float*)&R,
-                                            (const float*)&dRdx,
-                                            (const float*)&dRdy, nchannels,
-                                            (float*)result, (float*)dresultds,
-                                            (float*)dresultdt)
-                      : texsys->environment(filename, opt, mask,
-                                            (const float*)&R,
-                                            (const float*)&dRdx,
-                                            (const float*)&dRdy, nchannels,
-                                            (float*)result, (float*)dresultds,
-                                            (float*)dresultdt);
+            bool ok = use_handle
+                          ? texsys->environment(texture_handle, perthread_info,
+                                                opt, mask, (const float*)&R,
+                                                (const float*)&dRdx,
+                                                (const float*)&dRdy, nchannels,
+                                                (float*)result,
+                                                (float*)dresultds,
+                                                (float*)dresultdt)
+                          : texsys->environment(filename, opt, mask,
+                                                (const float*)&R,
+                                                (const float*)&dRdx,
+                                                (const float*)&dRdy, nchannels,
+                                                (float*)result,
+                                                (float*)dresultds,
+                                                (float*)dresultdt);
 
             if (!ok) {
                 std::string e = texsys->geterror();
@@ -1557,7 +1562,7 @@ do_tex_thread_workout(int iterations, int mythread)
     }
     // Force the compiler to not optimize away the "other work"
     for (int c = 0; c < nchannels; ++c)
-        OIIO_ASSERT(!isnan(result[c]));
+        OIIO_ASSERT(!std::isnan(result[c]));
 }
 
 
@@ -1581,10 +1586,7 @@ launch_tex_threads(int numthreads, int iterations)
 
 class GridImageInput final : public ImageInput {
 public:
-    GridImageInput()
-        : m_miplevel(-1)
-    {
-    }
+    GridImageInput() : m_miplevel(-1) {}
     ~GridImageInput() override { close(); }
     const char* format_name(void) const final { return "grid"; }
     bool valid_file(const std::string& /*filename*/) const final
@@ -1776,9 +1778,9 @@ make_test_files()
             fflush(stdout);
         }
         for (int u = 0; u < pieces && n < num_test_files; ++u) {
-            std::string fn
-                = Strutil::replace(filename, "<UDIM>",
-                                   Strutil::fmt::format("{:04d}", u + 1001));
+            std::string fn = Strutil::replace(filename, "<UDIM>",
+                                              Strutil::fmt::format("{:04d}",
+                                                                   u + 1001));
             if (udim_tests && do_print)
                 Strutil::print("    {}\n", fn);
             if (!Filesystem::exists(fn))
@@ -1831,6 +1833,10 @@ main(int argc, const char* argv[])
     texsys->attribute("gray_to_rgb", gray_to_rgb);
     texsys->attribute("flip_t", flip_t);
     texsys->attribute("stochastic", stochastic);
+    if (legacy_texture_blur)
+        texsys->attribute("legacy_texture_blur", 1);
+    else
+        texsys->attribute("legacy_texture_blur", 0);
     texcolortransform_id
         = std::max(0, texsys->get_colortransform_id(ustring(texcolorspace),
                                                     ustring("scene_linear")));
@@ -1876,9 +1882,9 @@ main(int argc, const char* argv[])
 
     if (gtiname.size()) {
         const char* attrib = nullptr;
-        bool result        = texsys->get_texture_info(filenames[0], 0,
-                                                      ustring(gtiname), TypeString,
-                                                      &attrib);
+        bool result = texsys->get_texture_info(filenames[0], 0,
+                                               ustring(gtiname), TypeString,
+                                               &attrib);
         if (result)
             Strutil::print("Image \"{}\" attrib \"{}\" = \"{}\"\n",
                            filenames[0], gtiname, attrib);

@@ -41,15 +41,15 @@ OIIO_PLUGIN_NAMESPACE_BEGIN
 
 
 #define MAX_DATA_BYTES_IN_MARKER 65519UL
-#define ICC_HEADER_SIZE 14
-#define ICC_PROFILE_ATTR "ICCProfile"
+#define ICC_HEADER_SIZE          14
+#define ICC_PROFILE_ATTR         "ICCProfile"
 
 // Chroma sub-sampling values for jpeg_compress_struct / jpeg_component_info
 #define JPEG_SUBSAMPLING_ATTR "jpeg:subsampling"
-#define JPEG_444_STR "4:4:4"
-#define JPEG_422_STR "4:2:2"
-#define JPEG_420_STR "4:2:0"
-#define JPEG_411_STR "4:1:1"
+#define JPEG_444_STR          "4:4:4"
+#define JPEG_422_STR          "4:2:2"
+#define JPEG_420_STR          "4:2:0"
+#define JPEG_411_STR          "4:1:1"
 
 static const int JPEG_444_COMP[6] = { 1, 1, 1, 1, 1, 1 };
 static const int JPEG_422_COMP[6] = { 2, 1, 1, 1, 1, 1 };
@@ -64,7 +64,8 @@ public:
     const char* format_name(void) const override { return "jpeg"; }
     int supports(string_view feature) const override
     {
-        return (feature == "exif" || feature == "iptc" || feature == "ioproxy");
+        return (feature == "exif" || feature == "iptc" || feature == "ioproxy"
+                || feature == "thumbnail");
     }
     bool valid_file(Filesystem::IOProxy* ioproxy) const override;
 
@@ -77,6 +78,7 @@ public:
                                int z, void* data) override;
     bool read_native_scanlines(int subimage, int miplevel, int ybegin, int yend,
                                span<std::byte> data) override;
+    bool get_thumbnail(ImageBuf& thumb, int subimage) override;
     bool close() override;
 
     const std::string& filename() const { return m_filename; }
@@ -87,6 +89,10 @@ public:
         JpgInput* jpginput;        /* back pointer to *this */
     };
     typedef struct my_error_mgr* my_error_ptr;
+
+    // libjpeg error callbacks, which call jpegerror()
+    static void my_error_exit(j_common_ptr cinfo);
+    static void my_output_message(j_common_ptr cinfo);
 
     // Called by my_error_exit
     void jpegerror(my_error_ptr myerr, bool fatal = false);
@@ -108,6 +114,10 @@ private:
     uhdr_codec_private_t* m_uhdr_dec;
 #endif
 
+    // This will point to an embedded JPEG thumbnail if exists.
+    // This span is only valid until jpeg_destroy_decompress(&m_cinfo) is called.
+    cspan<uint8_t> m_thumbnail_data;
+
     void init()
     {
         m_raw           = false;
@@ -122,20 +132,23 @@ private:
 #if defined(USE_UHDR)
         m_uhdr_dec = NULL;
 #endif
+        m_thumbnail_data = cspan<uint8_t>();
     }
 
-    // Rummage through the JPEG "APP1" marker pointed to by buf, decoding
-    // IPTC (International Press Telecommunications Council) metadata
-    // information and adding attributes to spec.  This assumes it's in
-    // the form of an IIM (Information Interchange Model), which is actually
-    // considered obsolete and is replaced by an XML scheme called XMP.
-    void jpeg_decode_iptc(const unsigned char* buf);
-
+    // Read and decode the ICC profile, if any. A bad profile is skipped
+    // (nothing added to spec), or fails the read in imageinput:strict mode.
+    // Return false only for a strict-mode failure.
     bool read_icc_profile(j_decompress_ptr cinfo, ImageSpec& spec);
+
+    // Handle a bad ICC profile: return true to skip it, or (in
+    // imageinput:strict mode) set an error and return false.
+    bool bad_icc_profile(string_view msg);
 
     bool read_uhdr(Filesystem::IOProxy* ioproxy);
 
     void close_file() { init(); }
+
+    bool scan_for_thumbnail(cspan<uint8_t> exif);
 
     friend class JpgOutput;
 };

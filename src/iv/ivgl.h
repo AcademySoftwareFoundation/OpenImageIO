@@ -18,6 +18,7 @@
 // included to remove std::min/std::max errors
 #include <OpenImageIO/platform.h>
 
+#include <array>
 #include <vector>
 
 #include <QOpenGLExtraFunctions>
@@ -25,6 +26,8 @@
 
 #include <OpenImageIO/imagebuf.h>
 #include <OpenImageIO/imageio.h>
+
+#include "ivutils.h"
 
 using namespace OIIO;
 
@@ -40,6 +43,24 @@ public:
     /// Update the image texture.
     ///
     virtual void update();
+    void reset_wipe()
+    {
+        m_wipe = Wipe();
+        update_cursor();
+    }
+    bool wipe_horizontal() const { return m_wipe.horizontal; }
+
+    /// Select the difference view to display in place of the image (Off =
+    /// plain or wipe split, absdiff, or FLIP perceptual difference). See
+    /// DiffMode in ivutils.h.
+    void set_diff_mode(DiffMode mode) { m_diff_mode = mode; }
+    DiffMode diff_mode() const { return m_diff_mode; }
+
+    /// Display the given FLIP error map (already colormapped if desired)
+    /// instead of the primary image while in FlipDiff mode. Pass an
+    /// invalid/empty buffer to clear it.
+    void set_flipdiff_map(const ImageBuf& errmap);
+    void clear_flipdiff_map();
 
     /// Update the view -- center (in pixel coordinates) and zoom level.
     ///
@@ -80,6 +101,10 @@ public:
     ///
     void get_given_image_pixel(int& x, int& y, int mouseX, int mouseY);
 
+    /// Which region of the current image is currently visible in the
+    /// viewport?
+    void get_visible_image_roi(ROI& roi);
+
     /// What are the min/max/avg values of each channel in the selected area?
     void update_area_probe_text();
 
@@ -104,6 +129,12 @@ public:
                             GLenum& glinternal) const;
 
 protected:
+    struct Wipe {
+        bool horizontal = false;
+        float fraction  = 0.5f;
+        bool anchored   = false;
+        QPoint anchor;
+    };
     ImageViewer& m_viewer;          ///< Backpointer to viewer
     bool m_shaders_created;         ///< Have the shaders been created?
     GLuint m_vertex_shader;         ///< Vertex shader id
@@ -127,7 +158,6 @@ protected:
     GLsizei m_texture_height;
     GLuint m_pbo_objects[2];       ///< Pixel buffer objects
     int m_last_pbo_used;           ///< Last used pixel buffer object.
-    IvImage* m_current_image;      ///< Image to show on screen.
     GLuint m_pixelview_tex;        ///< Pixelview's own texture.
     bool m_pixelview_left_corner;  ///< Draw pixelview in upper left or right
     bool m_probeview_left_corner;  ///< Draw probeview in bottom left or right
@@ -147,8 +177,22 @@ protected:
         int width;
         int height;
     };
-    std::vector<TexBuffer> m_texbufs;
-    int m_last_texbuf_used;
+    struct ImageSlot {
+        IvImage* image = nullptr;
+        std::vector<TexBuffer> textures;
+        int next_texture = 0;
+    };
+    std::array<ImageSlot, 2> m_slots;
+    Wipe m_wipe;
+    DiffMode m_diff_mode = DiffMode::Off;
+    // FLIP error map texture (FlipDiff mode), shown when valid, and the
+    // image pixel window it covers.
+    GLuint m_flipdiff_tex = 0;
+    bool m_flipdiff_valid = false;
+    int m_flipdiff_x      = 0;
+    int m_flipdiff_y      = 0;
+    int m_flipdiff_width  = 0;
+    int m_flipdiff_height = 0;
     bool m_mouse_activation;  ///< Can we expect the window to be activated by mouse?
 
 
@@ -161,6 +205,7 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void focusOutEvent(QFocusEvent* event) override;
+    void leaveEvent(QEvent* event) override;
 
     void paint_pixelview();
     void paint_probeview();
@@ -208,7 +253,13 @@ private:
 
     /// Loads the given patch of the image, but first figures if it's already
     /// been loaded.
-    void load_texture(int x, int y, int width, int height);
+    size_t update_texture(ImageSlot& slot, GLenum texture_unit);
+    void load_texture(ImageSlot& slot, GLenum texture_unit, int x, int y,
+                      int width, int height);
+    /// Upload an RGB8 buffer of the given size into the flipdiff texture.
+    void upload_flipdiff_texture(const unsigned char* pixels, int width,
+                                 int height);
+    void update_cursor();
 
     /// Destroys shaders and selects fixed-function pipeline
     void create_shaders_abort(void);

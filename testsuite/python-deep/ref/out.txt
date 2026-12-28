@@ -47,6 +47,10 @@ After init, dd has 9 pixels, 6 channels.
   sample 4 :  [0 R] 0.00 /  [1 G] 0.71 /  [2 B] 0.00 /  [3 A] 0.71 /  [4 Z] 14.00 /  [5 Zback] 14.50 / 
   sample 5 :  [0 R] 0.00 /  [1 G] 0.86 /  [2 B] 0.00 /  [3 A] 0.86 /  [4 Z] 15.00 /  [5 Zback] 15.50 / 
   sample 6 :  [0 R] 0.00 /  [1 G] 1.00 /  [2 B] 0.00 /  [3 A] 1.00 /  [4 Z] 16.00 /  [5 Zback] 16.50 / 
+flat read_image: None read_image: deep image, use read_native_deep_image()
+flat read_scanlines: None read_scanlines: deep image, use read_native_deep_image()
+ImageCache get_pixels: None "deeptest.exr" is a deep image, which ImageCache cannot read as pixels
+Error reading from "deeptest.exr" (subimg=0, mip=0, tile@0,0,0)
 
 Testing insert and erase...
 After setting one sample: dd has 3 pixels, 6 channels.
@@ -104,19 +108,19 @@ Testing sort...
 Before z sort, dd has 2 pixels, 6 channels.
   Channel indices: Z= 4 Zback= 5 A= 3 AR= 3 AG= 3 AB= 3
   Nsamples[ 0 ] = 4  (capacity= 4 ) samples:
-  sample 0 :  [0 R] 0.00 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 20.00 /  [5 Zback] 20.50 / 
+  sample 0 :  [0 R] 0.00 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 19.00 /  [5 Zback] 20.50 / 
   sample 1 :  [0 R] 0.10 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 19.00 /  [5 Zback] 19.50 / 
   sample 2 :  [0 R] 0.20 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 18.00 /  [5 Zback] 18.50 / 
   sample 3 :  [0 R] 0.30 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 17.00 /  [5 Zback] 17.50 / 
   Nsamples[ 1 ] = 4  (capacity= 4 ) samples:
-  sample 0 :  [0 R] 0.00 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 20.00 /  [5 Zback] 20.50 / 
+  sample 0 :  [0 R] 0.00 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 19.00 /  [5 Zback] 20.50 / 
   sample 1 :  [0 R] 0.10 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 19.00 /  [5 Zback] 19.50 / 
   sample 2 :  [0 R] 0.20 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 18.00 /  [5 Zback] 18.50 / 
   sample 3 :  [0 R] 0.30 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 17.00 /  [5 Zback] 17.50 / 
 After z sort of pixel 1, dd has 2 pixels, 6 channels.
   Channel indices: Z= 4 Zback= 5 A= 3 AR= 3 AG= 3 AB= 3
   Nsamples[ 0 ] = 4  (capacity= 4 ) samples:
-  sample 0 :  [0 R] 0.00 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 20.00 /  [5 Zback] 20.50 / 
+  sample 0 :  [0 R] 0.00 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 19.00 /  [5 Zback] 20.50 / 
   sample 1 :  [0 R] 0.10 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 19.00 /  [5 Zback] 19.50 / 
   sample 2 :  [0 R] 0.20 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 18.00 /  [5 Zback] 18.50 / 
   sample 3 :  [0 R] 0.30 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 17.00 /  [5 Zback] 17.50 / 
@@ -124,7 +128,7 @@ After z sort of pixel 1, dd has 2 pixels, 6 channels.
   sample 0 :  [0 R] 0.30 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 17.00 /  [5 Zback] 17.50 / 
   sample 1 :  [0 R] 0.20 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 18.00 /  [5 Zback] 18.50 / 
   sample 2 :  [0 R] 0.10 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 19.00 /  [5 Zback] 19.50 / 
-  sample 3 :  [0 R] 0.00 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 20.00 /  [5 Zback] 20.50 / 
+  sample 3 :  [0 R] 0.00 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 19.00 /  [5 Zback] 20.50 / 
 
 Testing merge_overlaps...
 Before merge_overlaps, dd has 2 pixels, 6 channels.
@@ -165,6 +169,24 @@ After merge_deep_pixels, dd has 1 pixels, 6 channels.
   sample 0 :  [0 R] 0.29 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.29 /  [4 Z] 10.00 /  [5 Zback] 11.00 / 
   sample 1 :  [0 R] 0.50 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.50 /  [4 Z] 11.00 /  [5 Zback] 12.00 / 
   sample 2 :  [0 R] 0.29 /  [1 G] 0.00 /  [2 B] 0.00 /  [3 A] 0.29 /  [4 Z] 12.00 /  [5 Zback] 13.00 / 
+
+Testing merge_deep_pixels with half Z, float Zback...
+nsamples = 3
+  A=0.724088 Z=1.000000 Zback=1.000600
+  A=0.094292 Z=1.000977 Zback=1.000700
+  A=0.499792 Z=1.000977 Zback=2.000000
+
+Testing deep_merge size limit...
+empty B : False 300
+empty A : False 300
+float to half : True 1
+float to float : error True deep_merge: pixel (0, 0, 0) could not be
+209 nested : error False
+210 nested : error True
+channel subset : True 
+
+Testing deep_merge of random pixels...
+problems: 0
 
 Testing occlusion_cull...
 Before occlusion_cull, dd has 1 pixels, 6 channels.

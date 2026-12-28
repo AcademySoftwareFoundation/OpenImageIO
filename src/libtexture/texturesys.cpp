@@ -34,13 +34,15 @@
 
 #define TEX_FAST_MATH 1
 
+using namespace OIIO::simd;
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
 using namespace pvt;
-using namespace simd;
+using namespace OIIO::pvt;
 using LevelInfo    = ImageCacheFile::LevelInfo;
 using SubimageInfo = ImageCacheFile::SubimageInfo;
 using ImageDims    = ImageCacheFile::ImageDims;
+
 
 namespace {  // anonymous
 
@@ -55,7 +57,8 @@ static spin_mutex shared_texturesys_mutex;
 static bool do_unit_test_texture    = false;
 static float unit_test_texture_blur = 0.0f;
 
-static thread_local tsl::robin_map<int64_t, std::string> txsys_error_messages;
+OIIO_TLS_OBJECT(txsys_error_messages, tsl::robin_map<int64_t, std::string>)
+
 static std::atomic_int64_t txsys_next_id(0);
 
 static vfloat4 u8scale(1.0f / 255.0f);
@@ -100,7 +103,9 @@ TextureSystem::TextureSystem(std::shared_ptr<ImageCache> imagecache)
 
 
 
-TextureSystem::~TextureSystem() {}
+TextureSystem::~TextureSystem()
+{
+}
 
 
 
@@ -630,9 +635,9 @@ wrap_periodic_pow2_simd(simd::vint4& coord_, const simd::vint4& origin,
 {
     simd::vint4 coord(coord_);
     // OIIO_DASSERT (ispow2(width));
-    coord = coord - origin;
-    coord = coord
-            & (width - 1);  // Shortcut periodic if we're sure it's a pow of 2
+    coord  = coord - origin;
+    coord  = coord
+             & (width - 1);  // Shortcut periodic if we're sure it's a pow of 2
     coord  = coord + origin;
     coord_ = coord;
     return simd::vbool4::True();
@@ -768,7 +773,7 @@ TextureSystemImpl::~TextureSystemImpl()
     // Erase any leftover errors from this thread
     // TODO: can we clear other threads' errors?
     // TODO: potentially unsafe due to the static destruction order fiasco
-    // txsys_error_messages.erase(m_id);
+    // txsys_error_messages().erase(m_id);
 }
 
 
@@ -905,6 +910,10 @@ TextureSystemImpl::attribute(string_view name, TypeDesc type, const void* val)
         unit_test_texture_blur = *(const float*)val;
         return true;
     }
+    if (name == "legacy_texture_blur" && type == TypeInt) {
+        m_legacy_texture_blur = (*(const int*)val != 0);
+        return true;
+    }
 
     // Maybe it's meant for the cache?
     return m_imagecache->attribute(name, type, val);
@@ -924,6 +933,7 @@ TextureSystemImpl::getattributetype(string_view name) const
         { "flip_t", TypeInt },
         { "max_tile_channels", TypeInt },
         { "stochastic", TypeInt },
+        { "legacy_texture_blur", TypeInt },
     };
     // clang-format on
 
@@ -971,6 +981,10 @@ TextureSystemImpl::getattribute(string_view name, TypeDesc type,
     }
     if (name == "stochastic" && type == TypeInt) {
         *(int*)val = m_stochastic;
+        return true;
+    }
+    if (name == "legacy_texture_blur" && type == TypeInt) {
+        *(int*)val = m_legacy_texture_blur;
         return true;
     }
 
@@ -1351,8 +1365,8 @@ TextureSystemImpl::get_texels(ustring filename, TextureOpt& options,
 bool
 TextureSystemImpl::has_error() const
 {
-    auto iter = txsys_error_messages.find(m_id);
-    if (iter == txsys_error_messages.end())
+    auto iter = txsys_error_messages().find(m_id);
+    if (iter == txsys_error_messages().end())
         return false;
     return iter.value().size() > 0;
 }
@@ -1363,11 +1377,11 @@ std::string
 TextureSystemImpl::geterror(bool clear) const
 {
     std::string e;
-    auto iter = txsys_error_messages.find(m_id);
-    if (iter != txsys_error_messages.end()) {
+    auto iter = txsys_error_messages().find(m_id);
+    if (iter != txsys_error_messages().end()) {
         e = iter.value();
         if (clear)
-            txsys_error_messages.erase(iter);
+            txsys_error_messages().erase(iter);
     }
     return e;
 }
@@ -1379,7 +1393,7 @@ TextureSystemImpl::append_error(string_view message) const
 {
     if (message.size() && message.back() == '\n')
         message.remove_suffix(1);
-    std::string& err_str = txsys_error_messages[m_id];
+    std::string& err_str = txsys_error_messages()[m_id];
     OIIO_DASSERT(
         err_str.size() < 1024 * 1024 * 16
         && "Accumulated error messages > 16MB. Try checking return codes!");
@@ -1888,7 +1902,7 @@ adjust_width(float& dsdx, float& dtdx, float& dsdy, float& dtdy, float swidth,
 // back to this and solve it better.
 inline void
 adjust_blur(float& majorlength, float& minorlength, float& theta, float sblur,
-            float tblur)
+            float tblur, bool legacy_textblur = false)
 {
     if (sblur + tblur != 0.0f /* avoid the work when blur is zero */) {
         // Carefully add blur to the right derivative components in the
@@ -1899,8 +1913,22 @@ adjust_blur(float& majorlength, float& minorlength, float& theta, float sblur,
         fast_sincos(theta, &sintheta, &costheta);
         sintheta = fabsf(sintheta);
         costheta = fabsf(costheta);
-        majorlength += sblur * costheta + tblur * sintheta;
-        minorlength += sblur * sintheta + tblur * costheta;
+
+        if (legacy_textblur) {
+            // The legacy blur code just adds the blur to the major and minor
+            // axes, which is a crude approximation that is wrong at some angles
+            // but is very simple and fast.  I'm leaving it here as an option
+            // for now, in case the new code causes any unforeseen problems.
+            majorlength += sblur * costheta + tblur * sintheta;
+            minorlength += sblur * sintheta + tblur * costheta;
+        } else {
+            const float sintheta2 = sintheta * sintheta;
+            const float costheta2 = costheta * costheta;
+            const float sblur2    = sblur * sblur;
+            const float tblur2    = tblur * tblur;
+            majorlength += sqrtf(sblur2 * costheta2 + tblur2 * sintheta2);
+            minorlength += sqrtf(sblur2 * sintheta2 + tblur2 * costheta2);
+        }
 #if 1
         if (minorlength > majorlength) {
             // Wildly uneven sblur and tblur values might swap which axis is
@@ -2271,7 +2299,8 @@ TextureSystemImpl::texture_lookup(TextureFile& texturefile,
     // or bicubic texture probes, and therefore runtime!
     ellipse_axes(dsdx, dtdx, dsdy, dtdy, majorlength, minorlength, theta);
 
-    adjust_blur(majorlength, minorlength, theta, options.sblur, options.tblur);
+    adjust_blur(majorlength, minorlength, theta, options.sblur, options.tblur,
+                m_legacy_texture_blur);
 
     float aspect, trueaspect;
     aspect = anisotropic_aspect(majorlength, minorlength, options, trueaspect);
@@ -3269,7 +3298,7 @@ TextureSystemImpl::sample_bicubic(
         vfloat4 wy_1302        = simd::shuffle<1, 3, 0, 2>(wy);
         vfloat4 wy_01_23_01_23 = wy_0213
                                  + wy_1302;  // wy[0]+wy[1] wy[2]+wy[3] ..
-        vfloat4 g = AxyBxy(
+        vfloat4 g              = AxyBxy(
             wx_01_23_01_23,
             wy_01_23_01_23);  // wx[0]+wx[1] wx[2]+wx[3] wy[0]+wy[1] wy[2]+wy[3]
         vfloat4 wx13_wy13 = AxyBxy(wx_1302, wy_1302);
@@ -3386,15 +3415,16 @@ TextureSystemImpl::visualize_ellipse(const std::string& name, float dsdx,
     ellipse_axes(dsdx, dtdx, dsdy, dtdy, majorlength, minorlength, theta, ABCF);
     std::cout << "  ellipse major " << majorlength << ", minor " << minorlength
               << ", theta " << theta << "\n";
-    adjust_blur(majorlength, minorlength, theta, sblur, tblur);
+    adjust_blur(majorlength, minorlength, theta, sblur, tblur,
+                m_legacy_texture_blur);
     std::cout << "  post " << sblur << ' ' << tblur << " blur: major "
               << majorlength << ", minor " << minorlength << "\n\n";
 
     TextureOpt options;
     float trueaspect;
-    float aspect      = TextureSystemImpl::anisotropic_aspect(majorlength,
-                                                              minorlength, options,
-                                                              trueaspect);
+    float aspect = TextureSystemImpl::anisotropic_aspect(majorlength,
+                                                         minorlength, options,
+                                                         trueaspect);
     bool stoch_aniso  = (m_stochastic & StochasticStrategy_Aniso);
     int maxsamples    = round_to_multiple_of_pow2(2 * options.anisotropic, 4);
     float* lineweight = OIIO_ALLOCA(float, 4 * maxsamples);
@@ -3642,4 +3672,4 @@ TextureSystem::unit_test_hash()
 }
 
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END

@@ -44,23 +44,7 @@
     OIIO_CONCAT_VERSION(TextureOptBatch_v, OIIO_TEXTUREOPTBATCH_VERSION)
 
 
-#ifndef INCLUDED_IMATHVEC_H
-// Placeholder declaration for Imath::V3f if no Imath headers have been
-// included.
-namespace Imath {
-template <class T> class Vec3;
-using V3f = Vec3<float>;
-}
-#endif
-
-
-OIIO_NAMESPACE_BEGIN
-
-// Forward declarations
-
-class ImageCache;
-class TextureSystemImpl;
-
+OIIO_NAMESPACE_3_1_BEGIN
 
 namespace pvt {
 
@@ -289,7 +273,7 @@ private:
 };
 
 
-using TextureOpt = TextureOpt_current;
+using TextureOpt = TextureOpt_v2;
 
 
 
@@ -459,6 +443,11 @@ public:
     ///             If nonzero, accept untiled images.
     /// - `int accept_unmipped` :
     ///             If nonzero, accept unmipped images.
+    /// - `int statistics:level` :
+    ///             Verbosity of statistics auto-printed. (Default: 0)
+    /// - `int forcefloat` :
+    ///             If set to nonzero, all image tiles will be converted to
+    ///             `float` type when stored in the image cache. (Default: 0)
     /// - `int failure_retries` :
     ///             How many times to retry a read failure.
     /// - `int deduplicate` :
@@ -469,6 +458,8 @@ public:
     /// - `string substitute_image` :
     ///             If supplied, an image to substatute for all texture
     ///             references.
+    /// - `int unassociatedalpha` :
+    ///             When nonzero, leave input images with unassociated alpha.
     /// - `int max_errors_per_file` :
     ///             Limits how many errors to issue for each file. (default:
     ///             100)
@@ -585,9 +576,10 @@ public:
     ///                 of the correct type).
     ///
     /// @version 3.1
-    template<typename T>
+    template<typename T, OIIO_ENABLE_IF(!std::is_same_v<T, std::byte>)>
     bool attribute(string_view name, TypeDesc type, span<T> value)
     {
+        pvt::check_attrib_span_string_type<T>();
         OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
                      && type.size() == value.size_bytes());
         return attribute(name, type, OIIO::as_bytes(value));
@@ -668,6 +660,7 @@ public:
     template<typename T>
     bool getattribute(string_view name, TypeDesc type, span<T> value) const
     {
+        pvt::check_attrib_span_string_type<T>();
         OIIO_DASSERT(BaseTypeFromC<T>::value == type.basetype
                      && type.size() == value.size_bytes());
         return getattribute(name, type, OIIO::as_writable_bytes(value));
@@ -1782,5 +1775,19 @@ private:
     // Always use TextureSystem::create() and TextureSystem::destroy().
 };
 
+OIIO_NAMESPACE_3_1_END
 
+
+
+// Compatibility
+#ifndef OIIO_DOXYGEN
+OIIO_NAMESPACE_BEGIN
+namespace Tex {
+using namespace v3_1::Tex;
+}
+namespace pvt {
+using v3_1::pvt::EnvLayout;
+using v3_1::pvt::TexFormat;
+}  // namespace pvt
 OIIO_NAMESPACE_END
+#endif

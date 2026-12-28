@@ -18,6 +18,9 @@
 // included to remove std::min/std::max errors
 #include <OpenImageIO/platform.h>
 
+#include <atomic>
+#include <string>
+#include <thread>
 #include <vector>
 
 #include <QAction>
@@ -42,6 +45,7 @@
 #include <OpenImageIO/imageio.h>
 
 #include "ivgl_ocio.h"
+#include "ivutils.h"
 
 using namespace OIIO;
 
@@ -104,6 +108,16 @@ public:
     ///
     bool image_valid() const { return m_image_valid; }
 
+    // True if the last read only partially succeeded, i.e. the image
+    // specification was readable but some of the pixel data could not be
+    // read (for example, a file that was only partially written before a
+    // renderer crashed).
+    bool partially_loaded() const { return m_partially_loaded; }
+
+    // If the last read was only partial (see partially_loaded()), a
+    // message describing the problem.
+    const std::string& partial_error() const { return m_partial_error; }
+
     /// Copies data from the read buffer to the secondary buffer, selecting the
     /// given channel:
     ///  -2 = luminance
@@ -139,6 +153,10 @@ private:
     mutable std::string m_longinfo;
     bool m_image_valid;    ///< Image is valid and pixels can be read.
     bool m_auto_subimage;  ///< Automatically use subimages when zooming-in/out.
+    bool m_partially_loaded = false;   // Only some pixel data was readable.
+    std::string m_partial_error;       // Description of what was unreadable.
+    ImageSpec m_input_config;          // Copy of the input configuration spec
+    bool m_have_input_config = false;  // Was an input configuration given?
 };
 
 
@@ -219,6 +237,14 @@ public:
         return img ? &img->spec() : NULL;
     }
 
+    /// Return a modifiable ref to the current image spec, or NULL if there is no
+    /// current image.
+    ImageSpec* curspecmod(void) const
+    {
+        IvImage* img = cur();
+        return img ? &img->specmod() : NULL;
+    }
+
     bool pixelviewOn(void) const
     {
         return showPixelviewWindowAct && showPixelviewWindowAct->isChecked();
@@ -264,7 +290,31 @@ public:
 
     void rawcolor(bool val) { m_rawcolor = val; }
     bool rawcolor() const { return m_rawcolor; }
+
+    // Tolerate missing pixel data (from a partially written file) by
+    // filling it, instead of failing to display the image. True by
+    // default; the --missing-pixels command line option overrides it.
+    void tolerate_missing_pixels(bool val) { m_tolerate_missing_pixels = val; }
+    bool tolerate_missing_pixels() const { return m_tolerate_missing_pixels; }
+
     bool areaSampleMode() const;
+
+    /// Which difference view is selected (see DiffMode in ivutils.h).
+    DiffMode diffMode() const { return m_diff_mode; }
+
+    /// Select the difference view: Off, absdiff, or FLIP diff. Entering a
+    /// difference view immediately pairs the current image with the last
+    /// one displayed and shows the difference; it also turns the wipe
+    /// comparison off (and enabling the wipe in turn turns the difference
+    /// view off). If that is not possible (not enough images, no GLSL),
+    /// print a diagnostic and change nothing.
+    void setDiffMode(DiffMode mode);
+
+    /// Enter the wipe comparison (mode == Off) or the given difference
+    /// view directly (used by the --compare command line option). If that
+    /// is not possible (not enough images, no GLSL), print a diagnostic
+    /// and do nothing.
+    void startComparison(DiffMode mode);
 
     bool useOCIO() { return m_useOCIO; }
     const std::string& ocioColorSpace() { return m_ocioColourSpace; }
@@ -292,12 +342,17 @@ private slots:
     /// change the zoom, even to fit on screen. If minsize is true, do not
     /// resize smaller than default_width x default_height.
     void fitWindowToImage(bool zoomok = true, bool minsize = false);
-    void fullScreenToggle();    ///< Toggle full screen mode
-    void about();               ///< Show "about iv" dialog
-    void prevImage();           ///< View previous image in sequence
-    void nextImage();           ///< View next image in sequence
-    void toggleImage();         ///< View most recently viewed image
-    void toggleWindowGuides();  ///< Toggle data and display window overlay
+    void fullScreenToggle();  ///< Toggle full screen mode
+    void about();             ///< Show "about iv" dialog
+    void showImageFormats();  ///< Show supported image formats dialog
+    void prevImage();         ///< View previous image in sequence
+    void nextImage();         ///< View next image in sequence
+    void toggleImage();       ///< View most recently viewed image
+    void toggleComparison(bool enabled);
+    void differenceModeChanged();  ///< One of the difference actions was clicked
+    void cycleDifference();        ///< D: cycle Off -> absdiff -> FLIP -> Off
+    void flipColormapToggled(bool);  ///< Toggle colormap for FLIP diff
+    void toggleWindowGuides();       ///< Toggle data and display window overlay
     void exposureMinusOneTenthStop();  ///< Decrease exposure 1/10 stop
     void exposureMinusOneHalfStop();   ///< Decrease exposure 1/2 stop
     void exposurePlusOneTenthStop();   ///< Increase exposure 1/10 stop
@@ -334,6 +389,11 @@ private slots:
     void editPreferences();      ///< Edit viewer preferences
     void toggleAreaSample();     ///< Use area probe
 
+    void rotateLeft();
+    void rotateRight();
+    void flipHorizontal();
+    void flipVertical();
+
     void useOCIOAction(bool checked);
     void ocioColorSpaceAction();
     void ocioDisplayViewAction();
@@ -350,7 +410,12 @@ private:
     void removeRecentFile(const std::string& name);
     void updateRecentFilesMenu();
     bool loadCurrentImage(int subimage = 0, int miplevel = 0);
+    bool loadImage(IvImage* image, int subimage = 0, int miplevel = 0);
     void displayCurrentImage(bool update = true);
+    IvImage* pickComparisonImage() const;  ///< Last displayed image (the pair)
+    void syncDifferenceActions();  ///< Check the radio matching m_diff_mode
+    void computeFlipDiff();        ///< Kick off background FLIP diff
+    void flipDiffDone(ImageBuf errmap);  ///< Receive FLIP result (GUI thread)
     void updateTitle();
     void updateStatusBar();
     void keyPressEvent(QKeyEvent* event) override;
@@ -394,8 +459,16 @@ private:
     QAction* normalSizeAct;
     QAction *fitWindowToImageAct, *fitImageToWindowAct;
     QAction* fullScreenAct;
+    QAction* formatsAct;
     QAction* aboutAct;
     QAction *nextImageAct, *prevImageAct, *toggleImageAct;
+    QAction* comparisonAct         = nullptr;
+    QMenu* differenceMenu          = nullptr;
+    QAction* differenceOffAct      = nullptr;
+    QAction* differenceAbsDiffAct  = nullptr;
+    QAction* differenceFlipDiffAct = nullptr;
+    QAction* differenceCycleAct    = nullptr;
+    QAction* flipColormapAct       = nullptr;
     QAction *sortByNameAct, *sortByPathAct, *sortReverseAct;
     QAction *sortByImageDateAct, *sortByFileDateAct;
     QAction *slideShowAct, *slideLoopAct, *slideNoLoopAct;
@@ -404,6 +477,8 @@ private:
     QAction* showPixelviewWindowAct;
     QAction* toggleAreaSampleAct;
     QAction* toggleWindowGuidesAct;
+    QAction *rotateLeftAct, *rotateRightAct, *flipHorizontalAct,
+        *flipVerticalAct;
     QMenu *fileMenu, *editMenu, /**imageMenu,*/ *viewMenu, *toolsMenu,
         *helpMenu;
     QMenu* openRecentMenu;
@@ -414,7 +489,6 @@ private:
     enum MouseMode {
         MouseModeZoom,
         MouseModePan,
-        MouseModeWipe,
         MouseModeSelect,
         MouseModeAnnotate
     };
@@ -432,18 +506,31 @@ private:
     QSpinBox* closeupAvgPixelsBox;
 
     std::vector<IvImage*> m_images;  // List of images
-    int m_current_image;             // Index of current image, -1 if none
-    int m_current_channel;           // Channel we're viewing.
-    COLOR_MODE m_color_mode;         // How to show the current channel(s).
-    int m_last_image;                // Last image we viewed
-    float m_zoom;                    // Zoom amount (positive maxifies)
-    bool m_fullscreen;               // Full screen mode
+    IvImage* m_comparison_image = nullptr;
+    DiffMode m_diff_mode = DiffMode::Off;  // Difference view (issue #4711)
+    bool m_flip_colormap = true;  // Colormap the FLIP error map (inferno)
+    int m_current_image;          // Index of current image, -1 if none
+    int m_current_channel;        // Channel we're viewing.
+    COLOR_MODE m_color_mode;      // How to show the current channel(s).
+    int m_last_image;             // Last image we viewed
+    float m_zoom;                 // Zoom amount (positive maxifies)
+    bool m_fullscreen;            // Full screen mode
     std::vector<std::string> m_recent_files;  // Recently opened files
     float m_default_gamma;                    // Default gamma of the display
     QPalette m_palette;                       // Custom palette
     bool m_darkPalette;                       // Use dark palette?
-    bool m_rawcolor       = false;            // Use raw color mode
-    bool m_areaSampleMode = false;            // Use area sample mode
+    bool m_rawcolor                = false;   // Use raw color mode
+    bool m_areaSampleMode          = false;   // Use area sample mode
+    bool m_tolerate_missing_pixels = true;    // Fill missing pixels (see
+                                              // --missing-pixels)
+
+    // FLIP diff background computation state: worker running / recompute
+    // needed / signature of the inputs last computed (skips redundant
+    // recomputes).
+    std::atomic<bool> m_flip_computing { false };
+    std::atomic<bool> m_flip_pending { false };
+    std::thread m_flip_thread;  // Joined by the destructor
+    std::string m_flip_key;
 
     // The default width and height of the window:
     static const int m_default_width  = 640;

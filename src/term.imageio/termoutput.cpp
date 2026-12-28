@@ -86,9 +86,8 @@ bool
 TermOutput::write_scanline(int y, int z, TypeDesc format, const void* data,
                            stride_t xstride)
 {
-    if (y > m_spec.height) {
-        errorfmt("Attempt to write too many scanlines to terminal");
-        close();
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Attempt to write out-of-range scanline {} to terminal", y);
         return false;
     }
     ROI roi(m_spec.x, m_spec.x + m_spec.width, y, y + 1, z, z + 1, 0,
@@ -140,7 +139,7 @@ TermOutput::output()
 {
     // Color convert in place to sRGB, or it won't look right
     std::string cspace = m_buf.spec()["oiio:ColorSpace"].get();
-    ImageBufAlgo::colorconvert(m_buf, m_buf, cspace, "sRGB");
+    ImageBufAlgo::colorconvert(m_buf, m_buf, cspace, "srgb_rec709_scene");
 
     string_view method(m_method);
     if (method.empty()) {
@@ -198,9 +197,7 @@ TermOutput::output()
         }
         OIIO::print(outfile, "\033]1337;File=inline=1;width=auto:{}\007\n",
                     Strutil::base64_encode(s.str()));
-    }
-
-    else if (method == "24bit") {
+    } else if (method == "24bit") {
         // OIIO::Print two vertical pixels per character cell using the Unicode
         // "upper half block" glyph U+2580, with fg color set to the 24 bit
         // RGB value of the upper pixel, and bg color set to the 24-bit RGB
@@ -218,9 +215,7 @@ TermOutput::output()
             }
             OIIO::print(outfile, "{}\n", term.ansi("default"));
         }
-    }
-
-    else if (method == "24bit-space") {
+    } else if (method == "24bit-space") {
         // OIIO::Print as space, with bg color set to the 24-bit RGB value of each
         // pixel.
         int z = m_buf.spec().z;
@@ -234,9 +229,7 @@ TermOutput::output()
             }
             OIIO::print(outfile, "{}\n", term.ansi("default"));
         }
-    }
-
-    else if (method == "dither") {
+    } else if (method == "dither") {
         // OIIO::Print as space, with bg color set to the 6x6x6 RGB value of each
         // pixels. Try to make it better with horizontal dithering. But...
         // it still looks bad. Room for future improvement?
@@ -258,9 +251,7 @@ TermOutput::output()
             }
             OIIO::print(outfile, "{}\n", term.ansi("default"));
         }
-    }
-
-    else {
+    } else {
         // OIIO::Print as space, with bg color set to the 6x6x6 RGB value of each
         // pixels. This looks awful!
         int z = m_buf.spec().z;

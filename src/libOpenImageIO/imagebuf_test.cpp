@@ -3,6 +3,7 @@
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
 
+#include <OpenImageIO/argparse.h>
 #include <OpenImageIO/benchmark.h>
 #include <OpenImageIO/filesystem.h>
 #include <OpenImageIO/imagebuf.h>
@@ -12,9 +13,13 @@
 #include <OpenImageIO/parallel.h>
 #include <OpenImageIO/unittest.h>
 
+#include <algorithm>
 #include <iostream>
 
 using namespace OIIO;
+
+static int ntrials    = 5;
+static int iterations = 0;
 
 
 
@@ -329,6 +334,46 @@ ImageBuf_test_appbuffer_strided()
 
 
 
+// Wrapping a buffer span too small for the spec must fail cleanly
+void
+ImageBuf_test_appbuffer_too_small()
+{
+    Strutil::print("Testing undersized app buffers\n");
+    const int res = 8, nchans = 3;
+    std::vector<float> mem(res * res * nchans, 0.0f);
+    const float red[nchans] = { 1.0f, 0.0f, 0.0f };
+
+    // Spec claims more channels than the span holds
+    ImageBuf wide(ImageSpec(res, res, nchans + 1, TypeFloat), make_span(mem));
+    OIIO_CHECK_ASSERT(!wide.initialized());
+    OIIO_CHECK_ASSERT(wide.has_error());
+    OIIO_CHECK_ASSERT(!ImageBufAlgo::fill(wide, cspan<float>(red)));
+    (void)wide.geterror();
+
+    // Strides walk past the end of the span
+    ImageBuf strided(ImageSpec(res, res, nchans, TypeFloat), make_span(mem),
+                     nullptr, 2 * nchans * sizeof(float));
+    OIIO_CHECK_ASSERT(!strided.initialized());
+    OIIO_CHECK_ASSERT(strided.has_error());
+    (void)strided.geterror();
+
+    // Same checks via reset()
+    ImageBuf B;
+    B.reset(ImageSpec(res, res, nchans + 1, TypeFloat), make_span(mem));
+    OIIO_CHECK_ASSERT(!B.initialized());
+    OIIO_CHECK_ASSERT(B.has_error());
+    (void)B.geterror();
+
+    // An exactly-sized span is fine, and nothing outside it was touched
+    ImageBuf ok(ImageSpec(res, res - 1, nchans, TypeFloat),
+                make_span(mem.data(), res * (res - 1) * nchans));
+    OIIO_CHECK_ASSERT(ok.initialized());
+    OIIO_CHECK_ASSERT(ImageBufAlgo::fill(ok, cspan<float>(red)));
+    OIIO_CHECK_EQUAL(mem[res * (res - 1) * nchans], 0.0f);
+}
+
+
+
 void
 test_open_with_config()
 {
@@ -393,6 +438,21 @@ test_set_get_pixels()
     float retrieved[2 * 2 * nchans] = { 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9 };
     A.get_pixels(ROI(1, 3, 1, 3, 0, 1), make_span(retrieved));
     OIIO_CHECK_ASSERT(0 == memcmp(retrieved, newdata, 2 * 2 * nchans));
+
+    // Requesting an UNKNOWN format (including an UNKNOWN basetype with an
+    // aggregate set) is an error, and must not write into the buffer.
+    for (TypeDesc unk :
+         { TypeUnknown, TypeDesc(TypeDesc::UNKNOWN, TypeDesc::VEC3) }) {
+        std::byte rawbuf[sizeof(retrieved)];
+        std::fill(std::begin(rawbuf), std::end(rawbuf), std::byte { 0x5a });
+        OIIO_CHECK_ASSERT(
+            !A.get_pixels(ROI(1, 3, 1, 3, 0, 1), unk, make_span(rawbuf)));
+        OIIO_CHECK_ASSERT(A.has_error());
+        (void)A.geterror();
+        OIIO_CHECK_ASSERT(
+            std::all_of(std::begin(rawbuf), std::end(rawbuf),
+                        [](std::byte b) { return b == std::byte { 0x5a }; }));
+    }
 }
 
 
@@ -402,8 +462,16 @@ time_get_pixels()
 {
     std::cout << "\nTesting set_pixels, get_pixels:\n";
     Benchmarker bench;
+    bench.trials(ntrials);
+    bench.iterations(iterations);
     const int nchans = 4;
+#if defined(NDEBUG) || !defined(OIIO_CI)
     const int xres = 2000, yres = 1000;
+#else
+    // Only for debug builds that are part of OIIO's CI - reduce resolution to
+    // make it run faster
+    const int xres = 1000, yres = 500;
+#endif
     ImageBuf A(ImageSpec(xres, yres, nchans, TypeDesc::FLOAT));
     ImageBufAlgo::zero(A);
 
@@ -425,6 +493,160 @@ time_get_pixels()
     std::vector<uint16_t> usbuf(nvals);
     bench("get_pixels 1Mpelx4 float[4]->uint16[4] ",
           [&]() { A.get_pixels(A.roi(), make_span(usbuf)); });
+}
+
+
+
+void
+test_thumbnail()
+{
+    std::cout << "\nTesting set_thumbnail, get_thumbnail, clear_thumbnail:\n";
+    ImageBuf A(ImageSpec(64, 48, 3, TypeUInt8));
+    ImageBufAlgo::zero(A);
+    OIIO_CHECK_ASSERT(!A.has_thumbnail());
+
+    // Non-square asymmetric vertical gradient. The top/bottom colors are
+    // deliberately not R/B mirror images, so a flip, an R/B swap, and both
+    // together each alter the image.
+    auto gradient = [](int w, int h, int nchans) {
+        ImageBuf buf(ImageSpec(w, h, nchans, TypeUInt8));
+        static const float top[4]    = { 0.2f, 0.3f, 0.8f, 1.0f };
+        static const float bottom[4] = { 0.7f, 0.9f, 0.4f, 1.0f };
+        ImageBufAlgo::fill(buf, cspan<float>(top), cspan<float>(bottom));
+        return buf;
+    };
+    ImageBuf thumb = gradient(16, 12, 3);
+
+    A.set_thumbnail(thumb);
+    OIIO_CHECK_ASSERT(A.has_thumbnail());
+    auto t = A.get_thumbnail();
+    OIIO_CHECK_ASSERT(t && t->initialized());
+    OIIO_CHECK_EQUAL(t->spec().width, 16);
+    OIIO_CHECK_EQUAL(t->spec().height, 12);
+    OIIO_CHECK_EQUAL(A.spec().get_int_attribute("thumbnail_width"), 16);
+    OIIO_CHECK_EQUAL(A.spec().get_int_attribute("thumbnail_height"), 12);
+    OIIO_CHECK_EQUAL(A.spec().get_int_attribute("thumbnail_nchannels"), 3);
+    OIIO_CHECK_EQUAL(ImageBufAlgo::compare(*t, thumb, 0.0f, 0.0f).nfail, 0);
+
+    // Test that `set_thumbnail` stores a deep copy. Mutating the source image
+    // afterward must not affect the stored thumbnail.
+    ImageBufAlgo::zero(thumb);
+    t = A.get_thumbnail();
+    OIIO_CHECK_EQUAL(
+        ImageBufAlgo::compare(*t, gradient(16, 12, 3), 0.0f, 0.0f).nfail, 0);
+
+    // Replace A's thumbnail with a new image.
+    A.set_thumbnail(gradient(8, 6, 3));
+    t = A.get_thumbnail();
+    OIIO_CHECK_EQUAL(t->spec().width, 8);
+    OIIO_CHECK_EQUAL(t->spec().height, 6);
+    OIIO_CHECK_EQUAL(A.spec().get_int_attribute("thumbnail_width"), 8);
+    OIIO_CHECK_EQUAL(A.spec().get_int_attribute("thumbnail_height"), 6);
+
+    // Test that setting an uninitialized thumbnail clears it.
+    A.set_thumbnail(ImageBuf());
+    OIIO_CHECK_ASSERT(!A.has_thumbnail());
+    OIIO_CHECK_EQUAL(A.spec().get_int_attribute("thumbnail_width"), 0);
+
+    // Test that `clear_thumbnail` removes the thumbnail and its metadata.
+    A.set_thumbnail(gradient(16, 12, 3));
+    OIIO_CHECK_ASSERT(A.has_thumbnail());
+    A.clear_thumbnail();
+    OIIO_CHECK_ASSERT(!A.has_thumbnail());
+    OIIO_CHECK_EQUAL(A.spec().get_int_attribute("thumbnail_width"), 0);
+}
+
+
+
+void
+test_thumbnail_tga()
+{
+    std::cout << "\nTesting thumbnail round trip through a TGA file:\n";
+    ImageBuf A(ImageSpec(64, 48, 3, TypeUInt8));
+    ImageBufAlgo::zero(A);
+
+    // Non-square asymmetric vertical gradient. The top/bottom colors are
+    // deliberately not R/B mirror images, so a flip, an R/B swap, and both
+    // together each alter the image.
+    auto gradient = [](int w, int h, int nchans) {
+        ImageBuf buf(ImageSpec(w, h, nchans, TypeUInt8));
+        static const float top[4]    = { 0.2f, 0.3f, 0.8f, 1.0f };
+        static const float bottom[4] = { 0.7f, 0.9f, 0.4f, 1.0f };
+        ImageBufAlgo::fill(buf, cspan<float>(top), cspan<float>(bottom));
+        return buf;
+    };
+
+    // Test that the thumbnail content survives a write/read round trip exactly.
+    A.set_thumbnail(gradient(16, 12, 3));
+    OIIO_CHECK_ASSERT(A.write("imagebuf_test_thumb1.tga"));
+    {
+        ImageBuf in("imagebuf_test_thumb1.tga");
+        OIIO_CHECK_ASSERT(in.has_thumbnail());
+        auto rt = in.get_thumbnail();
+        OIIO_CHECK_ASSERT(rt && rt->initialized());
+        OIIO_CHECK_EQUAL(rt->spec().width, 16);
+        OIIO_CHECK_EQUAL(rt->spec().height, 12);
+        OIIO_CHECK_EQUAL(rt->spec().nchannels, 3);
+        OIIO_CHECK_EQUAL(
+            ImageBufAlgo::compare(*rt, gradient(16, 12, 3), 0.0f, 0.0f).nfail,
+            0);
+    }
+
+    // Test an oversized thumbnail is resized to fit the
+    // format's 255 pixel dimension limit, preserving aspect ratio.
+    A.set_thumbnail(gradient(512, 384, 3));
+    OIIO_CHECK_ASSERT(A.write("imagebuf_test_thumb2.tga"));
+    {
+        ImageBuf in("imagebuf_test_thumb2.tga");
+        OIIO_CHECK_ASSERT(in.has_thumbnail());
+        auto rt = in.get_thumbnail();
+        OIIO_CHECK_ASSERT(rt && rt->initialized());
+        OIIO_CHECK_EQUAL(rt->spec().width, 255);
+        OIIO_CHECK_EQUAL(rt->spec().height, 191);
+    }
+
+    A.set_thumbnail(gradient(384, 512, 3));
+    OIIO_CHECK_ASSERT(A.write("imagebuf_test_thumb3.tga"));
+    {
+        ImageBuf in("imagebuf_test_thumb3.tga");
+        OIIO_CHECK_ASSERT(in.has_thumbnail());
+        auto rt = in.get_thumbnail();
+        OIIO_CHECK_ASSERT(rt && rt->initialized());
+        OIIO_CHECK_EQUAL(rt->spec().width, 191);
+        OIIO_CHECK_EQUAL(rt->spec().height, 255);
+    }
+
+    // Test a thumbnail whose channel count doesn't match the image can't be
+    // stored in a TGA file; the image is written without one.
+    A.set_thumbnail(gradient(16, 12, 4));
+    OIIO_CHECK_ASSERT(A.write("imagebuf_test_thumb4.tga"));
+    {
+        ImageBuf in("imagebuf_test_thumb4.tga");
+        OIIO_CHECK_ASSERT(!in.has_thumbnail());
+    }
+
+    // Test conversion between associated and unassociated alpha.
+    ImageBuf rgba_image(ImageSpec(64, 48, 4, TypeUInt8));
+    ImageBufAlgo::zero(rgba_image);
+    ImageBuf rgba_thumb(ImageSpec(16, 12, 4, TypeUInt8));
+    const float premult_rgba[4] = { 0.4f, 0.3f, 0.2f, 0.5f };
+    ImageBufAlgo::fill(rgba_thumb, cspan<float>(premult_rgba));
+    rgba_image.set_thumbnail(rgba_thumb);
+    OIIO_CHECK_ASSERT(rgba_image.write("imagebuf_test_thumb5.tga"));
+    {
+        ImageBuf in("imagebuf_test_thumb5.tga");
+        OIIO_CHECK_ASSERT(in.has_thumbnail());
+        auto rt = in.get_thumbnail();
+        OIIO_CHECK_ASSERT(rt && rt->initialized());
+        OIIO_CHECK_EQUAL(
+            ImageBufAlgo::compare(*rt, rgba_thumb, 0.005f, 0.005f).nfail, 0);
+    }
+
+    for (const char* f :
+         { "imagebuf_test_thumb1.tga", "imagebuf_test_thumb2.tga",
+           "imagebuf_test_thumb3.tga", "imagebuf_test_thumb4.tga",
+           "imagebuf_test_thumb5.tga" })
+        Filesystem::remove(f);
 }
 
 
@@ -459,6 +681,31 @@ test_read_channel_subset()
         OIIO_CHECK_EQUAL(p[1], 0.3f);
         OIIO_CHECK_EQUAL(p[2], 0.2f);
     }
+    OIIO_CHECK_EQUAL(B.spec().alpha_channel, 1);
+
+    // Alpha and z designations must follow the channels that were read
+    ImageSpec spec(2, 2, 5, TypeDesc::FLOAT);
+    spec.channelnames  = { "R", "G", "B", "A", "Z" };
+    spec.alpha_channel = 3;
+    spec.z_channel     = 4;
+    ImageBuf C(spec);
+    ImageBufAlgo::fill(C, cspan<float>(color6, 5));
+    OIIO_CHECK_ASSERT(C.write("rgbaz.exr"));
+
+    ImageBuf RGB("rgbaz.exr");
+    OIIO_CHECK_ASSERT(RGB.read(0, 0, 0, 3, true, TypeDesc::FLOAT));
+    OIIO_CHECK_EQUAL(RGB.nativespec().alpha_channel, 3);
+    OIIO_CHECK_EQUAL(RGB.nativespec().z_channel, 4);
+    OIIO_CHECK_EQUAL(RGB.spec().alpha_channel, -1);
+    OIIO_CHECK_EQUAL(RGB.spec().z_channel, -1);
+    ImageBuf sum = ImageBufAlgo::add(RGB, 1.0f);
+    OIIO_CHECK_ASSERT(!sum.has_error());
+    (void)sum.geterror();
+
+    ImageBuf GBAZ("rgbaz.exr");
+    OIIO_CHECK_ASSERT(GBAZ.read(0, 0, 1, 5, true, TypeDesc::FLOAT));
+    OIIO_CHECK_EQUAL(GBAZ.spec().alpha_channel, 2);
+    OIIO_CHECK_EQUAL(GBAZ.spec().z_channel, 3);
 }
 
 
@@ -599,16 +846,67 @@ test_mutable_iterator_with_imagecache()
 
 
 
+// Regression test: copy-constructing an ImageCache-backed ImageBuf must
+// preserve the buffer span's strides. A default-constructed bufspan has zero
+// strides, which made retile() resolve every pixel to tile offset 0, so the
+// whole copied image read back as a constant (the value of pixel 0,0). See
+// the ImageBuf copy constructor's "cache-based or deep" branch.
+void
+test_copy_of_imagecache_backed()
+{
+    // Make a 16x16 1-channel float image where every pixel has a distinct
+    // value (so a "constant" misread is obvious), write it.
+    char srcfilename[] = "tmp_copy_ic.exr";
+    const int W = 16, H = 16;
+    ImageSpec fsize(W, H, 1, TypeFloat);
+    ImageBuf src(fsize);
+    for (ImageBuf::Iterator<float> it(src); !it.done(); ++it)
+        it[0] = float(it.x() + it.y() * W);
+    src.write(srcfilename);
+
+    // Open it cache-backed (not force-read into local memory).
+    ImageBuf buf(srcfilename, 0, 0, ImageCache::create());
+    OIIO_CHECK_EQUAL(buf.storage(), ImageBuf::IMAGECACHE);
+    OIIO_CHECK_ASSERT(!buf.localpixels());
+
+    // Copy-construct -- this is what ImageBufAlgo::make_texture does to an
+    // ImageCache-backed input buffer.
+    ImageBuf copy(buf);
+    OIIO_CHECK_EQUAL(copy.storage(), ImageBuf::IMAGECACHE);
+    OIIO_CHECK_ASSERT(!copy.localpixels());
+
+    // Every pixel of the copy must still read its distinct value, not a
+    // constant. Iterate (exercises retile) and also spot-check getchannel.
+    for (ImageBuf::ConstIterator<float> it(copy); !it.done(); ++it)
+        OIIO_CHECK_EQUAL(it[0], float(it.x() + it.y() * W));
+    OIIO_CHECK_EQUAL(copy.getchannel(W - 1, H - 1, 0, 0),
+                     float((W - 1) + (H - 1) * W));
+
+    ImageCache::create()->invalidate(ustring(srcfilename));
+    Filesystem::remove(srcfilename);
+}
+
+
+
 void
 time_iterators()
 {
     print("Timing iterator operations:\n");
+
+#if defined(NDEBUG) || !defined(OIIO_CI)
     const int rez = 4096, nchans = 4;
+#else
+    // Only for debug builds that are part of OIIO's CI - reduce resolution to
+    // make it run faster
+    const int rez = 1024, nchans = 4;
+#endif
     ImageSpec spec(rez, rez, nchans, TypeFloat);
     ImageBuf img(spec);
     ImageBufAlgo::fill(img, { 0.25f, 0.5f, 0.75f, 1.0f });
 
     Benchmarker bench;
+    bench.trials(ntrials);
+    bench.iterations(iterations);
     double sum = 0.0f;
     bench("Read traversal with ConstIterator", [&]() {
         sum = 0.0f;
@@ -711,9 +1009,42 @@ test_iterator_concurrency()
 
 
 
-int
-main(int /*argc*/, char* /*argv*/[])
+static void
+getargs(int argc, char* argv[])
 {
+    // clang-format off
+    ArgParse ap;
+    ap.intro("imagebuf_test -- unit test and benchmarks for OpenImageIO/imagebuf.h\n" OIIO_INTRO_STRING)
+      .usage("imagebuf_test [options]");
+
+    ap.arg("--iterations %d", &iterations)
+      .help(Strutil::format("Number of iterations (default: {})", iterations));
+    ap.arg("--trials %d", &ntrials).help("Number of trials");
+
+    ap.parse_args(argc, (const char**)argv);
+    // clang-format on
+}
+
+
+
+int
+main(int argc, char* argv[])
+{
+#if !defined(NDEBUG) || defined(OIIO_CI) || defined(OIIO_CODE_COVERAGE)
+    // For the sake of test time, reduce the default number of benchmark
+    // trials for DEBUG, CI, and code coverage builds. Explicit use of
+    // --trials or --iterations will override this, since it comes before the
+    // getargs() call.
+    ntrials = 1;
+#endif
+#if !defined(NDEBUG)
+    // For debug+CI combination runs, reduce to truly one iteration.
+    if (Strutil::stoi(Sysutil::getenv("OpenImageIO_CI")) != 0)
+        iterations = 1;
+#endif
+
+    getargs(argc, argv);
+
     // Some miscellaneous things that aren't strictly ImageBuf, but this is
     // as good a place to verify them as any.
     test_wrapmodes();
@@ -734,16 +1065,21 @@ main(int /*argc*/, char* /*argv*/[])
     iterator_wrap_test<ImageBuf::ConstIterator<float>>(ImageBuf::WrapMirror,
                                                        "mirror");
     test_mutable_iterator_with_imagecache();
+    test_copy_of_imagecache_backed();
     time_iterators();
     test_iterator_concurrency();
 
     ImageBuf_test_appbuffer();
     ImageBuf_test_appbuffer_strided();
+    ImageBuf_test_appbuffer_too_small();
     test_open_with_config();
     test_read_channel_subset();
 
     test_set_get_pixels();
     time_get_pixels();
+
+    test_thumbnail();
+    test_thumbnail_tga();
 
     test_write_over();
 

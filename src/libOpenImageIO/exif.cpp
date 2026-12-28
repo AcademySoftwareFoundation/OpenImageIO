@@ -31,8 +31,7 @@ public:
     typedef tsl::robin_map<std::string, const TagInfo*> namemap_t;
     // Name map is lower case so it's effectively case-insensitive
 
-    Impl(string_view mapname, cspan<TagInfo> tag_table)
-        : m_mapname(mapname)
+    Impl(string_view mapname, cspan<TagInfo> tag_table) : m_mapname(mapname)
     {
         for (const auto& tag : tag_table) {
             m_tagmap[tag.tifftag] = &tag;
@@ -58,7 +57,9 @@ TagMap::TagMap(string_view mapname, cspan<TagInfo> tag_table)
 
 
 
-TagMap::~TagMap() {}
+TagMap::~TagMap()
+{
+}
 
 
 const TagInfo*
@@ -119,7 +120,10 @@ TagMap::mapname() const
     return m_impl->m_mapname;
 }
 
+OIIO_NAMESPACE_END
 
+
+OIIO_NAMESPACE_3_1_BEGIN
 
 const TagInfo*
 tag_lookup(string_view domain, int tag)
@@ -158,6 +162,8 @@ tiff_data_size(TIFFDataType tifftype)
     static size_t sizes[]    = { 0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8, 4 };
     const int num_data_sizes = sizeof(sizes) / sizeof(*sizes);
     int dir_index            = bitcast<int>(tifftype);
+    if (dir_index == EXIF_UTF8_TYPE)
+        return 1;  // Exif 3.0 UTF-8 string: one byte per element
     if (dir_index < 0 || dir_index >= num_data_sizes) {
         // Inform caller about corrupted entry.
         return -1;
@@ -175,6 +181,12 @@ tiff_data_size(const TIFFDirEntry& dir)
 
 
 
+// N.B. We have to turn undefined behavior sanitizer off for this function
+// because ubsan will complain about tifftype being an invalid enum value in
+// cases where the value really is corrupted and invalid -- but the switch
+// statement here is nonetheless safe because it just returns TypeUnknown in
+// such cases.
+OIIO_NO_SANITIZE_UNDEFINED
 TypeDesc
 tiff_datatype_to_typedesc(TIFFDataType tifftype, size_t tiffcount)
 {
@@ -205,7 +217,10 @@ tiff_datatype_to_typedesc(TIFFDataType tifftype, size_t tiffcount)
     case TIFF_SLONG8: return TypeDesc(TypeDesc::INT64, tiffcount);
     case TIFF_IFD8: return TypeUnknown;
 #endif
+    default: break;
     }
+    if (static_cast<TIFFDataType_Exif3_Extensions>(tifftype) == EXIF_UTF8_TYPE)
+        return TypeString;
     return TypeUnknown;
 }
 
@@ -214,7 +229,13 @@ tiff_datatype_to_typedesc(TIFFDataType tifftype, size_t tiffcount)
 cspan<uint8_t>
 tiff_dir_data(const TIFFDirEntry& td, cspan<uint8_t> data)
 {
-    size_t len = tiff_data_size(td);
+    size_t elemsize = tiff_data_size(TIFFDataType(td.tdir_type));
+    if (elemsize == 0 || elemsize == size_t(-1)) {
+        // Unrecognized type: we can't know how much data it has, and the
+        // size_t(-1) sentinel would wrap the bounds check below.
+        return cspan<uint8_t>();
+    }
+    size_t len = elemsize * size_t(td.tdir_count);
     if (len <= 4) {
         // Short data are stored in the offset field itself
         return cspan<uint8_t>((const uint8_t*)&td.tdir_offset, len);
@@ -229,7 +250,10 @@ tiff_dir_data(const TIFFDirEntry& td, cspan<uint8_t> data)
     return cspan<uint8_t>(data.data() + begin, len);
 }
 
+OIIO_NAMESPACE_3_1_END
 
+
+OIIO_NAMESPACE_BEGIN
 
 #if DEBUG_EXIF_READ || DEBUG_EXIF_WRITE
 static bool
@@ -254,12 +278,15 @@ print_dir_entry(std::ostream& out, const TagMap& tagmap,
 
     switch (dir.tdir_type) {
     case TIFF_ASCII:
+#    ifdef EXIF_TIFF_UTF8
+    case EXIF_TIFF_UTF8:
+#    endif
         OIIO::print(out, "'{}'", string_view(mydata, dir.tdir_count));
         break;
     case TIFF_RATIONAL: {
         const unsigned int* u = (unsigned int*)mydata;
         for (size_t i = 0; i < dir.tdir_count; ++i)
-            OIIO::print(out, "{}/{} = {} ", u[2 * i], << u[2 * i + 1],
+            OIIO::print(out, "{}/{} = {} ", u[2 * i], u[2 * i + 1],
                         (double)u[2 * i] / (double)u[2 * i + 1]);
     } break;
     case TIFF_SRATIONAL: {
@@ -349,24 +376,40 @@ version4uint8_handler(const TagInfo& taginfo, const TIFFDirEntry& dir,
 }
 
 
+// The MakerNote is the one tag whose decoding re-enters the IFD walk, so it
+// is the one that needs to know the recursion depth. TagInfo::HandlerFunc
+// can't carry that, so the real work lives here and read_exif_tag calls this
+// directly rather than through the handler pointer.
 static void
-makernote_handler(const TagInfo& /*taginfo*/, const TIFFDirEntry& dir,
-                  cspan<uint8_t> buf, ImageSpec& spec, bool swapendian = false,
-                  int offset_adjustment = 0)
+decode_makernote(const TIFFDirEntry& dir, cspan<uint8_t> buf, ImageSpec& spec,
+                 bool swapendian, int offset_adjustment,
+                 std::set<size_t>& ifd_offsets_seen, int depth)
 {
     if (tiff_data_size(dir) <= 4)
         return;  // sanity check
 
     if (spec.get_string_attribute("Make") == "Canon") {
-        std::vector<size_t> ifdoffsets { 0 };
-        std::set<size_t> offsets_seen;
+        // Share the caller's visited set so MakerNote loops can't re-walk IFDs
+        if (!ifd_offsets_seen.insert(dir.tdir_offset).second)
+            return;
         decode_ifd(buf, dir.tdir_offset, spec, pvt::canon_maker_tagmap_ref(),
-                   offsets_seen, swapendian, offset_adjustment);
+                   ifd_offsets_seen, swapendian, offset_adjustment, depth);
     } else {
         // Maybe we just haven't parsed the Maker metadata yet?
         // Allow a second try later by just stashing the maker note offset.
         spec.attribute("oiio:MakerNoteOffset", int(dir.tdir_offset));
     }
+}
+
+
+static void
+makernote_handler(const TagInfo& /*taginfo*/, const TIFFDirEntry& dir,
+                  cspan<uint8_t> buf, ImageSpec& spec, bool swapendian = false,
+                  int offset_adjustment = 0)
+{
+    std::set<size_t> ifd_offsets_seen;
+    decode_makernote(dir, buf, spec, swapendian, offset_adjustment,
+                     ifd_offsets_seen, 0);
 }
 
 
@@ -417,7 +460,7 @@ static const TagInfo exif_tag_table[] = {
     { TIFFTAG_PHOTOMETRIC,	"Exif:Photometric",	TIFF_NOTYPE, 1 },
     { TIFFTAG_SAMPLESPERPIXEL,	"Exif:SamplesPerPixel",	TIFF_NOTYPE, 1 },
     { TIFFTAG_PLANARCONFIG,	"Exif:PlanarConfig",	TIFF_NOTYPE, 1 },
-    { TIFFTAG_YCBCRSUBSAMPLING,	"Exif:YCbCrSubsampling",TIFF_SHORT, 1 },
+    { TIFFTAG_YCBCRSUBSAMPLING,	"Exif:YCbCrSubsampling",TIFF_SHORT, 2 },
     { TIFFTAG_YCBCRPOSITIONING,	"Exif:YCbCrPositioning",TIFF_SHORT, 1 },
     // TIFF tags we may come across
     { TIFFTAG_ORIENTATION,	"Orientation",	TIFF_SHORT, 1 },
@@ -442,7 +485,7 @@ static const TagInfo exif_tag_table[] = {
     { EXIF_SPECTRALSENSITIVITY,"Exif:SpectralSensitivity",	TIFF_ASCII, 0 },
     { EXIF_ISOSPEEDRATINGS,	"Exif:ISOSpeedRatings",	TIFF_SHORT, 1 },
     { EXIF_OECF,	        "Exif:OECF",	TIFF_NOTYPE, 1 },	 // skip it
-    { EXIF_EXIFVERSION,	"Exif:ExifVersion",	TIFF_UNDEFINED, 1, version4char_handler },	 // skip it
+    { EXIF_EXIFVERSION,	"Exif:ExifVersion",	TIFF_UNDEFINED, 1, version4char_handler },
     { EXIF_DATETIMEORIGINAL,	"Exif:DateTimeOriginal",	TIFF_ASCII, 0 },
     { EXIF_DATETIMEDIGITIZED,"Exif:DateTimeDigitized",   TIFF_ASCII, 0 },
     { EXIF_OFFSETTIME,"Exif:OffsetTime",   TIFF_ASCII, 0 },
@@ -468,7 +511,7 @@ static const TagInfo exif_tag_table[] = {
     { EXIF_SUBSECTIME,	"Exif:SubsecTime",	        TIFF_ASCII, 0 },
     { EXIF_SUBSECTIMEORIGINAL,"Exif:SubsecTimeOriginal",	TIFF_ASCII, 0 },
     { EXIF_SUBSECTIMEDIGITIZED,"Exif:SubsecTimeDigitized",	TIFF_ASCII, 0 },
-    { EXIF_FLASHPIXVERSION,	"Exif:FlashPixVersion",	TIFF_UNDEFINED, 1, version4char_handler },	// skip "Exif:FlashPixVesion",	TIFF_NOTYPE, 1 },
+    { EXIF_FLASHPIXVERSION,	"Exif:FlashPixVersion",	TIFF_UNDEFINED, 1, version4char_handler },
     { EXIF_COLORSPACE,	"Exif:ColorSpace",	TIFF_SHORT, 1 },
     { EXIF_PIXELXDIMENSION,	"Exif:PixelXDimension",	TIFF_LONG, 1 },
     { EXIF_PIXELYDIMENSION,	"Exif:PixelYDimension",	TIFF_LONG, 1 },
@@ -516,7 +559,18 @@ static const TagInfo exif_tag_table[] = {
     { EXIF_LENSMAKE,  "Exif:LensMake",         TIFF_ASCII, 0 },
     { EXIF_LENSMODEL,  "Exif:LensModel",        TIFF_ASCII, 0 },
     { EXIF_LENSSERIALNUMBER,  "Exif:LensSerialNumber", TIFF_ASCII, 0 },
-    { EXIF_GAMMA,  "Exif:Gamma", TIFF_RATIONAL, 0 }
+    { EXIF_GAMMA,  "Exif:Gamma", TIFF_RATIONAL, 1 },
+    // Exif 3.0 additions follow
+    { EXIF_IMAGETITLE, "Exif:ImageTitle", TIFF_ASCII, 0 },
+    { EXIF_PHOTOGRAPHER, "Exif:Photographer", TIFF_ASCII, 0 },
+    { EXIF_IMAGEEDTOR, "Exif:ImageEdtor", TIFF_ASCII, 0 },
+    { EXIF_CAMERAFIRMWARE, "Exif:CameraFirmware", TIFF_ASCII, 0 },
+    { EXIF_RAWDEVELOPINGSOFTWARE, "Exif:RAWDevelopingSoftware", TIFF_ASCII, 0 },
+    { EXIF_IMAGEEDITINGSOFTWARE, "Exif:ImageEditingSoftware", TIFF_ASCII, 0 },
+    { EXIF_METADATAEDITINGSOFTWARE, "Exif:MetadataEditingSoftware", TIFF_ASCII, 0 },
+    { EXIF_COMPOSITEIMAGE, "Exif:CompositeImage", TIFF_SHORT, 1 },
+    { EXIF_SOURCEIMAGENUMBEROFCOMPOSITEIMAGE, "Exif:SourceImageNumberOfCompositeImage", TIFF_SHORT, 2 },
+    { EXIF_SOURCEIMAGEEXPOSURETIMESOFCOMPOSITEIMAGE, "Exif:SourceImageExposureTimesOfCompositeImage", TIFF_NOTYPE, 0 },
     // clang-format on
 };
 
@@ -613,7 +667,10 @@ pvt::gps_tagmap_ref()
     return T;
 }
 
+OIIO_NAMESPACE_END
 
+
+OIIO_NAMESPACE_3_1_BEGIN
 
 cspan<TagInfo>
 tag_table(string_view tablename)
@@ -626,6 +683,10 @@ tag_table(string_view tablename)
     return cspan<TagInfo>(tiff_tag_table);
 }
 
+OIIO_NAMESPACE_3_1_END
+
+
+OIIO_NAMESPACE_BEGIN
 
 
 /// Add one EXIF directory entry's data to spec under the given 'name'.
@@ -682,7 +743,10 @@ add_exif_item_to_spec(ImageSpec& spec, const char* name,
             = pvt::dataspan<uint32_t>(*dirp, buf, offset_adjustment, 2 * count);
         if (dspan.empty())
             return;
-        float* f = OIIO_ALLOCA(float, count);
+        // The count comes from the file: bounded by the blob length, but that
+        // is still far too much to put on the stack.
+        float* f;
+        OIIO_ALLOCATE_STACK_OR_HEAP(f, float, count);
         for (size_t i = 0; i < count; ++i) {
             // Because the values in the blob aren't 32-bit-aligned, memcpy
             // them into ints to do the swapping.
@@ -708,7 +772,8 @@ add_exif_item_to_spec(ImageSpec& spec, const char* name,
             = pvt::dataspan<int32_t>(*dirp, buf, offset_adjustment, 2 * count);
         if (dspan.empty())
             return;
-        float* f = OIIO_ALLOCA(float, count);
+        float* f;
+        OIIO_ALLOCATE_STACK_OR_HEAP(f, float, count);
         for (size_t i = 0; i < count; ++i) {
             // Because the values in the blob aren't 32-bit-aligned, memcpy
             // them into ints to do the swapping.
@@ -729,7 +794,7 @@ add_exif_item_to_spec(ImageSpec& spec, const char* name,
             spec.attribute(name, TypeDesc(TypeDesc::FLOAT, int(count)), f);
         return;
     }
-    if (dirp->tdir_type == TIFF_ASCII) {
+    if (dirp->tdir_type == TIFF_ASCII || dirp->tdir_type == EXIF_UTF8_TYPE) {
         size_t len           = tiff_data_size(*dirp);
         cspan<uint8_t> dspan = pvt::dataspan<char>(*dirp, buf,
                                                    offset_adjustment, len);
@@ -782,14 +847,25 @@ add_exif_item_to_spec(ImageSpec& spec, const char* name,
 /// integer and float data embedded in buf needs to be byte-swapped.
 /// Note that *dirp has not been swapped, and so is still in the native
 /// endianness of the file.
+// An IFD may point at another IFD, and a hostile blob can chain them as deep
+// as its own length allows -- each level costs a stack frame, so a few hundred
+// KB of Exif is enough to exhaust the stack. Real files nest two or three
+// deep.
+static constexpr int max_ifd_depth = 32;
+
+
 static void
 read_exif_tag(ImageSpec& spec, const TIFFDirEntry* dirp, cspan<uint8_t> buf,
               bool swab, int offset_adjustment,
-              std::set<size_t>& ifd_offsets_seen, const TagMap& tagmap)
+              std::set<size_t>& ifd_offsets_seen, const TagMap& tagmap,
+              int depth)
 {
+    if (depth > max_ifd_depth)
+        return;
+
     if ((const uint8_t*)dirp < buf.data()
         || (const uint8_t*)dirp + sizeof(TIFFDirEntry)
-               >= buf.data() + buf.size()) {
+               > buf.data() + buf.size()) {
 #if DEBUG_EXIF_READ
         std::cerr << "Ignoring directory outside of the buffer.\n";
 #endif
@@ -799,10 +875,11 @@ read_exif_tag(ImageSpec& spec, const TIFFDirEntry* dirp, cspan<uint8_t> buf,
     const TagMap& exif_tagmap(exif_tagmap_ref());
     const TagMap& gps_tagmap(gps_tagmap_ref());
 
-    // Make a copy of the pointed-to TIFF directory, swab the components
-    // if necessary.
+    // Make a copy of the pointed-to TIFF directory, swab the components if
+    // necessary. We have to do this as a memcpy rather than an assignment
+    // because the pointer we're copying from may not be properly aligned.
     TIFFDirEntry dir;
-    memcpy(&dir, dirp, sizeof(TIFFDirEntry));
+    memcpy(&dir, (const void*)dirp, sizeof(TIFFDirEntry));
     unsigned int unswapped_tdir_offset = dir.tdir_offset;
     if (swab) {
         swap_endian(&dir.tdir_tag);
@@ -824,7 +901,7 @@ read_exif_tag(ImageSpec& spec, const TIFFDirEntry* dirp, cspan<uint8_t> buf,
         auto offset = unswapped_tdir_offset;  // int stored in offset itself
         if (swab)
             swap_endian(&offset);
-        if (offset >= size_t(buf.size())) {
+        if (size_t(offset) + sizeof(unsigned short) > size_t(buf.size())) {
 #if DEBUG_EXIF_READ
             unsigned int off2 = offset;
             swap_endian(&off2);
@@ -870,7 +947,8 @@ read_exif_tag(ImageSpec& spec, const TIFFDirEntry* dirp, cspan<uint8_t> buf,
             read_exif_tag(
                 spec, (const TIFFDirEntry*)(ifd + 2 + d * sizeof(TIFFDirEntry)),
                 buf, swab, offset_adjustment, ifd_offsets_seen,
-                dir.tdir_tag == TIFFTAG_EXIFIFD ? exif_tagmap : gps_tagmap);
+                dir.tdir_tag == TIFFTAG_EXIFIFD ? exif_tagmap : gps_tagmap,
+                depth + 1);
 #if DEBUG_EXIF_READ
         std::cerr << "> End EXIF\n";
 #endif
@@ -880,7 +958,7 @@ read_exif_tag(ImageSpec& spec, const TIFFDirEntry* dirp, cspan<uint8_t> buf,
         auto offset = unswapped_tdir_offset;  // int stored in offset itself
         if (swab)
             swap_endian(&offset);
-        if (offset >= size_t(buf.size())) {
+        if (size_t(offset) + sizeof(unsigned short) > size_t(buf.size())) {
 #if DEBUG_EXIF_READ
             unsigned int off2 = offset;
             swap_endian(&off2);
@@ -898,7 +976,8 @@ read_exif_tag(ImageSpec& spec, const TIFFDirEntry* dirp, cspan<uint8_t> buf,
         std::cerr << "Now we've seen offset " << offset << "\n";
 #endif
         const unsigned char* ifd = ((const unsigned char*)buf.data() + offset);
-        unsigned short ndirs     = *(const unsigned short*)ifd;
+        unsigned short ndirs;
+        memcpy(&ndirs, ifd, sizeof(ndirs));  // hoop jumping for ubsan
         if (swab)
             swap_endian(&ndirs);
 #if DEBUG_EXIF_READ
@@ -908,9 +987,11 @@ read_exif_tag(ImageSpec& spec, const TIFFDirEntry* dirp, cspan<uint8_t> buf,
                   << "\n";
 #endif
         for (int d = 0; d < ndirs; ++d)
-            read_exif_tag(
-                spec, (const TIFFDirEntry*)(ifd + 2 + d * sizeof(TIFFDirEntry)),
-                buf, swab, offset_adjustment, ifd_offsets_seen, exif_tagmap);
+            read_exif_tag(spec,
+                          (const TIFFDirEntry*)(ifd + 2
+                                                + d * sizeof(TIFFDirEntry)),
+                          buf, swab, offset_adjustment, ifd_offsets_seen,
+                          exif_tagmap, depth + 1);
 #if DEBUG_EXIF_READ
         std::cerr << "> End Interoperability\n\n";
 #endif
@@ -918,7 +999,10 @@ read_exif_tag(ImageSpec& spec, const TIFFDirEntry* dirp, cspan<uint8_t> buf,
         // Everything else -- use our table to handle the general case
         const TagInfo* taginfo = tagmap.find(dir.tdir_tag);
         if (taginfo && !spec.extra_attribs.contains(taginfo->name)) {
-            if (taginfo->handler)
+            if (taginfo->handler == makernote_handler)
+                decode_makernote(dir, buf, spec, swab, offset_adjustment,
+                                 ifd_offsets_seen, depth + 1);
+            else if (taginfo->handler)
                 taginfo->handler(*taginfo, dir, buf, spec, swab,
                                  offset_adjustment);
             else if (taginfo->tifftype != TIFF_NOTYPE)
@@ -1059,7 +1143,7 @@ encode_exif_entry(const ParamValue& p, int tag, std::vector<TIFFDirEntry>& dirs,
 bool
 pvt::decode_ifd(cspan<uint8_t> buf, size_t ifd_offset, ImageSpec& spec,
                 const TagMap& tag_map, std::set<size_t>& ifd_offsets_seen,
-                bool swab, int offset_adjustment)
+                bool swab, int offset_adjustment, int depth)
 {
     // Read the directory that the header pointed to.  It should contain
     // some number of directory entries containing tags to process.
@@ -1077,7 +1161,8 @@ pvt::decode_ifd(cspan<uint8_t> buf, size_t ifd_offset, ImageSpec& spec,
     for (int d = 0; d < ndirs; ++d)
         read_exif_tag(spec,
                       (const TIFFDirEntry*)(ifd + 2 + d * sizeof(TIFFDirEntry)),
-                      buf, swab, offset_adjustment, ifd_offsets_seen, tag_map);
+                      buf, swab, offset_adjustment, ifd_offsets_seen, tag_map,
+                      depth);
     return true;
 }
 
@@ -1152,6 +1237,10 @@ pvt::append_tiff_dir_entry(std::vector<TIFFDirEntry>& dirs,
 }
 
 
+OIIO_NAMESPACE_END
+
+
+OIIO_NAMESPACE_3_1_BEGIN
 
 bool
 decode_exif(string_view exif, ImageSpec& spec)
@@ -1173,7 +1262,7 @@ decode_exif(cspan<uint8_t> exif, ImageSpec& spec)
 
 #if DEBUG_EXIF_READ
     std::cerr << "Exif dump:\n";
-    for (size_t i = 0; i < std::min(200L, exif.size()); ++i) {
+    for (size_t i = 0; i < std::min(200UL, exif.size()); ++i) {
         if ((i % 16) == 0)
             std::cerr << "[" << i << "] ";
         if (exif[i] >= ' ')
@@ -1194,7 +1283,10 @@ decode_exif(cspan<uint8_t> exif, ImageSpec& spec)
     // N.B. Just read libtiff's "tiff.h" for info on the structure
     // layout of TIFF headers and directory entries.  The TIFF spec
     // itself is also helpful in this area.
-    TIFFHeader head = *(const TIFFHeader*)exif.data();
+    if (exif.size() < sizeof(TIFFHeader))
+        return false;
+    TIFFHeader head;
+    memcpy(&head, exif.data(), sizeof(head));  // may be unaligned
     if (head.tiff_magic != 0x4949 && head.tiff_magic != 0x4d4d)
         return false;
     bool host_little = littleendian();
@@ -1226,7 +1318,7 @@ decode_exif(cspan<uint8_t> exif, ImageSpec& spec)
         // Exif spec says that anything other than 0xffff==uncalibrated
         // should be interpreted to be sRGB.
         if (cs != 0xffff)
-            spec.set_colorspace("sRGB");
+            spec.set_colorspace("srgb_rec709_scene");
     }
 
     // Look for a maker note offset, now that we have seen all the metadata
@@ -1234,10 +1326,11 @@ decode_exif(cspan<uint8_t> exif, ImageSpec& spec)
     // makernote_handler for why this needs to come at the end.
     int makernote_offset = spec.get_int_attribute("oiio:MakerNoteOffset");
     if (makernote_offset > 0) {
-        if (Strutil::iequals(spec.get_string_attribute("Make"), "Canon")) {
+        if (Strutil::iequals(spec.get_string_attribute("Make"), "Canon")
+            && ifd_offsets_seen.insert(size_t(makernote_offset)).second) {
             if (!decode_ifd(exif, makernote_offset, spec,
-                            pvt::canon_maker_tagmap_ref(), ifd_offsets_seen,
-                            swab))
+                            OIIO::pvt::canon_maker_tagmap_ref(),
+                            ifd_offsets_seen, swab))
                 return false;
         }
         // Now we can erase the attrib we used to pass the message about
@@ -1360,7 +1453,7 @@ encode_exif(const ImageSpec& spec, std::vector<char>& blob,
     // If we're a canon camera, construct the dirs for the Makernote,
     // with the data adding to the main blob.
     if (Strutil::iequals(spec.get_string_attribute("Make"), "Canon"))
-        pvt::encode_canon_makernote(blob, makerdirs, spec, tiffstart);
+        OIIO::pvt::encode_canon_makernote(blob, makerdirs, spec, tiffstart);
 
 #if DEBUG_EXIF_WRITE
     std::cerr << "Blob header size " << blob.size() << "\n";
@@ -1376,6 +1469,8 @@ encode_exif(const ImageSpec& spec, std::vector<char>& blob,
         // Add some required Exif tags that wouldn't be in the spec
         append_tiff_dir_entry(exifdirs, blob, EXIF_EXIFVERSION, TIFF_UNDEFINED,
                               4, as_bytes("0230", 4), tiffstart, 0, endianreq);
+        // NOTE: We are still saying we write Exif 2.3 even though we support
+        // the additional 3.0 tags.
         append_tiff_dir_entry(exifdirs, blob, EXIF_FLASHPIXVERSION,
                               TIFF_UNDEFINED, 4, as_bytes("0100", 4), tiffstart,
                               0, endianreq);
@@ -1396,7 +1491,7 @@ encode_exif(const ImageSpec& spec, std::vector<char>& blob,
     // Compute offsets:
     // TIFF dirs will start after the data
     size_t tiffdirs_offset = blob.size() - tiffstart;
-    size_t tiffdirs_size   = sizeof(uint16_t)  // ndirs
+    size_t tiffdirs_size = sizeof(uint16_t)  // ndirs
                            + sizeof(TIFFDirEntry) * tiffdirs.size()
                            + (exifdirs.size() ? sizeof(TIFFDirEntry) : 0)
                            + (gpsdirs.size() ? sizeof(TIFFDirEntry) : 0)
@@ -1527,4 +1622,18 @@ exif_tag_lookup(string_view name, int& tag, int& tifftype, int& count)
 }
 
 
-OIIO_NAMESPACE_END
+
+bool
+gps_tag_lookup(string_view name, int& tag, int& tifftype, int& count)
+{
+    const TagInfo* e = gps_tagmap_ref().find(name);
+    if (!e)
+        return false;  // not found
+
+    tag      = e->tifftag;
+    tifftype = e->tifftype;
+    count    = e->tiffcount;
+    return true;
+}
+
+OIIO_NAMESPACE_3_1_END

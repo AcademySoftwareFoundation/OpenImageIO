@@ -92,16 +92,12 @@ public:
     bool close() override;
     bool write_scanline(int y, int z, TypeDesc format, const void* data,
                         stride_t xstride) override;
-    bool write_tile(int x, int y, int z, TypeDesc format, const void* data,
-                    stride_t xstride, stride_t ystride,
-                    stride_t zstride) override;
 
 private:
     std::string m_filename;  ///< Stash the filename
     FILE* m_file;            ///< Open image handle for not compressed
     gzFile m_gz;             ///< Handle for compressed files
     std::vector<unsigned char> m_scratch;
-    std::vector<unsigned char> m_tilebuffer;
 
     bool opened() const { return m_file || m_gz; }
 
@@ -112,7 +108,6 @@ private:
         m_gz   = 0;
         m_filename.clear();
         m_scratch.clear();
-        m_tilebuffer.clear();
     }
 };
 
@@ -178,7 +173,10 @@ ZfileInput::open(const std::string& name, ImageSpec& newspec)
 
     ZfileHeader header;
     static_assert(sizeof(header) == 136, "header size does not match");
-    gzread(m_gz, &header, sizeof(header));
+    if (gzread(m_gz, &header, sizeof(header)) != int(sizeof(header))) {
+        errorfmt("Not a valid Zfile (truncated header)");
+        return false;
+    }
 
     if (header.magic != zfile_magic && header.magic != zfile_magic_endian) {
         errorfmt("Not a valid Zfile");
@@ -194,6 +192,12 @@ ZfileInput::open(const std::string& name, ImageSpec& newspec)
     }
 
     m_spec = ImageSpec(header.width, header.height, 1, TypeDesc::FLOAT);
+    // The reader had no open-time validation: header.width/height are signed
+    // 16-bit and could be negative or zero, and a tiny file could declare a
+    // huge (gzip-bomb) image. Reject both before the caller allocates.
+    if (!check_open(m_spec, { 0, 32767, 0, 32767, 0, 1, 0, 1 })
+        || !check_compression_ratio(m_spec, Filesystem::file_size(m_filename)))
+        return false;
     if (m_spec.channelnames.size() == 0)
         m_spec.channelnames.resize(1);
     m_spec.channelnames[0] = std::string("z");
@@ -231,6 +235,8 @@ ZfileInput::read_native_scanline(int subimage, int miplevel, int y, int /*z*/,
     lock_guard lock(*this);
     if (!seek_subimage(subimage, miplevel))
         return false;
+    if (y < 0 || y >= m_spec.height)  // out of range scanline
+        return false;
 
     if (m_next_scanline > y) {
         // User is trying to read an earlier scanline than the one we're
@@ -244,7 +250,12 @@ ZfileInput::read_native_scanline(int subimage, int miplevel, int y, int /*z*/,
     }
     while (m_next_scanline <= y) {
         // Keep reading until we're read the scanline we really need
-        gzread(m_gz, data, m_spec.width * sizeof(float));
+        int want = int(m_spec.width * sizeof(float));
+        if (gzread(m_gz, data, want) != want) {
+            errorfmt("Error reading zfile scanline {} (corrupt or truncated)",
+                     m_next_scanline);
+            return false;
+        }
         ++m_next_scanline;
     }
     if (m_swab)
@@ -306,11 +317,6 @@ ZfileOutput::open(const std::string& name, const ImageSpec& userspec,
         return false;
     }
 
-    // If user asked for tiles -- which this format doesn't support, emulate
-    // it by buffering the whole image.this form
-    if (m_spec.tile_width && m_spec.tile_height)
-        m_tilebuffer.resize(m_spec.image_bytes());
-
     return true;
 }
 
@@ -324,15 +330,6 @@ ZfileOutput::close()
         return true;
     }
 
-    bool ok = true;
-    if (m_spec.tile_width && m_tilebuffer.size()) {
-        // We've been emulating tiles; now dump as scanlines.
-        ok &= write_scanlines(m_spec.y, m_spec.y + m_spec.height, 0,
-                              m_spec.format, m_tilebuffer.data());
-        m_tilebuffer.clear();
-        m_tilebuffer.shrink_to_fit();
-    }
-
     if (m_gz) {
         gzclose(m_gz);
         m_gz = 0;
@@ -343,7 +340,7 @@ ZfileOutput::close()
     }
 
     init();  // re-initialize
-    return ok;
+    return true;
 }
 
 
@@ -354,6 +351,11 @@ ZfileOutput::write_scanline(int y, int /*z*/, TypeDesc format, const void* data,
 {
     if (!opened()) {
         errorfmt("File not open");
+        return false;
+    }
+    if (y < m_spec.y || y >= m_spec.y + m_spec.height) {
+        errorfmt("Attempt to write out-of-range scanline {} to {}", y,
+                 m_filename);
         return false;
     }
 
@@ -380,21 +382,6 @@ ZfileOutput::write_scanline(int y, int /*z*/, TypeDesc format, const void* data,
     return true;
 }
 
-
-
-bool
-ZfileOutput::write_tile(int x, int y, int z, TypeDesc format, const void* data,
-                        stride_t xstride, stride_t ystride, stride_t zstride)
-{
-    if (!opened()) {
-        errorfmt("File not open");
-        return false;
-    }
-    // Emulate tiles by buffering the whole image
-    OIIO_ASSERT(m_tilebuffer.data());
-    return copy_tile_to_image_buffer(x, y, z, format, data, xstride, ystride,
-                                     zstride, m_tilebuffer.data());
-}
 
 
 OIIO_PLUGIN_NAMESPACE_END

@@ -10,7 +10,7 @@
 #include <OpenImageIO/strutil.h>
 
 
-OIIO_NAMESPACE_BEGIN
+OIIO_NAMESPACE_3_1_BEGIN
 
 /// ErrorHandler is a simple class that accepts error messages
 /// (classified as errors, severe errors, warnings, info, messages, or
@@ -51,10 +51,7 @@ public:
         VERBOSE = 2   ///< Like NORMAL, but also show INFO
     };
 
-    ErrorHandler() noexcept
-        : m_verbosity(NORMAL)
-    {
-    }
+    ErrorHandler() noexcept : m_verbosity(NORMAL) {}
     virtual ~ErrorHandler() {}
 
     /// Set desired verbosity level.
@@ -136,4 +133,4 @@ private:
     int m_verbosity;
 };
 
-OIIO_NAMESPACE_END
+OIIO_NAMESPACE_3_1_END
