@@ -128,25 +128,62 @@
 // outer namespace declares the inner namespace as "inline", so anything in it
 // is visible in OIIO by default.
 
+//
+// OIIO_DEFAULT_ABI encodes the release (100 * major + minor) whose API you get
+// by default, that is, when saying `OIIO::Foo` without naming a versioned
+// namespace. It defaults to the current release. A downstream project that
+// wants to stay with the API of an older release, even when building against
+// newer headers, may say, for example,
+//
+//     #define OIIO_DEFAULT_ABI 302
+//
+// before including any OpenImageIO header (or better, define it for the whole
+// project in the build system). Then `OIIO::ImageInput` is the class that it
+// was in 3.2, and any newer replacement has to be named explicitly, such as
+// `OIIO::v3_3::ImageInput`. The oldest supported value is 301.
+
+#ifndef OIIO_DEFAULT_ABI
+#    define OIIO_DEFAULT_ABI (100 * OIIO_VERSION_MAJOR + OIIO_VERSION_MINOR)
+#endif
+#if OIIO_DEFAULT_ABI < 301 \
+    || OIIO_DEFAULT_ABI > (100 * OIIO_VERSION_MAJOR + OIIO_VERSION_MINOR)
+#    error "OIIO_DEFAULT_ABI is not a version supported by this OpenImageIO"
+#endif
+
 #define OIIO_OUTER_NAMESPACE @PROJ_NAMESPACE@
-#define OIIO_CURRENT_INNER_NAMESPACE @PROJ_VERSION_NAMESPACE@
 
-namespace @PROJ_NAMESPACE@ {
+// OIIO_NS_x_y_INLINE is "inline" if vx_y is the inline inner namespace,
+// otherwise empty.
+#if OIIO_DEFAULT_ABI >= 303
+#    define OIIO_CURRENT_INNER_NAMESPACE @PROJ_VERSION_NAMESPACE@
+#    define OIIO_NS_3_2_INLINE
+#    define OIIO_NS_3_3_INLINE @OIIO_NS_3_3_INLINE@
+#else
+// A release puts the v3_3 classes in the same namespace as everything that is
+// "current". So for older ABIs, v3_3 can't be the inline one. Use v3_2 (even
+// for 301), where a 3.2 release has its current things.
+#    define OIIO_CURRENT_INNER_NAMESPACE v3_2
+#    define OIIO_NS_3_2_INLINE inline
+#    define OIIO_NS_3_3_INLINE
+#endif
+
+namespace OIIO_OUTER_NAMESPACE {
     // Current version's new inner namespace is inline so it's used by default.
-    inline namespace @PROJ_VERSION_NAMESPACE@ { }
+    inline namespace OIIO_CURRENT_INNER_NAMESPACE { }
 
-    // Legacy namespaces:
+    // Other namespaces:
     namespace v3_1 { }
-    namespace v3_0 { }
+    OIIO_NS_3_2_INLINE namespace v3_2 { }
+    OIIO_NS_3_3_INLINE namespace v3_3 { }
 }
 namespace OIIO = @PROJ_NAMESPACE@;
 
 
 // Macros to declare things in the current version's inline namespace.
-#define OIIO_NAMESPACE_BEGIN namespace @PROJ_NAMESPACE@ { inline namespace @PROJ_VERSION_NAMESPACE@ {
+#define OIIO_NAMESPACE_BEGIN namespace OIIO_OUTER_NAMESPACE { inline namespace OIIO_CURRENT_INNER_NAMESPACE {
 #define OIIO_NAMESPACE_END } }
 #define OIIO_NAMESPACE_USING using namespace OIIO;
-#define OIIO_CURRENT_NAMESPACE @PROJ_NAMESPACE@::@PROJ_VERSION_NAMESPACE@
+#define OIIO_CURRENT_NAMESPACE OIIO_OUTER_NAMESPACE::OIIO_CURRENT_INNER_NAMESPACE
 
 #include <OpenImageIO/nsversions.h>
 
@@ -194,8 +231,21 @@ namespace OIIO = @PROJ_NAMESPACE@;
 ///     (OIIO 2.6.3/3.0)
 /// Version 27 added image_span-based versions of ImageInput::read_native_
 ///     methods. (OIIO 3.1)
+// At this point we switched to a different versioning scheme.
+// Version 303 added v3_3::ImageInput and v3_3::ImageOutput (OIIO 3.3)
+//
+// The version tells libOpenImageIO which ImageInput and ImageOutput classes
+// the plugin derives from. Plugins with either of these versions can be
+// loaded. OIIO_PLUGIN_VERSION always matches the classes that
+// `OIIO::ImageInput` and `OIIO::ImageOutput` refer to.
+#define OIIO_PLUGIN_VERSION_3_1 27   /* OIIO 3.1 and 3.2: v3_1 classes */
+#define OIIO_PLUGIN_VERSION_3_3 303  /* v3_3 classes */
 
-#define OIIO_PLUGIN_VERSION 27
+#if OIIO_DEFAULT_ABI >= 303
+#    define OIIO_PLUGIN_VERSION OIIO_PLUGIN_VERSION_3_3
+#else
+#    define OIIO_PLUGIN_VERSION OIIO_PLUGIN_VERSION_3_1
+#endif
 
 #define OIIO_PLUGIN_NAMESPACE_BEGIN OIIO_NAMESPACE_BEGIN
 #define OIIO_PLUGIN_NAMESPACE_END OIIO_NAMESPACE_END

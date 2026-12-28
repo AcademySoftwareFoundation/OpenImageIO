@@ -1065,9 +1065,11 @@ spec_to_xml(const ImageSpec& spec, ImageSpec::SerialVerbose verbose)
     xml_document doc;
 
     doc.append_child().set_name("ImageSpec");
-    doc.child("ImageSpec").append_attribute("version") = OIIO_PLUGIN_VERSION;
-    xml_node node                                      = doc.child("ImageSpec");
+    static_assert(std::is_same_v<OIIO::ImageSpec, v3_1::ImageSpec>,
+                  "A new ImageSpec needs a new XML version");
+    doc.child("ImageSpec").append_attribute("version") = "27";
 
+    xml_node node = doc.child("ImageSpec");
     add_node(node, "x", spec.x);
     add_node(node, "y", spec.y);
     add_node(node, "z", spec.z);

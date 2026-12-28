@@ -21,10 +21,13 @@
 #include <OpenImageIO/thread.h>
 #include <OpenImageIO/typedesc.h>
 
+#include "imageio_abi.h"
 #include "imageio_pvt.h"
 
 
-OIIO_NAMESPACE_3_1_BEGIN
+// This file implements v3_3::ImageInput. It is also compiled by
+// imageinput_v3_1.cpp, to implement v3_1::ImageInput.
+OIIO_NAMESPACE_ABI_BEGIN
 using namespace pvt;
 using namespace OIIO::pvt;
 
@@ -76,20 +79,27 @@ scanline_read_chunk(const ImageSpec& spec, int rps)
 }
 
 
+// The v3_1 layout is frozen: a plugin may bring along its own OIIO 3.1 or 3.2
+// library, and so hand us an Impl allocated by that library.
 class ImageInput::Impl {
 public:
-    Impl() : m_id(++input_next_id), m_threads(OIIO::pvt::oiio_threads) {}
+    Impl() : m_id(++input_next_id), m_threads(int(OIIO::pvt::oiio_threads)) {}
 
     // So we can lock this ImageInput for the thread-safe methods.
     std::recursive_mutex m_mutex;
     uint64_t m_id;
-    int m_threads = 0;
+    std::atomic<int> m_threads { 0 };
 
     // The IOProxy object we will use for all I/O operations.
     Filesystem::IOProxy* m_io = nullptr;
     // The "local" proxy that we will create to use if the user didn't
     // supply a proxy for us to use.
     std::unique_ptr<Filesystem::IOProxy> m_io_local;
+
+    // What lock() locks: m_mutex, unless ImageInput_abi_wrapper changed it.
+    // This is not part of the frozen v3_1 layout, so don't use it (or call
+    // lock()) on an object that a plugin created.
+    std::recursive_mutex* m_lock_mutex = &m_mutex;
 };
 
 
@@ -1370,6 +1380,11 @@ ImageInput::read_image(int subimage, int miplevel, int chbegin, int chend,
 
 
 
+OIIO_NAMESPACE_ABI_END
+
+// These are declared in v3_1::pvt
+OIIO_NAMESPACE_3_1_BEGIN
+
 // Read all pixels of one subimage/miplevel in small chunks, exercising the
 // decode path without ever allocating a buffer proportional to the whole
 // image. No pixels are returned; this is just meant to fully read the image
@@ -1379,7 +1394,7 @@ ImageInput::read_image(int subimage, int miplevel, int chbegin, int chend,
 // positive. A read error stops the scan immediately (matching how
 // iconvert/oiiotool bail out on the first read failure).
 bool
-pvt::test_read_image(ImageInput& inp, int subimage, int miplevel,
+pvt::test_read_image(OIIO_ABI_NS::ImageInput& inp, int subimage, int miplevel,
                      TypeDesc format)
 {
     const ImageSpec spec = inp.spec_dimensions(subimage, miplevel);
@@ -1445,7 +1460,7 @@ pvt::test_read_image(ImageInput& inp, int subimage, int miplevel,
 
 
 bool
-pvt::test_read_all_images(ImageInput& inp, TypeDesc format)
+pvt::test_read_all_images(OIIO_ABI_NS::ImageInput& inp, TypeDesc format)
 {
     bool supports_mipmap    = inp.supports("mipmap");
     bool supports_subimages = inp.supports("multiimage");
@@ -1465,6 +1480,10 @@ pvt::test_read_all_images(ImageInput& inp, TypeDesc format)
     }
     return ok && !inp.has_error();
 }
+
+OIIO_NAMESPACE_3_1_END
+
+OIIO_NAMESPACE_ABI_BEGIN
 
 
 
@@ -1605,7 +1624,7 @@ ImageInput::threads() const
 void
 ImageInput::lock() const
 {
-    m_impl->m_mutex.lock();
+    m_impl->m_lock_mutex->lock();
 }
 
 
@@ -1613,7 +1632,7 @@ ImageInput::lock() const
 bool
 ImageInput::try_lock() const
 {
-    return m_impl->m_mutex.try_lock();
+    return m_impl->m_lock_mutex->try_lock();
 }
 
 
@@ -1621,7 +1640,7 @@ ImageInput::try_lock() const
 void
 ImageInput::unlock() const
 {
-    m_impl->m_mutex.unlock();
+    m_impl->m_lock_mutex->unlock();
 }
 
 
@@ -2000,9 +2019,15 @@ ImageInput::footprint() const
 
 
 
+OIIO_NAMESPACE_ABI_END
+
+// These specialize templates in v3_1::pvt
+OIIO_NAMESPACE_3_1_BEGIN
+
 template<>
 inline size_t
-pvt::heapsize<ImageInput::Impl>(const ImageInput::Impl& impl)
+pvt::heapsize<OIIO_ABI_NS::ImageInput::Impl>(
+    const OIIO_ABI_NS::ImageInput::Impl& impl)
 {
     return impl.m_io_local ? sizeof(Filesystem::IOProxy) : 0;
 }
@@ -2011,7 +2036,7 @@ pvt::heapsize<ImageInput::Impl>(const ImageInput::Impl& impl)
 
 template<>
 size_t
-pvt::heapsize<ImageInput>(const ImageInput& input)
+pvt::heapsize<OIIO_ABI_NS::ImageInput>(const OIIO_ABI_NS::ImageInput& input)
 {
     return input.heapsize();
 }
@@ -2020,9 +2045,26 @@ pvt::heapsize<ImageInput>(const ImageInput& input)
 
 template<>
 size_t
-pvt::footprint<ImageInput>(const ImageInput& input)
+pvt::footprint<OIIO_ABI_NS::ImageInput>(const OIIO_ABI_NS::ImageInput& input)
 {
     return input.footprint();
+}
+
+
+
+std::recursive_mutex*
+pvt::ImageInputAccess::mutex(const OIIO_ABI_NS::ImageInput& in)
+{
+    return &in.m_impl->m_mutex;
+}
+
+
+
+void
+pvt::ImageInputAccess::set_lock_mutex(OIIO_ABI_NS::ImageInput& in,
+                                      std::recursive_mutex* mutex)
+{
+    in.m_impl->m_lock_mutex = mutex;
 }
 
 OIIO_NAMESPACE_3_1_END

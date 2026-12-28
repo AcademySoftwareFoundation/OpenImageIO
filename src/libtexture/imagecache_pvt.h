@@ -22,6 +22,8 @@
 #include <OpenImageIO/timer.h>
 #include <OpenImageIO/unordered_map_concurrent.h>
 
+#include "imageio_pvt.h"
+
 #ifndef NDEBUG
 #    define IMAGECACHE_TIME_STATS 1
 #else
@@ -160,11 +162,11 @@ class OIIO_API ImageCacheFile final : public RefCnt {
 public:
     ImageCacheFile(ImageCacheImpl& imagecache,
                    ImageCachePerThreadInfo* thread_info, ustring filename,
-                   ImageInput::Creator creator = nullptr,
-                   const ImageSpec* config     = nullptr);
+                   OIIO::pvt::InputCreator creator = nullptr,
+                   const ImageSpec* config         = nullptr);
     ~ImageCacheFile();
 
-    void reset(ImageInput::Creator creator, const ImageSpec* config);
+    void reset(OIIO::pvt::InputCreator creator, const ImageSpec* config);
     bool broken() const { return m_broken; }
     int subimages() const { return (int)m_subimages.size(); }
     int miplevels(int subimage) const
@@ -195,7 +197,7 @@ public:
         return m_subimages[subimage].datatype;
     }
     ImageCacheImpl& imagecache() const { return m_imagecache; }
-    ImageInput::Creator creator() const { return m_inputcreator; }
+    OIIO::pvt::InputCreator creator() const { return m_inputcreator; }
 
     /// Load new data tile
     ///
@@ -490,9 +492,10 @@ private:
     std::string m_broken_message;  ///< Error message for why it's broken
 #if __cpp_lib_atomic_shared_ptr >= 201711L /* C++20 has atomic<shared_pr> */
     // Open ImageInput, NULL if closed
-    std::atomic<std::shared_ptr<ImageInput>> m_input;
+    std::atomic<std::shared_ptr<OIIO::ImageInput>> m_input;
 #else
-    std::shared_ptr<ImageInput> m_input;  ///< Open ImageInput, NULL if closed
+    std::shared_ptr<OIIO::ImageInput>
+        m_input;  ///< Open ImageInput, NULL if closed
     // Note that m_input, the shared pointer itself, is NOT safe to
     // access directly. ALWAYS retrieve its value with get_imageinput
     // (it's thread-safe to use that result) and set its value with
@@ -534,8 +537,8 @@ private:
     ustring m_fingerprint;          ///< Optional cryptographic fingerprint
     ImageCacheFile* m_duplicate;    ///< Is this a duplicate?
     imagesize_t m_total_imagesize;  ///< Total size, uncompressed
-    imagesize_t m_total_imagesize_ondisk;  ///< Total size, compressed on disk
-    ImageInput::Creator m_inputcreator;    ///< Custom ImageInput-creator
+    imagesize_t m_total_imagesize_ondisk;    ///< Total size, compressed on disk
+    OIIO::pvt::InputCreator m_inputcreator;  ///< Custom ImageInput-creator
     std::unique_ptr<ImageSpec> m_configspec;  // Optional configuration hints
     std::vector<UdimInfo> m_udim_lookup;      ///< Used for decoding udim tiles
                                               /// protected by mutex elsewhere!
@@ -543,19 +546,19 @@ private:
     // Thread-safe retrieve a shared pointer to the ImageInput (which may
     // not currently be open). The one returned is safe to use as long as
     // the caller is holding the shared_ptr.
-    std::shared_ptr<ImageInput>
+    std::shared_ptr<OIIO::ImageInput>
     get_imageinput(ImageCachePerThreadInfo* thread_info);
 
     // Safely replace the existing ImageInput shared pointer with the one in
     // newval. Ensure that the cache still knows how many open ImageInputs
     // there are in total.
-    void set_imageinput(std::shared_ptr<ImageInput> newval);
+    void set_imageinput(std::shared_ptr<OIIO::ImageInput> newval);
 
     /// Retrieve a shared pointer to the file's open ImageInput (opening if
     /// necessary, and maintaining the limit on number of open files). For a
     /// broken file, return an empty shared ptr. This is thread-safe and
     /// requires no external lock.
-    std::shared_ptr<ImageInput> open(ImageCachePerThreadInfo* thread_info);
+    std::shared_ptr<OIIO::ImageInput> open(ImageCachePerThreadInfo* thread_info);
 
     /// Release the ImageInput, if currently open. It will close and destroy
     /// when the last thread holding it is done with its shared ptr. This
@@ -567,8 +570,8 @@ private:
     /// Load the requested tile, from a file that's not really tiled.
     /// Preconditions: the ImageInput is already opened, and we already did
     /// a seek_subimage to the right subimage and MIP level.
-    bool read_untiled(ImageCachePerThreadInfo* thread_info, ImageInput* inp,
-                      const TileID& id, void* data);
+    bool read_untiled(ImageCachePerThreadInfo* thread_info,
+                      OIIO::ImageInput* inp, const TileID& id, void* data);
 
     /// Load the requested tile, from a file that's not really MIPmapped.
     /// Preconditions: the ImageInput is already opened, and we already did
@@ -1108,9 +1111,9 @@ public:
     // verify_file() is still needed after find_file().
     ImageCacheFile* find_file(ustring filename,
                               ImageCachePerThreadInfo* thread_info,
-                              ImageInput::Creator creator = nullptr,
-                              const ImageSpec* config     = nullptr,
-                              bool replace                = false);
+                              OIIO::pvt::InputCreator creator = nullptr,
+                              const ImageSpec* config         = nullptr,
+                              bool replace                    = false);
 
     /// Verify & prep the ImageCacheFile record for the named image,
     /// return the pointer (which may have changed for deduplication),
@@ -1195,7 +1198,7 @@ public:
     TypeDesc tile_format(const Tile* tile) const;
     ROI tile_roi(const Tile* tile) const;
     const void* tile_pixels(Tile* tile, TypeDesc& format) const;
-    bool add_file(ustring filename, ImageInput::Creator creator,
+    bool add_file(ustring filename, OIIO::pvt::InputCreator creator,
                   const ImageSpec* config, bool replace);
     bool add_tile(ustring filename, int subimage, int miplevel, int x, int y,
                   int z, int chbegin, int chend, TypeDesc format,

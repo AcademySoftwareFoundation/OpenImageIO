@@ -21,11 +21,17 @@
 #include <OpenImageIO/thread.h>
 #include <OpenImageIO/typedesc.h>
 
+#include "imageio_abi.h"
 #include "imageio_pvt.h"
 
 
 
-OIIO_NAMESPACE_3_1_BEGIN
+// This file implements v3_3::ImageOutput. It is also compiled by
+// imageoutput_v3_1.cpp, to implement v3_1::ImageOutput.
+OIIO_NAMESPACE_ABI_BEGIN
+
+static_assert(std::is_same_v<ImageOutput::ImageInput, OIIO_ABI_NS::ImageInput>,
+              "ImageOutput must use the ImageInput of its own ABI version");
 
 
 // How many scanlines does this file want to be written at a time? Formats
@@ -61,16 +67,18 @@ OIIO_TLS_OBJECT(output_error_messages, OutputErrorMessages)
 static std::atomic_int64_t output_next_id(0);
 
 
+// The v3_1 layout is frozen: a plugin may bring along its own OIIO 3.1 or 3.2
+// library, and so hand us an Impl allocated by that library.
 class ImageOutput::Impl {
 public:
-    Impl() : m_id(++output_next_id), m_threads(OIIO::pvt::oiio_threads) {}
+    Impl() : m_id(++output_next_id), m_threads(int(OIIO::pvt::oiio_threads)) {}
 
     // Unneeded?
     //  // So we can lock this ImageOutput for the thread-safe methods.
     //  std::recursive_mutex m_mutex;
 
     uint64_t m_id;
-    int m_threads = 0;
+    std::atomic<int> m_threads { 0 };
 
     // The IOProxy object we will use for all I/O operations.
     Filesystem::IOProxy* m_io = nullptr;
@@ -1233,9 +1241,15 @@ ImageOutput::footprint() const
 
 
 
+OIIO_NAMESPACE_ABI_END
+
+// These specialize templates in v3_1::pvt
+OIIO_NAMESPACE_3_1_BEGIN
+
 template<>
 inline size_t
-pvt::heapsize<ImageOutput::Impl>(const ImageOutput::Impl& impl)
+pvt::heapsize<OIIO_ABI_NS::ImageOutput::Impl>(
+    const OIIO_ABI_NS::ImageOutput::Impl& impl)
 {
     return impl.m_io_local ? sizeof(Filesystem::IOProxy) : 0;
 }
@@ -1244,7 +1258,7 @@ pvt::heapsize<ImageOutput::Impl>(const ImageOutput::Impl& impl)
 
 template<>
 size_t
-pvt::heapsize<ImageOutput>(const ImageOutput& output)
+pvt::heapsize<OIIO_ABI_NS::ImageOutput>(const OIIO_ABI_NS::ImageOutput& output)
 {
     return output.heapsize();
 }
@@ -1253,7 +1267,7 @@ pvt::heapsize<ImageOutput>(const ImageOutput& output)
 
 template<>
 size_t
-pvt::footprint<ImageOutput>(const ImageOutput& output)
+pvt::footprint<OIIO_ABI_NS::ImageOutput>(const OIIO_ABI_NS::ImageOutput& output)
 {
     return output.footprint();
 }

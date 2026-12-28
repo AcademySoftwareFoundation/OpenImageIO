@@ -3,15 +3,27 @@
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
 
-// This header defines class ImageOutput. It is included by imageio.h, which is
-// what applications should include. Including this directly does the same.
+// This header defines ImageOutput for ONE ABI version, selected by OIIO_IMAGEIO_ABI:
+// 301 for v3_1::ImageOutput, 303 for v3_3::ImageOutput. It deliberately has no include
+// guard, because imageio.h includes it once for each version.
+//
+// Applications should include imageio.h. Including this directly does the same.
+//
+// To change the class in a way that breaks the ABI, use
+//     #if OIIO_IMAGEIO_ABI >= 303
+// around the new declarations. What the other versions see must never change.
 
-#if !defined(OPENIMAGEIO_IMAGEIO_H) && !defined(OIIO_DOXYGEN)
+#ifndef OIIO_IMAGEIO_ABI
 #    include <OpenImageIO/imageio.h>
-#elif !defined(OPENIMAGEIO_IMAGEOUTPUT_H)
-#    define OPENIMAGEIO_IMAGEOUTPUT_H
+#else
 
+#    if OIIO_IMAGEIO_ABI == 301
 OIIO_NAMESPACE_3_1_BEGIN
+#    elif OIIO_IMAGEIO_ABI == 303
+OIIO_NAMESPACE_3_3_BEGIN
+#    else
+#        error "Unknown OIIO_IMAGEIO_ABI"
+#    endif
 
 
 /// ImageOutput abstracts the writing of an image file in a file
@@ -22,7 +34,14 @@ OIIO_NAMESPACE_3_1_BEGIN
 /// ImageOutput that implements writing the particular format.
 ///
 class OIIO_API ImageOutput {
+    // N.B. Any virtual method added here must also be added to
+    // ImageOutput_abi_wrapper in imageioplugin.cpp.
 public:
+#    if OIIO_IMAGEIO_ABI == 301
+    using ImageInput = v3_1::ImageInput;
+#    else
+    using ImageInput = v3_3::ImageInput;
+#    endif
     /// unique_ptr to an ImageOutput.
     using unique_ptr = std::unique_ptr<ImageOutput>;
 
@@ -1363,9 +1382,13 @@ private:
     void append_error(string_view message) const; // add to m_errmessage
 
     /// declare friend heapsize and footprint definitions
-    template <typename T> friend size_t pvt::heapsize(const T&);
+    template <typename T> friend size_t v3_1::pvt::heapsize(const T&);
 };
 
+#if OIIO_IMAGEIO_ABI == 301
 OIIO_NAMESPACE_3_1_END
+#else
+OIIO_NAMESPACE_3_3_END
+#endif
 
-#endif /* OPENIMAGEIO_IMAGEOUTPUT_H */
+#endif /* OIIO_IMAGEIO_ABI */

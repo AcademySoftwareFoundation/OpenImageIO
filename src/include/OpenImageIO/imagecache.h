@@ -1339,8 +1339,29 @@ public:
     /// ImageCache. But if replace is true, any existing entry will be
     /// invalidated, closed and overwritten. So any subsequent access will
     /// see the new file. Existing texture handles will still be valid.
-    bool add_file(ustring filename, ImageInput::Creator creator = nullptr,
+#if OIIO_DEFAULT_ABI >= 303 || defined(OIIO_DOXYGEN)
+    bool add_file(ustring filename, OIIO::ImageInput::Creator creator = nullptr,
                   const ImageSpec* config = nullptr, bool replace = false);
+#endif
+
+#if OIIO_DEFAULT_ABI < 303 && !defined(OIIO_DOXYGEN)
+    // The v3_1 ABI is the default. This is the only version, so that no call
+    // can be ambiguous.
+    bool add_file(ustring filename, v3_1::ImageInput::Creator creator = nullptr,
+                  const ImageSpec* config = nullptr, bool replace = false);
+#elif !defined(OIIO_DOXYGEN)
+    // Overload for custom readers that use the v3_1 ABI.
+    bool add_file(ustring filename, v3_1::ImageInput::Creator creator,
+                  const ImageSpec* config = nullptr, bool replace = false);
+    // Overload to make it unambiguous to pass a literal nullptr, NULL, or 0.
+    template<typename T, std::enable_if_t<pvt::is_null_literal_v<T>, int> = 0>
+    bool add_file(ustring filename, T, const ImageSpec* config = nullptr,
+                  bool replace = false)
+    {
+        return add_file(filename, OIIO::ImageInput::Creator(nullptr), config,
+                        replace);
+    }
+#endif
 
     /// Preemptively add a tile corresponding to the named image, at the
     /// given subimage, MIP level, and channel range.  The tile added is the

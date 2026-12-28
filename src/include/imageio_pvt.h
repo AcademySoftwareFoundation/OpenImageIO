@@ -245,6 +245,38 @@ struct print_info_options {
     ROI roi;
 };
 
+/// Holds a pointer to a function that creates an ImageInput (or ImageOutput)
+/// of either ABI version. At most one of them is non-null.
+template<class Creator31, class Creator33> struct AnyCreator {
+    Creator31 c31 = nullptr;
+    Creator33 c33 = nullptr;
+
+    AnyCreator() = default;
+    AnyCreator(std::nullptr_t) {}
+    AnyCreator(Creator31 c) : c31(c) {}
+    AnyCreator(Creator33 c) : c33(c) {}
+    explicit operator bool() const { return c31 || c33; }
+    bool operator==(const AnyCreator& o) const
+    {
+        return c31 == o.c31 && c33 == o.c33;
+    }
+};
+using InputCreator
+    = AnyCreator<v3_1::ImageInput::Creator, v3_3::ImageInput::Creator>;
+using OutputCreator
+    = AnyCreator<v3_1::ImageOutput::Creator, v3_3::ImageOutput::Creator>;
+
+/// Call the creator and return the result as an `II` (v3_1::ImageInput or
+/// v3_3::ImageInput), wrapped by an adapter only if it's of the other ABI. Upon
+/// failure, return an empty pointer and set `error`, but not the global OIIO
+/// error, since callers may recover by trying another format.
+template<class II>
+std::unique_ptr<II> create_input(const InputCreator& creator,
+                                 std::string& error);
+template<class IO>
+std::unique_ptr<IO> create_output(const OutputCreator& creator,
+                                  std::string& error);
+
 OIIO_API std::string compute_sha1(ImageInput* input, int subimage, int miplevel,
                                   std::string& err);
 OIIO_API bool print_stats(std::ostream& out, string_view indent,
@@ -302,6 +334,19 @@ OIIO_NAMESPACE_END
 
 OIIO_NAMESPACE_3_1_BEGIN
 namespace pvt {
+/// Lets an ABI adapter share the mutex of the ImageInput that it wraps.
+struct ImageInputAccess {
+    /// The mutex that belongs to `in`.
+    static std::recursive_mutex* mutex(const v3_1::ImageInput& in);
+    static std::recursive_mutex* mutex(const v3_3::ImageInput& in);
+    /// Make `in.lock()` (and unlock, try_lock) use `mutex`, which must outlive
+    /// all such calls. `in` must have been constructed by this library.
+    static void set_lock_mutex(v3_1::ImageInput& in,
+                               std::recursive_mutex* mutex);
+    static void set_lock_mutex(v3_3::ImageInput& in,
+                               std::recursive_mutex* mutex);
+};
+
 /// Test harness for reading an image, analogous to calling
 /// ImageInput::read_image(), but it doesn't return pixels and does as little
 /// extraneous allocation as possible. What is this good for? (1) Benchmarking
@@ -310,8 +355,13 @@ namespace pvt {
 OIIO_API bool test_read_image(ImageInput& inp, int subimage, int miplevel,
                               TypeDesc format = TypeUInt8);
 
+OIIO_API bool test_read_image(v3_3::ImageInput& inp, int subimage, int miplevel,
+                              TypeDesc format = TypeUInt8);
+
 /// Read all subimage and MIP levels of the open file.
 OIIO_API bool test_read_all_images(ImageInput& inp,
+                                   TypeDesc format = TypeUInt8);
+OIIO_API bool test_read_all_images(v3_3::ImageInput& inp,
                                    TypeDesc format = TypeUInt8);
 
 /// Return the sorted, unique, non-NaN set of all depths in `z` and `zback`,

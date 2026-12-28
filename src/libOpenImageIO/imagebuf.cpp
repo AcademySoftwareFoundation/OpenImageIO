@@ -1291,7 +1291,8 @@ ImageBufImpl::init_spec(string_view filename, int subimage, int miplevel,
         m_nmiplevels       = 0;
         m_current_subimage = -1;
         m_current_miplevel = -1;
-        auto input = ImageInput::open(filename, m_configspec.get(), m_rioproxy);
+        auto input = v3_3::ImageInput::open(filename, m_configspec.get(),
+                                            m_rioproxy);
         if (!input) {
             error("Could not open file: {}", OIIO::geterror());
             atomic_fetch_add(OIIO::pvt::IB_total_open_time, float(timer()));
@@ -1403,8 +1404,8 @@ ImageBufImpl::read(int subimage, int miplevel, int chbegin, int chend,
 
     if (m_spec.deep) {
         Timer timer;
-        auto input = ImageInput::open(m_name.string(), m_configspec.get(),
-                                      m_rioproxy);
+        auto input = v3_3::ImageInput::open(m_name.string(), m_configspec.get(),
+                                            m_rioproxy);
         if (!input) {
             error(OIIO::geterror());
             return false;
@@ -1513,8 +1514,8 @@ ImageBufImpl::read(int subimage, int miplevel, int chbegin, int chend,
             }
         }
         Timer timer;
-        auto in = ImageInput::open(m_name.string(), m_configspec.get(),
-                                   m_rioproxy);
+        auto in = v3_3::ImageInput::open(m_name.string(), m_configspec.get(),
+                                         m_rioproxy);
         if (in) {
             in->threads(threads());  // Pass on our thread policy
             bool ok = in->read_image(subimage, miplevel, chbegin, chend,
@@ -1635,9 +1636,10 @@ ImageBuf::set_write_ioproxy(Filesystem::IOProxy* ioproxy)
 
 
 
+template<class IO>
 bool
-ImageBuf::write(ImageOutput* out, ProgressCallback progress_callback,
-                void* progress_callback_data) const
+ImageBuf::write_impl(IO* out, ProgressCallback progress_callback,
+                     void* progress_callback_data) const
 {
     if (!out) {
         errorfmt("Empty ImageOutput passed to ImageBuf::write()");
@@ -1767,6 +1769,24 @@ ImageBuf::write(ImageOutput* out, ProgressCallback progress_callback,
 
 
 bool
+ImageBuf::write(v3_3::ImageOutput* out, ProgressCallback progress_callback,
+                void* progress_callback_data) const
+{
+    return write_impl(out, progress_callback, progress_callback_data);
+}
+
+
+
+bool
+ImageBuf::write(v3_1::ImageOutput* out, ProgressCallback progress_callback,
+                void* progress_callback_data) const
+{
+    return write_impl(out, progress_callback, progress_callback_data);
+}
+
+
+
+bool
 ImageBuf::write(string_view _filename, TypeDesc dtype, string_view _fileformat,
                 ProgressCallback progress_callback,
                 void* progress_callback_data) const
@@ -1801,7 +1821,7 @@ ImageBuf::write(string_view _filename, TypeDesc dtype, string_view _fileformat,
     // open the same file for writing.
     m_impl->invalidate(ustring(filename), true);
 
-    auto out = ImageOutput::create(fileformat);
+    auto out = v3_3::ImageOutput::create(fileformat);
     if (!out) {
         error(geterror());
         return false;

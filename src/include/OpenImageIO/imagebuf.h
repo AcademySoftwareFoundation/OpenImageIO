@@ -701,9 +701,29 @@ public:
     ///             meter.
     /// @returns  `true` if all went ok, `false` if there were errors
     ///           writing.
-    bool write(ImageOutput* out, ProgressCallback progress_callback = nullptr,
-               void* progress_callback_data = nullptr) const;
+#if OIIO_DEFAULT_ABI >= 303 || defined(OIIO_DOXYGEN)
+    bool write(OIIO::ImageOutput* out,
+               ProgressCallback progress_callback = nullptr,
+               void* progress_callback_data       = nullptr) const;
 
+#endif
+#ifndef OIIO_DOXYGEN
+    // For the v3_1 ABI. If that's the default, it is the only version, so that
+    // no call can be ambiguous.
+    bool write(v3_1::ImageOutput* out,
+               ProgressCallback progress_callback = nullptr,
+               void* progress_callback_data       = nullptr) const;
+#endif
+#if OIIO_DEFAULT_ABI >= 303 && !defined(OIIO_DOXYGEN)
+    // Overload to make it unambiguous to pass a literal nullptr, NULL, or 0.
+    template<typename T, std::enable_if_t<pvt::is_null_literal_v<T>, int> = 0>
+    bool write(T, ProgressCallback progress_callback = nullptr,
+               void* progress_callback_data = nullptr) const
+    {
+        return write(static_cast<OIIO::ImageOutput*>(nullptr),
+                     progress_callback, progress_callback_data);
+    }
+#endif
     /// @}
 
     /// @{
@@ -2027,6 +2047,10 @@ protected:
     // PIMPL idiom
     static void impl_deleter(ImageBufImpl*);
     std::unique_ptr<ImageBufImpl, decltype(&impl_deleter)> m_impl;
+
+    template<class IO>
+    bool write_impl(IO* out, ProgressCallback progress_callback,
+                    void* progress_callback_data) const;
 
     // Reset the ImageCacheTile* to reserve and point to the correct
     // tile for the given pixel, and return the ptr to the actual pixel

@@ -912,8 +912,7 @@ JpgOutput::close()
 bool
 JpgOutput::copy_image(ImageInput* in)
 {
-    if (in && !strcmp(in->format_name(), "jpeg")) {
-        JpgInput* jpg_in    = dynamic_cast<JpgInput*>(in);
+    if (JpgInput* jpg_in = dynamic_cast<JpgInput*>(in)) {
         std::string in_name = jpg_in->filename();
         DBG std::cout << "JPG copy_image from " << in_name << "\n";
 

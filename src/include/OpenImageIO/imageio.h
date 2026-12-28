@@ -957,14 +957,43 @@ public:
     }
 };
 
+// Signal that this version of ImageBuf has constructors from spans
+#define OIIO_IMAGEINPUT_IMAGE_SPAN_SUPPORT 1
+
 OIIO_NAMESPACE_3_1_END
 
 
-#include <OpenImageIO/imageinput.h>
-#include <OpenImageIO/imageoutput.h>
+#ifndef OIIO_DOXYGEN
+OIIO_NAMESPACE_3_1_BEGIN
+namespace pvt {
+struct ImageInputAccess;
+}
+OIIO_NAMESPACE_3_1_END
+
+// The class definitions below need this alias
+OIIO_NAMESPACE_BEGIN
+using v3_1::ProgressCallback;
+OIIO_NAMESPACE_END
+#endif
+
+
+// Define ImageInput and ImageOutput for each ABI version that we support. The
+// default for OIIO::ImageInput and OIIO::ImageOutput is chosen in nsversions.h.
+#ifndef OIIO_DOXYGEN
+#    define OIIO_IMAGEIO_ABI 301 /* remove for OpenImageIO 4.0 */
+#    include <OpenImageIO/imageinput.h>
+#    include <OpenImageIO/imageoutput.h>
+#    undef OIIO_IMAGEIO_ABI
+
+#    define OIIO_IMAGEIO_ABI 303
+#    include <OpenImageIO/imageinput.h>
+#    include <OpenImageIO/imageoutput.h>
+#    undef OIIO_IMAGEIO_ABI
+#endif
 
 
 OIIO_NAMESPACE_3_1_BEGIN
+
 
 
 
@@ -980,6 +1009,12 @@ template <> OIIO_API size_t pvt::footprint<ImageInput>(const ImageInput&);
 // heapsize and footprint specializations for `ImageOutput`
 template <> OIIO_API size_t pvt::heapsize<ImageOutput>(const ImageOutput&);
 template <> OIIO_API size_t pvt::footprint<ImageOutput>(const ImageOutput&);
+
+// The same, for the v3_3 ABI classes
+template <> OIIO_API size_t pvt::heapsize<v3_3::ImageInput>(const v3_3::ImageInput&);
+template <> OIIO_API size_t pvt::footprint<v3_3::ImageInput>(const v3_3::ImageInput&);
+template <> OIIO_API size_t pvt::heapsize<v3_3::ImageOutput>(const v3_3::ImageOutput&);
+template <> OIIO_API size_t pvt::footprint<v3_3::ImageOutput>(const v3_3::ImageOutput&);
 
 
 
@@ -1656,14 +1691,16 @@ OIIO_API cspan<int> get_colorspace_cicp(const ImageSpec& spec,
 OIIO_API bool equivalent_colorspace(string_view a, string_view b);
 
 
-/// Register the input and output 'create' routines and list of file
-/// extensions for a particular format.
+#ifndef OIIO_DOXYGEN
+// Back compatible version, for formats that use the v3_1 classes. Unless that is
+// the default ABI, call it as v3_1::declare_imageio_format.
 OIIO_API void declare_imageio_format (const std::string &format_name,
-                                      ImageInput::Creator input_creator,
+                                      v3_1::ImageInput::Creator input_creator,
                                       const char **input_extensions,
-                                      ImageOutput::Creator output_creator,
+                                      v3_1::ImageOutput::Creator output_creator,
                                       const char **output_extensions,
                                       const char *lib_version);
+#endif
 
 /// Is `name` one of the known format names?
 OIIO_API bool is_imageio_format_name(string_view name);
@@ -1958,7 +1995,29 @@ OIIO_API void log_time(string_view key, const Timer& timer, int count = 1);
 // to force correct linkage on some systems
 OIIO_API void _ImageIO_force_link ();
 
+#ifndef OIIO_DOXYGEN
+namespace pvt {
+// Is T the type of a literal nullptr, NULL, or 0? Functions with an overload
+// for each ABI version of a pointer type use this to disambiguate such calls.
+template<typename T>
+inline constexpr bool is_null_literal_v = std::is_null_pointer_v<T>
+                                          || std::is_same_v<T, decltype(NULL)>
+                                          || std::is_same_v<T, int>;
+}  // namespace pvt
+#endif
+
 OIIO_NAMESPACE_3_1_END
+
+OIIO_NAMESPACE_3_3_BEGIN
+/// Register the input and output 'create' routines and list of file
+/// extensions for a particular format.
+OIIO_API void declare_imageio_format (const std::string &format_name,
+                                      ImageInput::Creator input_creator,
+                                      const char **input_extensions,
+                                      ImageOutput::Creator output_creator,
+                                      const char **output_extensions,
+                                      const char *lib_version);
+OIIO_NAMESPACE_3_3_END
 
 
 //////////////////////////////////////////////////////////////////////////
@@ -2026,7 +2085,6 @@ using v3_1::copy_image;
 using v3_1::cspan_from_buffer;
 using v3_1::debug;
 using v3_1::debugfmt;
-using v3_1::declare_imageio_format;
 using v3_1::equivalent_colorspace;
 using v3_1::get_colorspace_cicp;
 using v3_1::get_colorspace_icc_profile;
@@ -2043,7 +2101,6 @@ using v3_1::log_time;
 using v3_1::openimageio_version;
 using v3_1::parallel_convert_image;
 using v3_1::premult;
-using v3_1::ProgressCallback;
 using v3_1::roi_intersection;
 using v3_1::roi_union;
 using v3_1::set_colorspace;
@@ -2056,6 +2113,11 @@ using v3_1::wrap_impl;
 using v3_1::wrap_mirror;
 using v3_1::wrap_periodic;
 using v3_1::wrap_periodic_pow2;
+#    if OIIO_DEFAULT_ABI >= 303
+using v3_3::declare_imageio_format;
+#    else
+using v3_1::declare_imageio_format;
+#    endif
 namespace pvt {
 using v3_1::pvt::append_error;
 }
@@ -2081,6 +2143,10 @@ OIIO_NAMESPACE_3_1_END
 OIIO_NAMESPACE_3_2_BEGIN
 extern OIIO_API const int oiio_3_2_namespace_canary;
 OIIO_NAMESPACE_3_2_END
+
+OIIO_NAMESPACE_3_3_BEGIN
+extern OIIO_API const int oiio_3_3_namespace_canary;
+OIIO_NAMESPACE_3_3_END
 
 OIIO_NAMESPACE_BEGIN
 extern OIIO_API const int oiio_current_namespace_canary;

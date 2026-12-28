@@ -1536,6 +1536,10 @@ OIIO_NAMESPACE_3_2_BEGIN
 const int oiio_3_2_namespace_canary = 0;
 OIIO_NAMESPACE_3_2_END
 
+OIIO_NAMESPACE_3_3_BEGIN
+const int oiio_3_3_namespace_canary = 0;
+OIIO_NAMESPACE_3_3_END
+
 OIIO_NAMESPACE_BEGIN
 const int oiio_current_namespace_canary = 0;
 OIIO_NAMESPACE_END

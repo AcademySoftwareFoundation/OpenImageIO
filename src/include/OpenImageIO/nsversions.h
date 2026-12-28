@@ -21,7 +21,8 @@
 //
 // The primary inner namespace is vMAJ_MIN (or in main, vMAJ_MIN_PAT). The
 // outer namespace declares the inner namespace as "inline", so anything in it
-// is visible in OIIO by default.
+// is visible in OIIO by default. If the client asks for an older API with
+// OIIO_DEFAULT_ABI, then the inline namespace is an older one, instead.
 //
 // But we also keep around all the symbols for older vOLDMAJ_OLDMIN, so that
 // we don't lose link/ABI compatibility with apps compiled for older minor
@@ -30,6 +31,8 @@
 //
 // Here is the scheme we use to maintain ABI compatibility across minor
 // version boundaries.
+// See docs/dev/ABI_Compatibility.md for a full explanation, and instructions
+// for making a class with a new ABI.
 //
 // 1. Declarations in the current new namespace
 //
@@ -152,11 +155,13 @@
 #define OIIO_NAMESPACE_3_1_END OIIO_NS_END
 
 // Specialty macro: Make something ABI compatible with 3.2
-#define OIIO_NAMESPACE_3_2_BEGIN OIIO_NS_BEGIN(v3_2)
+#define OIIO_NAMESPACE_3_2_BEGIN \
+    namespace OIIO_OUTER_NAMESPACE { OIIO_NS_3_2_INLINE namespace v3_2 {
 #define OIIO_NAMESPACE_3_2_END OIIO_NS_END
 
 // Specialty macro: Make something ABI compatible with 3.3
-#define OIIO_NAMESPACE_3_3_BEGIN OIIO_NS_BEGIN(v3_3)
+#define OIIO_NAMESPACE_3_3_BEGIN \
+    namespace OIIO_OUTER_NAMESPACE { OIIO_NS_3_3_INLINE namespace v3_3 {
 #define OIIO_NAMESPACE_3_3_END OIIO_NS_END
 
 
@@ -208,6 +213,11 @@ namespace Sysutil { }
 namespace simd { }
 OIIO_NAMESPACE_3_1_END
 
+OIIO_NAMESPACE_3_3_BEGIN
+class ImageInput;
+class ImageOutput;
+OIIO_NAMESPACE_3_3_END
+
 OIIO_NAMESPACE_BEGIN
 // libOpenImageIO_Util
 using v3_1::ArgParse;
@@ -227,6 +237,14 @@ using v3_1::ustring;
 using v3_1::ustringhash;
 
 // libOpenImageIO
+#if OIIO_DEFAULT_ABI >= 303
+using v3_3::ImageInput;
+using v3_3::ImageOutput;
+#else
+using v3_1::ImageInput;
+using v3_1::ImageOutput;
+#endif
+// Still using these legacy classes:
 using v3_1::DeepData;
 using v3_1::ImageBuf;
 using v3_1::ImageBufImpl;
@@ -235,8 +253,6 @@ using v3_1::ImageCachePerThreadInfo;
 using v3_1::ImageCacheFile;
 using v3_1::ImageCacheImpl;
 using v3_1::ImageCacheTile;
-using v3_1::ImageInput;
-using v3_1::ImageOutput;
 using v3_1::ImageSpec;
 using v3_1::paropt;
 using v3_1::ROI;

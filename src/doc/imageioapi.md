@@ -415,3 +415,49 @@ inside the source code.
     earlier versions of OIIO, set ``OPENIMAGEIO_PYTHON_LOAD_DLLS_FROM_PATH=1``.
 ```
 
+
+## Selecting an ABI
+
+Starting with OpenImageIO 3.1, we ensure that an application or plugin built
+against one version (say, 3.2) can be safely relinked against a newer minor
+release of the library (say, 3.3) without recompilation. In general, it can
+also be recompiled from source against the newer version of the headers with
+no source modifications (though there are a few rarely encountered edge cases
+where minor modifications may be needed).
+
+To allow minor releases to introduce new functionality that would break
+ABI/link backward-compatibility, some classes or functions may exist in more
+than one version, so that programs compiled against an older release keep
+working when linked with with a newer minor release of the library, while
+allowing recompiled versions to use the updated functionality.
+
+When compiling your application, you can choose which versions the plain
+`OIIO::` names refer to:
+
+- **To use the latest ABI (the default):** Do nothing special. As an example,
+  `OIIO::ImageInput` get the newest version (at the time you compile), with
+  all the newest features. Note that on rare occasions, moving to a new minor
+  release of OpenImageIO may need very minor changes to your source code.
+
+- **To Lock to an older ABI.** Define `OIIO_DEFAULT_ABI` as 100 * major +
+  minor of the release your code was written for (301 or later, and no newer
+  than the OpenImageIO you are compiling against). Your code should then keep
+  compiling without changes as you upgrade to later 3.x releases. Newer or
+  older versions of the classes are still available by naming them explicitly,
+  such as `OIIO::v3_3::ImageInput`.
+
+It is best to set it for your whole project, so that all source files agree.
+For example, to lock to the 3.2 API using CMake:
+
+```cmake
+target_compile_definitions (myapp PRIVATE OIIO_DEFAULT_ABI=302)
+```
+
+or else define it before including any OpenImageIO header:
+
+```cpp
+#define OIIO_DEFAULT_ABI 302
+#include <OpenImageIO/imageio.h>
+```
+
+This was added in OpenImageIO 3.3. Earlier releases ignore it.
