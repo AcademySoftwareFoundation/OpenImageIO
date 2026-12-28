@@ -1261,6 +1261,15 @@ test_raw_ioproxy()
     auto disk_in = ImageInput::open(filename, &config);
     OIIO_CHECK_ASSERT(disk_in && read_all(disk_in.get(), disk_pixels));
 
+    // valid_file by name has its own implementation
+    auto raw_in = ImageInput::create("raw");
+    OIIO_CHECK_ASSERT(raw_in && raw_in->valid_file(filename));
+    OIIO_CHECK_FALSE(raw_in->valid_file("nonexistent.dng"));
+    const std::string notraw = "imageinout_test-notraw.dng";
+    Filesystem::write_text_file(notraw, "not a raw file");
+    OIIO_CHECK_FALSE(raw_in->valid_file(notraw));
+    Filesystem::remove(notraw);
+
     // Read through an in-memory proxy (handed to LibRaw as is), and through
     // a file proxy (whose contents the reader loads into memory). Use the
     // "oiio:ioproxy" attribute, since the config has other settings.
