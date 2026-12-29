@@ -67,7 +67,8 @@ Check IDs (C1-C10) are defined in SKILL.md. "OK" = already satisfied.
 - hdr: C2 only (RGBE RLE decode bounds-checked). `.hdr` extension conflict
   with raw.
 - fits: NAXIS count unvalidated -> `resize` OOM; no check_open (empty 0x0 HDU
-  is legal); unknown BITPIX.
+  is legal); unknown BITPIX. Short DATE values were parsed at fixed offsets
+  past the end of the string, in the reader and the writer (E5).
 - softimage: C2 only; uses FILE* (no ioproxy), use `Filesystem::file_size`.
 - zfile: reader lacked check_open (signed 16-bit dims -> gzread OOB write);
   unchecked gzread; C2.

@@ -42,5 +42,16 @@ command += info_command ("src/bomb-40000.fits", verbose=False, failureok=True)
 # STOKES channel axis with more planes than limits:channels: channel naming
 # must not write past the (truncated) channel name list.
 command += info_command ("src/stokes-5000ch.fits", verbose=False, failureok=True)
+nosoft = '--no-metamatch "Software|ImageHistory"'
+# DATE values too short for the fields of the convention they resemble
+for f in [ "date-noseconds.fits", "date-short-iso.fits",
+           "date-short-old.fits", "date-empty.fits" ] :
+    command += info_command ("src/" + f, extraargs=nosoft)
+# A valid date with no time must survive a round trip, as must writing a
+# DateTime too short to be a date.
+command += oiiotool ("src/date-only.fits -o date-only-out.fits")
+command += info_command ("date-only-out.fits", extraargs=nosoft)
+command += oiiotool ("src/date-short-iso.fits -o date-short-out.fits")
+command += info_command ("date-short-out.fits", extraargs=nosoft)
 
 outputs = [ "out.txt" ]

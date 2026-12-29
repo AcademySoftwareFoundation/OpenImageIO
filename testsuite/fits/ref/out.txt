@@ -961,3 +961,37 @@ Full command line was:
 oiiotool ERROR: read : "src/stokes-5000ch.fits": fits does not support 5000-channel images. Possible corrupt input?
 Full command line was:
 > oiiotool --info --hash src/stokes-5000ch.fits
+Reading src/date-noseconds.fits
+src/date-noseconds.fits :    1 x    1, 1 channel, uint8 fits
+    SHA-1: 5D1BE7E9DDA1EE8896BE5B7E34A85EE16452A7B4
+    channel list: Y
+    DateTime: "2020:01:01"
+    oiio:subimages: 1
+Reading src/date-short-iso.fits
+src/date-short-iso.fits :    1 x    1, 1 channel, uint8 fits
+    SHA-1: 5D1BE7E9DDA1EE8896BE5B7E34A85EE16452A7B4
+    channel list: Y
+    DateTime: "2020-"
+    oiio:subimages: 1
+Reading src/date-short-old.fits
+src/date-short-old.fits :    1 x    1, 1 channel, uint8 fits
+    SHA-1: 5D1BE7E9DDA1EE8896BE5B7E34A85EE16452A7B4
+    channel list: Y
+    DateTime: "01/"
+    oiio:subimages: 1
+Reading src/date-empty.fits
+src/date-empty.fits  :    1 x    1, 1 channel, uint8 fits
+    SHA-1: 5D1BE7E9DDA1EE8896BE5B7E34A85EE16452A7B4
+    channel list: Y
+    oiio:subimages: 1
+Reading date-only-out.fits
+date-only-out.fits   :    1 x    1, 1 channel, uint8 fits
+    SHA-1: 5D1BE7E9DDA1EE8896BE5B7E34A85EE16452A7B4
+    channel list: Y
+    DateTime: "2020:01:01"
+    oiio:subimages: 1
+Reading date-short-out.fits
+date-short-out.fits  :    1 x    1, 1 channel, uint8 fits
+    SHA-1: 5D1BE7E9DDA1EE8896BE5B7E34A85EE16452A7B4
+    channel list: Y
+    oiio:subimages: 1

@@ -613,25 +613,23 @@ FitsInput::subimage_search()
 std::string
 FitsInput::convert_date(const std::string& date)
 {
-    using Strutil::stoi;
-    std::string ndate;
-    if (date[4] == '-') {
+    string_view d(date);
+    auto field = [&](size_t pos) { return Strutil::stoi(d.substr(pos)); };
+
+    if (d.size() >= 10 && d[4] == '-') {
         // YYYY-MM-DDThh:mm:ss convention is used since 1 January 2000
-        ndate = Strutil::fmt::format("{:04d}:{:02d}:{:02d}", stoi(&date[0]),
-                                     stoi(&date[5]), stoi(&date[8]));
-        if (date.size() >= 11 && date[10] == 'T')
-            ndate += Strutil::fmt::format(" {:02d}:{:02d}:{:02d}",
-                                          stoi(&date[11]), stoi(&date[14]),
-                                          stoi(&date[17]));
+        std::string ndate = Strutil::format("{:04d}:{:02d}:{:02d}", field(0),
+                                            field(5), field(8));
+        if (d.size() >= 19 && d[10] == 'T')
+            ndate += Strutil::format(" {:02d}:{:02d}:{:02d}", field(11),
+                                     field(14), field(17));
         return ndate;
     }
 
-    if (date[2] == '/') {
+    if (d.size() >= 8 && d[2] == '/') {
         // DD/MM/YY convention was used before 1 January 2000
-        ndate = Strutil::fmt::format("19{:02d}:{:02d}:{:02d} 00:00:00",
-                                     stoi(&date[6]), stoi(&date[3]),
-                                     stoi(&date[0]));
-        return ndate;
+        return Strutil::format("19{:02d}:{:02d}:{:02d} 00:00:00", field(6),
+                               field(3), field(0));
     }
     // unrecognized format
     return date;
