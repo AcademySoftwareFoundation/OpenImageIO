@@ -560,6 +560,33 @@ benchmark_span()
 
 
 
+void
+test_contract_violations()
+{
+#if OIIO_TESTING_CONTRACT_VIOLATIONS
+    Strutil::print("Testing contract violations\n");
+    // Only a contract violation counts, and the mode is always reset
+    OIIO_CHECK_ASSERT(violates_contract([]() { OIIO_CONTRACT_ASSERT(false); }));
+    OIIO_CHECK_FALSE(violates_contract([]() { OIIO_CONTRACT_ASSERT(true); }));
+    OIIO_CHECK_FALSE(violates_contract([]() { throw 1; }));
+    OIIO_CHECK_FALSE(contract_violation_throws(false));
+
+    float A[] = { 0, 1, 2, 3 };
+    span<float> a(A);
+    OIIO_CHECK_CONTRACT_VIOLATION(a[4]);
+    OIIO_CHECK_CONTRACT_VIOLATION(a(4));
+    OIIO_CHECK_CONTRACT_VIOLATION(a.first(5));
+    OIIO_CHECK_CONTRACT_VIOLATION(a.first<5>());
+    OIIO_CHECK_CONTRACT_VIOLATION(a.last(5));
+    OIIO_CHECK_CONTRACT_VIOLATION(a.last<5>());
+    OIIO_CHECK_CONTRACT_VIOLATION(a.subspan(5));
+    OIIO_CHECK_CONTRACT_VIOLATION(a.subspan(2, 3));
+    OIIO_CHECK_CONTRACT_VIOLATION(a.subspan<2, 3>());
+#endif
+}
+
+
+
 int
 main(int argc, char* argv[])
 {
@@ -593,6 +620,7 @@ main(int argc, char* argv[])
     test_spancpy();
     test_spanset();
     test_spanzero();
+    test_contract_violations();
     benchmark_span();
 
     return unit_test_failures;

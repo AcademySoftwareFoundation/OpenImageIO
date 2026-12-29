@@ -11,6 +11,8 @@
 #include <iostream>
 #include <type_traits>
 
+#include <OpenImageIO/dassert.h>
+#include <OpenImageIO/export.h>
 #include <OpenImageIO/simd.h>
 #include <OpenImageIO/strutil.h>
 #include <OpenImageIO/sysutil.h>
@@ -230,6 +232,36 @@ check_simd_equal_thresh(const X& x, const Y& y, const E& eps, const char* xstr,
 
 OIIO_NAMESPACE_END
 
+
+OIIO_NAMESPACE_3_1_BEGIN
+// For unit tests only: set whether the next contract violation will throw an
+// exception instead of aborting, which also resets this to false. Return the
+// previous setting.
+OIIO_UTIL_API bool contract_violation_throws(bool enable);
+OIIO_NAMESPACE_3_1_END
+
+
+OIIO_NAMESPACE_BEGIN
+#ifndef OIIO_DOXYGEN
+using v3_1::contract_violation_throws;
+#endif
+
+// Call func() and return true if it failed a contract assertion, false if it
+// returned normally or threw some unrelated exception.
+template<typename Func>
+inline bool
+violates_contract(Func&& func)
+{
+    contract_violation_throws(true);
+    try {
+        func();
+    } catch (...) {
+    }
+    return !contract_violation_throws(false);
+}
+OIIO_NAMESPACE_END
+
+
 static OIIO::pvt::UnitTestFailureCounter unit_test_failures;
 
 
@@ -318,6 +350,45 @@ static OIIO::pvt::UnitTestFailureCounter unit_test_failures;
                                         __LINE__)                          \
          ? ((void)0)                                                       \
          : (void)++unit_test_failures)
+
+
+/// OIIO_TESTING_CONTRACT_VIOLATIONS is 1 if OIIO_CHECK_CONTRACT_VIOLATION can
+/// detect contract violations, which requires that the assertion response is
+/// ENFORCE, otherwise 0.
+#if OIIO_ASSERTION_RESPONSE_DEFAULT == OIIO_ASSERTION_RESPONSE_ENFORCE
+#    define OIIO_TESTING_CONTRACT_VIOLATIONS 1
+#else
+#    define OIIO_TESTING_CONTRACT_VIOLATIONS 0
+#endif
+
+
+/// OIIO_CHECK_CONTRACT_VIOLATION(statements) checks that the statements
+/// directly fail an OIIO_CONTRACT_ASSERT, which would ordinarily terminate the
+/// program. The test program continues, because the contract violation handler
+/// is made to throw an exception that is caught here. Other crashes or aborts,
+/// including OIIO_ASSERT, are not intercepted.
+///
+/// This can't test an assertion in a noexcept function (such as span::front),
+/// where throwing would call std::terminate.
+///
+/// This only works when the assertion response is ENFORCE. Otherwise, the
+/// statements are compiled but not executed, and nothing is checked. It is
+/// best to surround code that uses this with
+/// `#if OIIO_TESTING_CONTRACT_VIOLATIONS`.
+#if OIIO_TESTING_CONTRACT_VIOLATIONS
+#    define OIIO_CHECK_CONTRACT_VIOLATION(...)                                \
+        (OIIO::violates_contract([&]() { __VA_ARGS__; })                      \
+             ? ((void)0)                                                      \
+             : ((std::cout << OIIO::Sysutil::Term(std::cout).ansi("red,bold") \
+                           << __FILE__ << ":" << __LINE__ << ":\n"            \
+                           << "FAILED: "                                      \
+                           << OIIO::Sysutil::Term(std::cout).ansi("normal")   \
+                           << #__VA_ARGS__ << "\n"                            \
+                           << "\tdid not fail a contract assertion\n"),       \
+                (void)++unit_test_failures))
+#else
+#    define OIIO_CHECK_CONTRACT_VIOLATION(...) ((void)[&]() { __VA_ARGS__; })
+#endif
 
 
 // Test if ImageBuf operation got an error. It's a lot like simply testing

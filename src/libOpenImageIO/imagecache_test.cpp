@@ -555,23 +555,22 @@ test_get_image_info_span()
         OIIO_CHECK_ASSERT(buf.back() == unwritten);
     }
 
-#if OIIO_ASSERTION_RESPONSE_DEFAULT == OIIO_ASSERTION_RESPONSE_IGNORE
-    // Too-small spans are contract violations, which abort unless contract
-    // assertions are ignored.
+#if OIIO_TESTING_CONTRACT_VIOLATIONS
     {  // One byte too small: fails, writes nothing, error goes to the IC
         std::vector<std::byte> buf(int2.size() - 1, unwritten);
         const std::vector<std::byte> orig = buf;
         OIIO::geterror();
         OIIO_CHECK_FALSE(ic->has_error());
-        OIIO_CHECK_FALSE(
+        OIIO_CHECK_CONTRACT_VIOLATION(
             ic->get_image_info(checkertex, 0, 0, u_res, int2, make_span(buf)));
         OIIO_CHECK_ASSERT(buf == orig);
         OIIO_CHECK_ASSERT(ic->has_error());
         OIIO_CHECK_FALSE(OIIO::has_error());
         ic->geterror();
 
-        OIIO_CHECK_FALSE(ic->get_image_info(handle, nullptr, 0, 0, u_res, int2,
-                                            make_span(buf)));
+        OIIO_CHECK_CONTRACT_VIOLATION(ic->get_image_info(handle, nullptr, 0, 0,
+                                                         u_res, int2,
+                                                         make_span(buf)));
         OIIO_CHECK_ASSERT(buf == orig);
         OIIO_CHECK_ASSERT(ic->has_error());
         OIIO_CHECK_FALSE(OIIO::has_error());
@@ -668,16 +667,15 @@ test_attribute_span_size()
         OIIO_CHECK_EQUAL(got, 8);
     }
 
-#if OIIO_ASSERTION_RESPONSE_DEFAULT == OIIO_ASSERTION_RESPONSE_IGNORE
-    // Too-small spans are contract violations, which abort unless contract
-    // assertions are ignored.
+#if OIIO_TESTING_CONTRACT_VIOLATIONS
     {  // One byte too small: both fail, value unchanged, error goes to the IC
         int val = 9;
         std::vector<std::byte> in(TypeInt.size() - 1, unwritten);
         memcpy(in.data(), &val, in.size());
         OIIO::geterror();
         OIIO_CHECK_FALSE(ic->has_error());
-        OIIO_CHECK_FALSE(ic->attribute(name, TypeInt, cspan<std::byte>(in)));
+        OIIO_CHECK_CONTRACT_VIOLATION(
+            ic->attribute(name, TypeInt, cspan<std::byte>(in)));
         OIIO_CHECK_ASSERT(ic->has_error());
         OIIO_CHECK_FALSE(OIIO::has_error());
         ic->geterror();
@@ -687,7 +685,8 @@ test_attribute_span_size()
 
         std::vector<std::byte> out(TypeInt.size() - 1, unwritten);
         const std::vector<std::byte> orig = out;
-        OIIO_CHECK_FALSE(ic->getattribute(name, TypeInt, make_span(out)));
+        OIIO_CHECK_CONTRACT_VIOLATION(
+            ic->getattribute(name, TypeInt, make_span(out)));
         OIIO_CHECK_ASSERT(out == orig);
         OIIO_CHECK_ASSERT(ic->has_error());
         OIIO_CHECK_FALSE(OIIO::has_error());
