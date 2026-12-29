@@ -1,0 +1,1 @@
+ref/exif-10byte.heic :   64 x   64, 3 channel, uint8 heif

@@ -131,7 +131,8 @@ OIIO validates geometry, checks returns, bounds its own buffers.
   heap). Compositing of later frames is still approximate (deferral log).
 - heif: had NO check_open; C2 N/A (libheif has its own limits); `irot` +
   `oiio:reorient=0` transposed dims => OOB read; subimage-to-item-id off by
-  one.
+  one. An Exif item with nothing after its 10 byte prefix indexed one past the
+  end of the vector (aborts with a hardened standard library).
 - jpegxl: uint32 size check, unchecked `m_io->read()`, null `m_buffer` after
   basic-info-only; C2 N/A (extreme legit ratios). Writer: close-time failures
   must propagate. open() is header-only (streams the file in chunks); pixels

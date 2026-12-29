@@ -464,7 +464,7 @@ HeifInput::read_subimage_spec(int subimage)
             }
         }
         if (Strutil::iequals(m_ihandle.get_metadata_type(m), "Exif")
-            && metacontents.size() >= 10) {
+            && metacontents.size() > 10) {
             cspan<uint8_t> s(&metacontents[10], metacontents.size() - 10);
             bool ok = decode_exif(s, m_spec);
             if (!ok && OIIO::get_int_attribute("imageinput:strict")) {
