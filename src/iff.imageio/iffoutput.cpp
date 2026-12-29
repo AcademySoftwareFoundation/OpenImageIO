@@ -92,7 +92,12 @@ private:
     void compress_duplicate(const uint8_t*& in, uint8_t*& out, int size,
                             cspan<uint8_t> in_span, span<uint8_t> out_span);
 
-    // helper to compress a rle channel
+    // Worst-case RLE output size for n input bytes: a 1-byte header for
+    // every literal packet of up to 128 bytes.
+    static size_t rle_max_size(size_t n) { return n + (n + 127) / 128; }
+
+    // helper to compress a rle channel. Returns the compressed size, or 0
+    // if the input or the worst-case output would not fit in the spans.
     size_t compress_rle_channel(const uint8_t* in, uint8_t* out, int size,
                                 cspan<uint8_t> in_span, span<uint8_t> out_span);
 };
@@ -173,7 +178,6 @@ IffOutput::open(const std::string& name, const ImageSpec& spec, OpenMode mode)
     TypeDesc base_format = spec.format;
     if (base_format != TypeDesc::UINT8 && base_format != TypeDesc::UINT16) {
         base_format = TypeDesc::UINT16;
-        errorfmt("Unsupported format {}. Converting to UINT16.", spec.format);
     }
 
     // format
@@ -468,7 +472,8 @@ IffOutput::close(void)
                     if (m_spec.format == TypeDesc::UINT8) {
                         if (tile_compressed) {
                             uint32_t index = 0;
-                            std::vector<uint8_t> tmp(tile_length * 2);
+                            std::vector<uint8_t> tmp(m_header.rgba_count
+                                                     * rle_max_size(tw * th));
                             span<uint8_t> tmp_span(tmp);
 
                             for (int c = m_header.rgba_count - 1; c >= 0; --c) {
@@ -504,6 +509,10 @@ IffOutput::close(void)
                                     in_span.data(), out_subspan.data(),
                                     static_cast<int>(tw * th), in_span,
                                     out_subspan);
+                                if (!size) {
+                                    errorfmt("RLE buffer overflow");
+                                    return false;
+                                }
 
                                 index += static_cast<uint32_t>(size);
                             }
@@ -571,7 +580,7 @@ IffOutput::close(void)
                             std::vector<uint8_t> map;
                             if (littleendian()) {
                                 uint8_t rgb16[]  = { 0, 2, 4, 1, 3, 5 };
-                                uint8_t rgba16[] = { 0, 2, 4, 7, 1, 3, 5, 6 };
+                                uint8_t rgba16[] = { 0, 2, 4, 6, 1, 3, 5, 7 };
                                 map = (m_header.rgba_count == 3)
                                           ? std::vector<uint8_t>(rgb16,
                                                                  rgb16 + 6)
@@ -588,7 +597,8 @@ IffOutput::close(void)
                             }
 
                             uint32_t index = 0;
-                            std::vector<uint8_t> tmp(tile_length * 2);
+                            std::vector<uint8_t> tmp(map.size()
+                                                     * rle_max_size(tw * th));
                             span<uint8_t> tmp_span(tmp);
 
                             for (int c = static_cast<int>(map.size()) - 1;
@@ -626,6 +636,10 @@ IffOutput::close(void)
                                     in_span.data(), tmp_out.data(),
                                     static_cast<int>(tw * th), in_span,
                                     tmp_out);
+                                if (!size) {
+                                    errorfmt("RLE buffer overflow");
+                                    return false;
+                                }
                                 index += static_cast<uint32_t>(size);
                             }
 
@@ -731,7 +745,8 @@ IffOutput::close(void)
                         uint32_t index = 0, size = 0;
                         std::vector<uint8_t> tmp;
 
-                        tmp.resize(tile_length * 2);
+                        tmp.resize(m_header.zbuffer_bytes()
+                                   * rle_max_size(tw * th));
 
                         for (int c = m_header.zbuffer_bytes() - 1; c >= 0;
                              --c) {
@@ -760,6 +775,10 @@ IffOutput::close(void)
                             size = compress_rle_channel(in.data(),
                                                         tmp.data() + index,
                                                         tw * th, in, tmp);
+                            if (!size) {
+                                errorfmt("RLE buffer overflow");
+                                return false;
+                            }
                             index += size;
                         }
 
@@ -927,10 +946,13 @@ size_t
 IffOutput::compress_rle_channel(const uint8_t* in, uint8_t* out, int size,
                                 cspan<uint8_t> in_span, span<uint8_t> out_span)
 {
+    if (size <= 0 || in < in_span.cbegin() || in > in_span.cend()
+        || out < out_span.begin() || out > out_span.end()
+        || size_t(size) > size_t(in_span.cend() - in)
+        || rle_max_size(size) > size_t(out_span.end() - out))
+        return 0;
     const uint8_t* const _out = out;
     const uint8_t* const end  = in + size;
-    OIIO_DASSERT(in >= in_span.cbegin() && in + size <= in_span.cend());
-    OIIO_DASSERT(out >= out_span.begin() && out < out_span.end());
 
     while (in < end) {
         // find runs
