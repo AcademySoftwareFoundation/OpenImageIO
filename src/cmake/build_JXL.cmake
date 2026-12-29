@@ -6,10 +6,10 @@
 # JPEG XL (libjxl) by hand!
 ######################################################################
 
-set_cache (JXL_BUILD_VERSION 0.12.0 "libjxl version for local builds")
+set_cache (JXL_BUILD_VERSION 0.13.0 "libjxl version for local builds")
 super_set (JXL_GIT_REPOSITORY "https://github.com/libjxl/libjxl")
 super_set (JXL_GIT_TAG "v${JXL_BUILD_VERSION}")
-super_set (JXL_GIT_COMMIT "a7a9c787341cf703dede03c2009fa460cae5e5df")
+super_set (JXL_GIT_COMMIT "5a7da83447212fe4900fc29ce97430b881caa67e")
 
 set_cache (JXL_BUILD_SHARED_LIBS ${LOCAL_BUILD_SHARED_LIBS_DEFAULT}
            DOC "Should a local JXL build, if necessary, build shared libraries" ADVANCED)
