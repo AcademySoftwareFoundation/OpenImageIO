@@ -391,9 +391,11 @@ JpgInput::open(const std::string& name, ImageSpec& newspec)
     m_next_scanline = 0;  // next scanline we'll read
 
     // The output dimensions ought to match the header's, but re-validate if
-    // libjpeg adjusted them.
-    if (int(m_cinfo.output_width) != m_spec.width
-        || int(m_cinfo.output_height) != m_spec.height) {
+    // libjpeg adjusted them. Reading raw coefficients doesn't necessarily set
+    // the output dimensions.
+    if (!m_raw
+        && (int(m_cinfo.output_width) != m_spec.width
+            || int(m_cinfo.output_height) != m_spec.height)) {
         m_spec = ImageSpec(m_cinfo.output_width, m_cinfo.output_height,
                            nchannels, TypeDesc::UINT8);
         if (!check_open(m_spec, { 0, 1 << 16, 0, 1 << 16, 0, 1, 0, 3 })
