@@ -1760,17 +1760,24 @@ TIFFInput::readspec_photometric()
         m_spec.attribute("tiff:ColorSpace", "LOGLUV");
         break;
     case PHOTOMETRIC_PALETTE: {
-        if (m_bitspersample > 16) {
+        // palette_to_rgb only unpacks these index sizes
+        if (m_bitspersample != 1 && m_bitspersample != 2 && m_bitspersample != 4
+            && m_bitspersample != 8 && m_bitspersample != 16) {
             errorfmt(
-                "Palette images only support <= 16 bits per sample (was {})",
+                "Palette images only support 1, 2, 4, 8, or 16 bits per sample (was {})",
                 m_bitspersample);
             return false;
         }
         m_spec.attribute("tiff:ColorSpace", "palette");
         // Read the color map
         unsigned short *r = NULL, *g = NULL, *b = NULL;
-        TIFFGetField(m_tif, TIFFTAG_COLORMAP, &r, &g, &b);
-        OIIO_ASSERT(r != NULL && g != NULL && b != NULL);
+        // libtiff can report success but give null pointers, if its copy of the
+        // color map exceeded the memory limit.
+        if (!TIFFGetField(m_tif, TIFFTAG_COLORMAP, &r, &g, &b) || !r || !g
+            || !b) {
+            errorfmt("Palette image has a missing or unreadable ColorMap");
+            return false;
+        }
         m_colormap.clear();
         m_colormap.reserve(3 * (1 << m_bitspersample));
         m_colormap.insert(m_colormap.end(), r, r + (1 << m_bitspersample));

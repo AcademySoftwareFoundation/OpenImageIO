@@ -278,7 +278,11 @@ and the unlisted value then hits a `default:` that asserts or falls back.
   `do_unpack`, jpeg2000 HTJ2K decode loops (logged error but continued), dicom
   `getInterData()` null (only DASSERT-guarded), ptex `getData`/`getTile` null
   once the library enters an error state, openvdb `readGrid` null,
-  `gridPtrCast` null, jpegxl output close-time failures.
+  `gridPtrCast` null, jpegxl output close-time failures, tiff
+  `TIFFGetField(COLORMAP)` returning 1 with null pointers (`OIIO_ASSERT` does
+  not stop in Release).
+- Also seen: an `if/else if` over bit depths with no final `else`, returning
+  success with the buffer unwritten (tiff 10/12/14-bit palette).
 
 ### C-2. Success returned after error logged
 A function logs `errorfmt` but does not `return false`, or a later call

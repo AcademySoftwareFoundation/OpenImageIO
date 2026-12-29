@@ -91,6 +91,11 @@ for f in [ "rgba-fallback-spp8-strip.tif", "rgba-fallback-spp8-tiled.tif" ] :
 command += oiiotool ("--create 1x1 1 -d uint8 --attrib tiff:write_iptc 1 --attrib IPTC:Keywords alphabet --attrib IPTC:ObjectName Title -o iptc-write.tif")
 command += oiiotool ("iptc-write.tif --echo \"Keywords={TOP['IPTC:Keywords']} ObjectName={TOP['IPTC:ObjectName']}\"")
 
+# Palette images whose index size the reader can't unpack must be rejected:
+# 6 bit was decoded wrong, 10 bit returned success with the pixels unset.
+for f in [ "palette-6bit.tif", "palette-10bit.tif" ] :
+    command += oiiotool ("--oiioattrib try_all_readers 0 src/" + f + " -o out.exr", failureok = True)
+
 outputs = [ "check1.tif", "out.txt" ]
 
 deps = subprocess.check_output([oiio_app("oiiotool").strip(), "--echo",
@@ -105,4 +110,14 @@ if (major, minor) >= (4, 2):
     redirect_push("lens-specification.txt")
     command += oiiotool("src/lens-specification.tif -o lens-roundtrip.tif")
     command += oiiotool("lens-roundtrip.tif --echo \"{TOP['Exif:LensSpecification']}\"")
+    redirect_pop()
+
+# If libtiff's copy of the ColorMap exceeds the memory limit, it gives null
+# pointers, which the reader dereferenced. Older libtiff has no cumulative
+# limit, so reads this file successfully.
+if (major, minor) >= (4, 7):
+    redirect_push("palette-memlimit.txt")
+    redirect = " >> palette-memlimit.txt 2>&1 "
+    command += oiiotool("--oiioattrib try_all_readers 0 --oiioattrib limits:imagesize_MB 1 "
+                        "--info src/palette-colormap-memlimit.tif", failureok = True)
     redirect_pop()

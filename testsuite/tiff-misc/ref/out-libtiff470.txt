@@ -129,5 +129,11 @@ avg=0.501961,0.501961,0.501961
 nchannels=4
 avg=0.501961,0.501961,0.501961
 Keywords=alphabet ObjectName=Title
+oiiotool ERROR: read : "src/palette-6bit.tif": Palette images only support 1, 2, 4, 8, or 16 bits per sample (was 6)
+Full command line was:
+> oiiotool --oiioattrib try_all_readers 0 src/palette-6bit.tif -o out.exr
+oiiotool ERROR: read : "src/palette-10bit.tif": Palette images only support 1, 2, 4, 8, or 16 bits per sample (was 10)
+Full command line was:
+> oiiotool --oiioattrib try_all_readers 0 src/palette-10bit.tif -o out.exr
 Comparing "check1.tif" and "ref/check1.tif"
 PASS
