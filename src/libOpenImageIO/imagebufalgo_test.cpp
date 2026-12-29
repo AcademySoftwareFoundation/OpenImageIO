@@ -2348,6 +2348,31 @@ test_validate_st_warp_checks()
 }
 
 
+
+// warp where dst has fewer channels than src
+static void
+test_warp_fewer_dst_channels()
+{
+    OIIO::print("Testing warp with fewer dst channels than src\n");
+
+    const int nc = 60;
+    ImageBuf src(ImageSpec(16, 16, nc, TypeFloat));
+    std::vector<float> color(nc);
+    for (int c = 0; c < nc; ++c)
+        color[c] = float(c + 1);
+    ImageBufAlgo::fill(src, color);
+    const float M[3][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+    for (int edgeclamp = 0; edgeclamp <= 1; ++edgeclamp) {
+        // dst is larger than src, to also cover samples outside src
+        ImageBuf dst(ImageSpec(24, 24, 2, TypeFloat));
+        ParamValue options[] = { { "edgeclamp", edgeclamp } };
+        OIIO_CHECK_ASSERT(ImageBufAlgo::warp(dst, src, M, options));
+        OIIO_CHECK_EQUAL_THRESH(dst.getchannel(8, 8, 0, 0), 1.0f, 1e-4f);
+        OIIO_CHECK_EQUAL_THRESH(dst.getchannel(8, 8, 0, 1), 2.0f, 1e-4f);
+    }
+}
+
+
 void
 benchmark_parallel_image(int res, int iters)
 {
@@ -3013,6 +3038,7 @@ main(int argc, char** argv)
     test_maketx_from_imagebuf();
     test_IBAprep();
     test_validate_st_warp_checks();
+    test_warp_fewer_dst_channels();
     test_opencv();
     test_color_management();
     test_yee();

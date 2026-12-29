@@ -347,7 +347,8 @@ warp_(ImageBuf& dst, const ImageBuf& src, const Imath::M33f& M,
       int nthreads)
 {
     ImageBufAlgo::parallel_image(roi, nthreads, [&](ROI roi) {
-        int nc     = dst.nchannels();
+        // filtered_sample() writes all of src's channels
+        int nc     = src.nchannels();
         float* pel = OIIO_ALLOCA(float, nc);
         memset(pel, 0, nc * sizeof(float));
         Imath::M33f Minv = M.inverse();
