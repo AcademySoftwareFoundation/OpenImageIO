@@ -58,8 +58,31 @@ template<class T> using auto_ptr = unique_ptr<T>;
 
 OIIO_PLUGIN_NAMESPACE_BEGIN
 
-// Serializes LibRaw construction, see RawInput::open_raw.
-static std::mutex libraw_ctr_mutex;
+static std::unique_ptr<LibRaw>
+new_libraw()
+{
+    // See https://github.com/AcademySoftwareFoundation/OpenImageIO/issues/2630
+    // Something inside LibRaw constructor is not thread safe. Use a
+    // static mutex here to make sure only one thread is constructing a
+    // LibRaw at a time. Cross fingers and hope all the rest of LibRaw
+    // is re-entrant.
+    static std::mutex libraw_ctr_mutex;
+    std::lock_guard<std::mutex> lock(libraw_ctr_mutex);
+    return std::unique_ptr<LibRaw>(new LibRaw);
+}
+
+
+
+static int
+open_libraw_file(LibRaw& processor, const std::string& name)
+{
+#ifdef _WIN32
+    // Convert to wide chars, just on Windows.
+    return processor.open_file(Strutil::utf8_to_utf16wstring(name).c_str());
+#else
+    return processor.open_file(name.c_str());
+#endif
+}
 
 
 
@@ -101,6 +124,7 @@ public:
                 || feature == "ioproxy"
                 /* not yet? || feature == "iptc"*/);
     }
+    bool valid_file(const std::string& filename) const override;
     bool valid_file(Filesystem::IOProxy* ioproxy) const override;
     bool open(const std::string& name, ImageSpec& newspec) override;
     bool open(const std::string& name, ImageSpec& newspec,
@@ -452,6 +476,17 @@ exif_parser_cb(void* context, int tag, int tifftype, int len,
 
 
 bool
+RawInput::valid_file(const std::string& filename) const
+{
+    // The base class would go through an IOFile proxy, which reads the whole
+    // file into memory. LibRaw reads only the headers of a file on disk.
+    auto processor = new_libraw();
+    return open_libraw_file(*processor, filename) == LIBRAW_SUCCESS;
+}
+
+
+
+bool
 RawInput::valid_file(Filesystem::IOProxy* ioproxy) const
 {
     if (!ioproxy || ioproxy->mode() != Filesystem::IOProxy::Mode::Read) {
@@ -461,12 +496,7 @@ RawInput::valid_file(Filesystem::IOProxy* ioproxy) const
     // Raw formats share no magic number, so let LibRaw identify the data.
     // This only parses the headers, it doesn't unpack any pixels.
     std::vector<unsigned char> storage;  // must outlive processor
-    std::unique_ptr<LibRaw> processor;
-    {
-        std::lock_guard<std::mutex> lock(libraw_ctr_mutex);
-        processor.reset(new LibRaw);
-    }
-
+    auto processor = new_libraw();
     return open_libraw_ioproxy(*processor, ioproxy, storage) == LIBRAW_SUCCESS;
 }
 
@@ -503,15 +533,7 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
                    const ImageSpec& config)
 {
     // std::cout << "open_raw " << name << " unpack=" << unpack << "\n";
-    {
-        // See https://github.com/AcademySoftwareFoundation/OpenImageIO/issues/2630
-        // Something inside LibRaw constructor is not thread safe. Use a
-        // static mutex here to make sure only one thread is constructing a
-        // LibRaw at a time. Cross fingers and hope all the rest of LibRaw
-        // is re-entrant.
-        std::lock_guard<std::mutex> lock(libraw_ctr_mutex);
-        m_processor.reset(new LibRaw);
-    }
+    m_processor = new_libraw();
 
     // Temp spec for exif parser callback to dump into
     ImageSpec exifspec;
@@ -534,13 +556,7 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
         ret      = open_libraw_ioproxy(*m_processor, io, m_proxy_data);
         filesize = io->size();
     } else {
-#ifdef _WIN32
-        // Convert to wide chars, just on Windows.
-        ret = m_processor->open_file(
-            Strutil::utf8_to_utf16wstring(name).c_str());
-#else
-        ret = m_processor->open_file(name.c_str());
-#endif
+        ret      = open_libraw_file(*m_processor, name);
         filesize = Filesystem::file_size(name);
     }
     if (ret != LIBRAW_SUCCESS) {
