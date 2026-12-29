@@ -517,7 +517,10 @@ metadata. ASan is silent while the read stays inside the enclosing object.
   `#define .*_SET_ATTRIB_STR`; any header `char[N]` used without a length.
 - Fix: `Strutil::safe_string_view(field, sizeof(field))`.
 - Seen: cineon slateInfo + reserved tail (pointer bytes in SlateInfo); dpx
-  `DPX_SET_ATTRIB_STR` and Copyright/Software/DocumentName.
+  `DPX_SET_ATTRIB_STR` and Copyright/Software/DocumentName; rla `STRING_FIELD`
+  and the numeric text fields (GHSA-557m-cchr-pj29).
+- `safe_strcpy(dst, field, n)` bounds only the copy: `field` converts to
+  `string_view` by strlen first (softimage comment, dpx dates).
 
 
 ## F. Format-specific patterns worth re-checking everywhere

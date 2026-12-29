@@ -366,6 +366,24 @@ Full command line was:
 oiiotool ERROR: read : "src/bad-auxtype.rla": Illegal auxiliary channel type: 3
 Full command line was:
 > oiiotool --info src/bad-auxtype.rla
+Reading src/unterminated-strings.rla
+src/unterminated-strings.rla :    8 x    8, 1 channel, uint8 rla
+    2 subimages: 8x8 [u8], 8x8 [u8]
+ subimage  0:    8 x    8, 1 channel, uint8 rla
+    SHA-1: CE332FD2CCAECF316970B3C1AF6BADB409257222
+    channel list: Y
+    compression: "rle"
+    oiio:BitsPerSample: 8
+    oiio:ColorSpace: "lin_rec709_scene"
+ subimage  1:    8 x    8, 1 channel, uint8 rla
+    SHA-1: CE332FD2CCAECF316970B3C1AF6BADB409257222
+    channel list: Y
+    compression: "rle"
+    PixelAspectRatio: 2
+    oiio:BitsPerSample: 8
+    oiio:ColorSpace: "lin_rec709_scene"
+    rla:AuxData: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    rla:ColorChannel: "5CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
 mixed.rla            :    8 x    8, 5 channel, uint8/uint8/uint8/uint16/float rla
     SHA-1: 8174389E48EA065D36EC86CA6C1A3E00868D290C
 mixedaux.rla         :    8 x    8, 6 channel, uint8/uint8/uint8/uint16/float/float rla

@@ -57,7 +57,8 @@ Check IDs (C1-C10) are defined in SKILL.md. "OK" = already satisfied.
   8-bit data (#5513).
 - rla: corrupt RLE; `NextOffset` must advance; offset table indexed unchecked
   (field-rendered images halve height but not table); channel type 3 (gap
-  in the CT_ enum) passed the range check and hit an assert (B6).
+  in the CT_ enum) passed the range check and hit an assert (B6); unterminated
+  header strings (E4).
 - iff: C2 open-time guard ahead of bespoke readimg check; heavily hardened.
   readimg offset/index math was still 32-bit after the dim caps rose to
   65536^2; promoted the flip-pass and tile indices to size_t (#5593). Raising

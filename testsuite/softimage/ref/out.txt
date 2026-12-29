@@ -67,6 +67,12 @@ src/scanline-read-fail.pic :    1 x   16, 4 channel, uint16 softimage
     ImageDescription: ""
     softimage:compression: "none"
 iinfo ERROR: "src/scanline-read-fail.pic" : Failed to read channel packet type 0 from "src/scanline-read-fail.pic"
+src/unterminated-comment.pic :    2 x    1, 2 channel, uint16 softimage
+    SHA-1: 52D6B72AAD7084E2ECF1550D500A66C42F408ED1
+    channel list: R, G
+    BitsPerSample: 16
+    ImageDescription: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+    softimage:compression: "none,none"
 mixed-bitdepth.exr   :    2 x    1, 2 channel, half openexr
     Stats Min: 0.066956 0.333252 (float)
     Stats Max: 0.200317 0.399902 (float)

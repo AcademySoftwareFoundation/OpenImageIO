@@ -40,6 +40,8 @@ command += oiiotool("--info -v --hash src/field-rendered.rla", failureok = True)
 # Channel types that are in range but not one of the defined values.
 command += oiiotool("--info src/bad-colortype.rla", failureok = True)
 command += oiiotool("--info src/bad-auxtype.rla", failureok = True)
+# Header text fields that fill their full width with no NUL terminator.
+command += oiiotool("--info -a -v --hash src/unterminated-strings.rla", failureok = True)
 
 # Mixed per-channel formats: the writer's grouping of channels into color,
 # matte, and aux used to index past the end of channelformats.

@@ -230,8 +230,10 @@ SoftimageInput::open(const std::string& name, ImageSpec& spec)
     m_spec.attribute("softimage:compression", Strutil::join(encodings, ","));
 
     if (m_pic_header.comment[0] != 0) {
-        char comment[80];
-        Strutil::safe_strcpy(comment, m_pic_header.comment, 80);
+        // The comment field is fixed width and need not be NUL-terminated
+        string_view comment
+            = Strutil::safe_string_view(m_pic_header.comment,
+                                        sizeof(m_pic_header.comment));
         m_spec.attribute("ImageDescription", comment);
     }
 
