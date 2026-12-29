@@ -6,10 +6,10 @@
 # TIFF by hand!
 ######################################################################
 
-set_cache (TIFF_BUILD_VERSION 4.7.1 "TIFF version for local builds")
+set_cache (TIFF_BUILD_VERSION 4.7.2 "TIFF version for local builds")
 set (TIFF_GIT_REPOSITORY "https://gitlab.com/libtiff/libtiff.git")
 set_cache (TIFF_GIT_TAG "v${TIFF_BUILD_VERSION}" "Git branch or tag")
-set_cache (TIFF_GIT_COMMIT "5fe20d0e9aba49a6a350ed533459d1505203838f"
+set_cache (TIFF_GIT_COMMIT "d01a94be176f5f6a87f7ee1c0b32e65416aa2b4d"
            "commit hash to verify tag against")
 set_cache (TIFF_BUILD_SHARED_LIBS  ${LOCAL_BUILD_SHARED_LIBS_DEFAULT}
            "Should a local TIFF build, if necessary, build shared libraries" ADVANCED)
