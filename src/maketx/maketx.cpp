@@ -42,7 +42,6 @@ static bool runstats = false;
 static int nthreads  = 0;  // default: use #cores threads if available
 
 // Conversion modes.  If none are true, we just make an ordinary texture.
-static bool mipmapmode     = false;
 static bool shadowmode     = false;
 static bool envlatlmode    = false;
 static bool envcubemode    = false;
@@ -383,8 +382,6 @@ getargs(int argc, char* argv[], ImageSpec& configspec)
             << "\t--shadow --envlatl --envcube --lightprobe\n";
         exit(EXIT_FAILURE);
     }
-    if (optionsum == 0)
-        mipmapmode = true;
 
     if (prman && oiio) {
         std::cerr
