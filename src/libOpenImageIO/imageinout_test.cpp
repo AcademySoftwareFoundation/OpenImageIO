@@ -1180,6 +1180,131 @@ test_read_other_miplevel()
 
 
 
+// Build an in-memory RGB PSD with a constant-color composite and one RLE layer
+// of a different width. Each RLE row starts with a PackBits no-op (0x80). The
+// layer's sample values are x + 1, plus 1000 per channel.
+static std::vector<unsigned char>
+make_psd_rle_layer(uint32_t canvas_width, uint32_t layer_width, uint32_t depth)
+{
+    using Bytes = std::vector<unsigned char>;
+    auto put    = [](Bytes& b, uint32_t x, int nbytes) {
+        for (int i = nbytes - 1; i >= 0; --i)
+            b.push_back((unsigned char)(x >> (8 * i)));
+    };
+    auto puts = [](Bytes& b, string_view s) {
+        b.insert(b.end(), s.begin(), s.end());
+    };
+    auto append = [](Bytes& b, const Bytes& x) {
+        b.insert(b.end(), x.begin(), x.end());
+    };
+    auto put_sample = [&](Bytes& b, uint32_t v) {
+        if (depth == 32)
+            put(b, bitcast<uint32_t, float>(float(v)), 4);
+        else
+            put(b, v, 2);
+    };
+
+    Bytes record, chandata;
+    for (uint32_t v : { 0u, 0u, 1u, layer_width })  // top, left, bottom, right
+        put(record, v, 4);
+    put(record, 3, 2);
+    for (uint32_t c = 0; c < 3; ++c) {
+        Bytes row = { 0x80 };
+        for (uint32_t x = 0; x < layer_width; ++x) {
+            row.push_back((unsigned char)(depth / 8 - 1));  // literal run
+            put_sample(row, 1000 * c + x + 1);
+        }
+        put(chandata, 1, 2);  // RLE
+        put(chandata, uint32_t(row.size()), 2);
+        append(chandata, row);
+        put(record, c, 2);
+        put(record, uint32_t(row.size()) + 4, 4);
+    }
+    puts(record, "8BIMnorm");
+    put(record, 0xff000000, 4);  // opacity, clipping, flags, filler
+    put(record, 12, 4);          // extra data length
+    put(record, 0, 4);           // no mask
+    put(record, 0, 4);           // no blending ranges
+    put(record, 0, 4);           // empty name, padded
+
+    Bytes layerinfo;
+    put(layerinfo, 1, 2);  // layer count
+    append(layerinfo, record);
+    append(layerinfo, chandata);
+    if (layerinfo.size() & 1)
+        layerinfo.push_back(0);
+
+    Bytes file;
+    puts(file, "8BPS");
+    put(file, 1, 2);
+    put(file, 0, 4);  // reserved
+    put(file, 0, 2);
+    put(file, 3, 2);  // channels
+    put(file, 1, 4);  // height
+    put(file, canvas_width, 4);
+    put(file, depth, 2);
+    put(file, 3, 2);  // RGB
+    put(file, 0, 4);  // no color mode data
+    put(file, 0, 4);  // no image resources
+    put(file, uint32_t(layerinfo.size()) + 8, 4);
+    put(file, uint32_t(layerinfo.size()), 4);
+    append(file, layerinfo);
+    put(file, 0, 4);  // no global mask
+    put(file, 0, 2);  // raw composite
+    for (uint32_t i = 0; i < 3 * canvas_width; ++i)
+        put_sample(file, 1);
+    return file;
+}
+
+
+
+// read_native_scanline of a PSD layer must use that layer's width, even if
+// the ImageInput is positioned on a subimage with a different width.
+static void
+test_psd_read_other_subimage()
+{
+    if (!is_imageio_format_name("psd")
+        || (onlyformat.size() && onlyformat != "psd"))
+        return;
+    std::cout << "Testing PSD scanline reads of a non-current subimage\n";
+    const std::pair<uint32_t, uint32_t> widths[] = { { 1000, 10 },
+                                                     { 10, 1000 } };
+    for (uint32_t depth : { 16, 32 }) {
+        for (auto [canvas_width, layer_width] : widths) {
+            auto file = make_psd_rle_layer(canvas_width, layer_width, depth);
+            Filesystem::IOMemReader inproxy(file);
+            auto in = ImageInput::open("mem.psd", nullptr, &inproxy);
+            OIIO_CHECK_ASSERT(in);
+            if (!in) {
+                std::cout << "Error was: " << OIIO::geterror() << "\n";
+                continue;
+            }
+            ImageSpec spec = in->spec(1, 0);
+            OIIO_CHECK_EQUAL(spec.width, int(layer_width));
+            OIIO_CHECK_EQUAL(spec.nchannels, 3);
+            std::vector<unsigned char> buf(spec.scanline_bytes(true));
+            OIIO_CHECK_ASSERT(in->seek_subimage(0, 0));
+            bool ok = in->read_native_scanline(1, 0, 0, 0, buf.data());
+            OIIO_CHECK_ASSERT(ok);
+            if (!ok) {
+                std::cout << "Error was: " << in->geterror() << "\n";
+                continue;
+            }
+            bool match = true;
+            for (uint32_t i = 0; i < layer_width * 3; ++i) {
+                uint32_t expected = 1000 * (i % 3) + i / 3 + 1;
+                if (depth == 32)
+                    match &= ((const float*)buf.data())[i] == float(expected);
+                else
+                    match &= ((const uint16_t*)buf.data())[i] == expected;
+            }
+            OIIO_CHECK_ASSERT(match);
+        }
+    }
+}
+
+
+
 // The raw reader has no writer counterpart, so test_all_formats can't
 // round-trip it through memory. Build a minimal uncompressed CFA DNG (the
 // same layout as testsuite/raw/src/make_malformed_dng.py writes) and check
@@ -1441,6 +1566,7 @@ main(int argc, char* argv[])
     test_span_nonzero_origin();
     test_tiff_unassoc_reads();
     test_read_other_miplevel();
+    test_psd_read_other_subimage();
     test_raw_ioproxy();
     test_open_config_ioproxy();
     test_read_near_int_limit();

@@ -434,7 +434,8 @@ overruns a buffer sized for the requested one.
 - Fix: lock, seek, then use `m_spec`; or use `spec_dimensions()`.
 - Seen: base `ImageInput::read_native_scanlines` loop (every reader without
   its own override: dds, ico, ...); classic openexr all-channel wrapper
-  (`m_spec.nchannels`).
+  (`m_spec.nchannels`); psd RLE byte swap, in a helper (`decompress_packbits`)
+  called from a `read_native_scanline` that does not seek.
 
 ### D7. Shared or overlapping sub-blocks re-decoded per reference
 A table of entries each holding (offset, size) lets many entries point at the

@@ -40,7 +40,9 @@ Check IDs (C1-C10) are defined in SKILL.md. "OK" = already satisfied.
   length underflows; assert on layer-info length aborted debug builds;
   layer missing a required channel id gave a null ChannelInfo (#5594);
   >4-channel multichannel composite read past the 4-float background color
-  in alpha conversion, and unassociate overflowed integer types.
+  in alpha conversion, and unassociate overflowed integer types;
+  `read_native_scanline` does not seek, so helpers must not use `m_spec`
+  (RLE byte swap did); PackBits 0x80 no-op was decoded as a repeat run.
 - dpx: C2; 10-bit filled 1-channel swap overran a group of 3; UserData short
   read published uninitialized tail; large origin overflow in generic read
   paths (origin must be set before `check_open`). Out-of-range
