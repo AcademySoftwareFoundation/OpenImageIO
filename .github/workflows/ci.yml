@@ -383,9 +383,9 @@ jobs:
                             CLANG_FORMAT_EXE=clang-format-22
                             EXTRA_DEP_PACKAGES="clang-format-22"
 
-          - desc: latest releases gcc15 C++23 py3.12 avx2 exr3.5 ocio2.6
+          - desc: latest releases gcc15 C++23 py3.14 avx2 exr3.5 ocio2.6
             nametag: linux-latest-releases
-            runner: ubuntu-24.04
+            runner: ubuntu-26.04
             # cc_compiler: gcc-13
             # cxx_compiler: g++-13
             cxx_std: 23
@@ -394,10 +394,11 @@ jobs:
             opencolorio_ver: v2.6.0
             openexr_ver: v3.5.3
             pybind11_ver: v3.1.0
-            python_ver: "3.12"
+            python_ver: "3.14"
             oiio_python_bindings_backend: both
+            # Ubuntu 26.04 packages a libjxl with debug asserts that abort
+            build_local_deps: JXL
             simd: avx2,f16c
-            gcc_action_ver: 15
             setenvs: export OIIO_CC=gcc-15 OIIO_CXX=g++-15
                             LIBJPEGTURBO_VERSION=3.2.0
                             LIBPNG_VERSION=v1.6.59
@@ -414,7 +415,46 @@ jobs:
                             libuhdr_GIT_COMMIT=e5f5a022fe96fc4dc2ee35c19f733a50df807abe
                             libuhdr_CMAKE_C_COMPILER=gcc
                             libuhdr_CMAKE_CXX_COMPILER=g++
-                            OPENCOLORIO_CXX=c++
+                            OPENCOLORIO_CXX=g++
+                            nanobind_GIT_TAG=v3.1.0
+                            nanobind_GIT_COMMIT=68480a9e6883bb1bf65e1925423321e2a89d07f9
+            # Ensure we are testing all the deps we think we are. We would
+            # like this test to have minimal missing dependencies.
+            required_deps: all
+            optional_deps: 'CUDAToolkit;DCMTK;Nuke;OpenCV;OpenGL;openjph;OpenVDB;R3DSDK'
+          - desc: latest releases clang23 C++23 py3.14 avx2 exr3.5 ocio2.6
+            nametag: linux-latest-releases-clang
+            runner: ubuntu-26.04
+            cc_compiler: clang-23
+            cxx_compiler: clang++-23
+            cxx_std: 23
+            fmt_ver: 12.2.1
+            fmt_commit: 208219daff58f2a7438f6931cc2ddc358acf33ef
+            opencolorio_ver: v2.6.0
+            openexr_ver: v3.5.5
+            pybind11_ver: v3.1.0
+            python_ver: "3.14"
+            oiio_python_bindings_backend: both
+            # Ubuntu 26.04 packages a libjxl with debug asserts that abort
+            build_local_deps: JXL
+            simd: avx2,f16c
+            setenvs: export LLVM_APT_VERSION=23
+                            LIBJPEGTURBO_VERSION=3.2.2
+                            LIBPNG_VERSION=v1.6.59
+                            LIBRAW_VERSION=0.22.3
+                            LIBTIFF_VERSION=v4.7.2
+                            OPENJPEG_VERSION=v2.5.4
+                            OPENJPH_VERSION=0.33.0
+                            PTEX_VERSION=v2.5.4
+                            PUGIXML_VERSION=v1.16
+                            WEBP_VERSION=v1.6.0
+                            FREETYPE_VERSION=VER-2-15-0
+                            USE_OPENVDB=0
+                            libuhdr_GIT_TAG=v2.0.2
+                            libuhdr_GIT_COMMIT=e5f5a022fe96fc4dc2ee35c19f733a50df807abe
+                            libuhdr_CMAKE_C_COMPILER=gcc
+                            libuhdr_CMAKE_CXX_COMPILER=g++
+                            OPENCOLORIO_CXX=g++
                             nanobind_GIT_TAG=v3.1.0
                             nanobind_GIT_COMMIT=68480a9e6883bb1bf65e1925423321e2a89d07f9
             # Ensure we are testing all the deps we think we are. We would
@@ -455,7 +495,7 @@ jobs:
                             libuhdr_DEPENDENCY_BUILD_ALLOW_UNVERIFIED_TAGS=ON
                             libuhdr_CMAKE_C_COMPILER=gcc
                             libuhdr_CMAKE_CXX_COMPILER=g++
-                            OPENCOLORIO_CXX=c++
+                            OPENCOLORIO_CXX=g++
                             nanobind_GIT_TAG=master
                             nanobind_DEPENDENCY_BUILD_ALLOW_UNVERIFIED_TAGS=ON
             # Ensure we are testing all the deps we think we are. We would
@@ -496,9 +536,9 @@ jobs:
             setenvs: export USE_OPENVDB=0
                             openjph_CMAKE_C_COMPILER=gcc
                             openjph_CMAKE_CXX_COMPILER=g++
-          - desc: Linux ARM latest releases gcc14 C++20 py3.12 exr3.5 ocio2.6
+          - desc: Linux ARM latest releases gcc14 C++20 py3.14 exr3.5 ocio2.6
             nametag: linux-arm-latest-releases
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-26.04-arm
             cc_compiler: gcc-14
             cxx_compiler: g++-14
             cxx_std: 20
@@ -507,8 +547,10 @@ jobs:
             opencolorio_ver: v2.6.0
             openexr_ver: v3.5.3
             pybind11_ver: v3.1.0
-            python_ver: "3.12"
+            python_ver: "3.14"
             oiio_python_bindings_backend: both
+            # Ubuntu 26.04 packages a libjxl with debug asserts that abort
+            build_local_deps: JXL
             setenvs: export LIBJPEGTURBO_VERSION=3.2.0
                             LIBPNG_VERSION=v1.6.59
                             LIBRAW_VERSION=0.22.2
@@ -526,19 +568,21 @@ jobs:
                             libuhdr_GIT_COMMIT=e5f5a022fe96fc4dc2ee35c19f733a50df807abe
                             libuhdr_CMAKE_C_COMPILER=gcc
                             libuhdr_CMAKE_CXX_COMPILER=g++
-          - desc: Linux ARM latest releases clang18 C++20 py3.12 exr3.5 ocio2.6
+          - desc: Linux ARM latest releases clang22 C++20 py3.14 exr3.5 ocio2.6
             nametag: linux-arm-latest-releases-clang
-            runner: ubuntu-24.04-arm
-            cc_compiler: clang-18
-            cxx_compiler: clang++-18
+            runner: ubuntu-26.04-arm
+            cc_compiler: clang-22
+            cxx_compiler: clang++-22
             cxx_std: 20
             fmt_ver: 12.2.0
             fmt_commit: 1be298e1bd68957e4cd352e1f676f00e07dcfb57
             opencolorio_ver: v2.6.0
             openexr_ver: v3.5.3
             pybind11_ver: v3.1.0
-            python_ver: "3.12"
+            python_ver: "3.14"
             oiio_python_bindings_backend: both
+            # Ubuntu 26.04 packages a libjxl with debug asserts that abort
+            build_local_deps: JXL
             setenvs: export LIBJPEGTURBO_VERSION=3.2.0
                             LIBPNG_VERSION=v1.6.59
                             LIBRAW_VERSION=0.22.2
