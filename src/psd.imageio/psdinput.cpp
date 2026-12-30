@@ -2529,7 +2529,7 @@ PSDInput::decompress_packbits(const char* src, char* dst,
         src++;
         src_remaining--;
 
-        if (header == 128)
+        if (header == -128)  // no-op
             continue;
         else if (header >= 0) {
             // (1 + n) literal bytes
@@ -2566,8 +2566,14 @@ PSDInput::decompress_packbits(const char* src, char* dst,
 
     if (!bigendian()) {
         switch (m_header.depth) {
-        case 16: swap_endian((uint16_t*)dst_start, m_spec.width); break;
-        case 32: swap_endian((uint32_t*)dst_start, m_spec.width); break;
+        case 16:
+            swap_endian((uint16_t*)dst_start,
+                        unpacked_length / sizeof(uint16_t));
+            break;
+        case 32:
+            swap_endian((uint32_t*)dst_start,
+                        unpacked_length / sizeof(uint32_t));
+            break;
         }
     }
 
