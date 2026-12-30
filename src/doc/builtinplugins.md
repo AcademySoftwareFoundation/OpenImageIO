@@ -3287,6 +3287,9 @@ open standard for lossy-compressed images for use on the web.
    * - ``oiio:LoopCount``
      - int
      - Number of times the animation should be played (0-65535, 0 stands for infinity).
+   * - ``oiio:subimages``
+     - int
+     - The number of subimages (animation frames), if more than one.
    * - ``webp:LoopCount``
      - int
      - Deprecated synonym for ``oiio:LoopCount``.
@@ -3370,6 +3373,8 @@ WebP input and output both support the "custom I/O" feature via the special
 
 - WebP only supports 3-channel (RGB) or 4-channel (RGBA) images and must
   be 8-bit unsigned integer pixel values (uint8).
+- Animated WebP files are read as one subimage per frame, each the full size
+  of the canvas. Writing animated files is not supported.
 
 (sec-bundledplugins-zfile)=
 

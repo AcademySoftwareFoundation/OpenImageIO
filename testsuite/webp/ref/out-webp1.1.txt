@@ -76,3 +76,42 @@ Full command line was:
     Stats FiniteCount: 64 64 64 64 
     Constant: No
     Monochrome: No
+Reading src/anim-bad-first-frame.webp
+oiiotool ERROR: -info : SHA-1: Couldn't decode subimage 0
+Full command line was:
+> oiiotool --info -v -a --no-metamatch DateTime|Software|OriginatingProgram|ImageHistory --hash src/anim-bad-first-frame.webp
+src/anim-bad-first-frame.webp : 13601 x 8200, 4 channel, uint8 webp
+    channel list: R, G, B, A
+    oiio:ColorSpace: "srgb_rec709_scene"
+    oiio:Movie: 1
+src/anim-opaque-second-frame.webp :    8 x    8, 4 channel, uint8 webp
+    2 subimages: 8x8 [u8,u8,u8,u8]
+ subimage  0:    8 x    8, 4 channel, uint8 webp
+    channel list: R, G, B, A
+    oiio:ColorSpace: "srgb_rec709_scene"
+    oiio:Movie: 1
+    oiio:subimages: 2
+    Stats Min: 88 44 23 128 (of 255)
+    Stats Max: 88 44 23 128 (of 255)
+    Stats Avg: 88.00 44.00 23.00 128.00 (of 255)
+    Stats StdDev: 0.00 0.00 0.00 0.00 (of 255)
+    Stats NanCount: 0 0 0 0 
+    Stats InfCount: 0 0 0 0 
+    Stats FiniteCount: 64 64 64 64 
+    Constant: Yes
+    Constant Color: 88.00 44.00 23.00 128.00 (of 255)
+    Monochrome: No
+ subimage  1:    8 x    8, 4 channel, uint8 webp
+    channel list: R, G, B, A
+    oiio:ColorSpace: "srgb_rec709_scene"
+    oiio:Movie: 1
+    oiio:subimages: 2
+    Stats Min: 0 44 0 128 (of 255)
+    Stats Max: 88 255 23 255 (of 255)
+    Stats Avg: 66.00 96.75 17.25 159.75 (of 255)
+    Stats StdDev: 38.11 91.37 9.96 54.99 (of 255)
+    Stats NanCount: 0 0 0 0 
+    Stats InfCount: 0 0 0 0 
+    Stats FiniteCount: 64 64 64 64 
+    Constant: No
+    Monochrome: No

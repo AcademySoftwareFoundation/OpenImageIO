@@ -44,7 +44,8 @@ public:
     const char* format_name() const override { return "webp"; }
     int supports(string_view feature) const override
     {
-        return feature == "exif" || feature == "ioproxy";
+        return feature == "exif" || feature == "ioproxy"
+               || feature == "multiimage";
     }
     bool valid_file(Filesystem::IOProxy* ioproxy) const override;
     bool open(const std::string& name, ImageSpec& spec) override;
@@ -65,7 +66,7 @@ private:
     uint32_t m_demux_flags   = 0;
     int m_frame_count        = 1;
     WebPDemuxer* m_demux     = nullptr;
-    WebPIterator m_iter;
+    WebPIterator m_iter {};
     int m_subimage      = -1;                // Subimage we're pointed to
     int m_subimage_read = -1;                // Subimage stored in decoded_image
     bool m_keep_unassociated_alpha = false;  // Do not convert unassociated alpha
@@ -80,7 +81,11 @@ private:
     // success and adjust m_subimage, false for failure.
     bool iter_to_subimage(int subimage)
     {
-        if (WebPDemuxGetFrame(m_demux, subimage + 1, &m_iter)) {
+        // WebPDemuxGetFrame clears the iterator on failure, so don't let it
+        // touch m_iter until we know the frame exists.
+        WebPIterator iter;
+        if (WebPDemuxGetFrame(m_demux, subimage + 1, &iter)) {
+            m_iter     = iter;
             m_subimage = subimage;
             return true;
         }
@@ -203,6 +208,8 @@ WebpInput::open(const std::string& name, ImageSpec& spec,
     } else {
         m_frame_count = 1;
     }
+    if (m_frame_count > 1)
+        m_spec.attribute("oiio:subimages", m_frame_count);
 
     WebPChunkIterator chunk_iter;
     if (m_demux_flags & EXIF_FLAG
@@ -300,46 +307,23 @@ WebpInput::seek_subimage(int subimage, int miplevel)
 bool
 WebpInput::read_subimage(int subimage, bool read)
 {
-    // Already pointed to the right place? Done.
-    if (m_subimage == subimage && (!read || m_subimage_read == subimage))
+    // Seek first, so that asking for a nonexistent subimage doesn't cost any
+    // decoding.
+    if (m_subimage != subimage && !iter_to_subimage(subimage))
+        return false;
+    if (!read || m_subimage_read == subimage)
         return true;
 
-    // If we're not reading, just do the seek and we're done
-    if (!read)
-        return iter_to_subimage(subimage);
-
-    // If we're pointing to (and have read) the immediately previous frame,
-    // catch up.
-    if (m_subimage == subimage - 1 && m_subimage_read == subimage - 1) {
-        if (!iter_to_subimage(subimage))
+    // Each frame is drawn on top of the previous ones. Going forward, decode
+    // only the frames after the one the canvas holds. Going backward, start
+    // over from the first frame.
+    if (m_subimage_read > subimage)
+        m_subimage_read = -1;
+    while (m_subimage_read < subimage) {
+        if (!iter_to_subimage(m_subimage_read + 1) || !read_current_subimage())
             return false;
     }
-
-    // If we're pointing to the right subimage, read it if we need to, and
-    // we're done.
-    if (m_subimage == subimage && read_current_subimage())
-        return true;
-
-    // All other cases: backtrack to the beginning and read up to where
-    // we need to be.
-    m_subimage      = -1;
-    m_subimage_read = -1;
-    while (m_subimage < subimage) {
-        if (iter_to_subimage(m_subimage + 1) && read_current_subimage())
-            m_subimage_read = m_subimage;
-        else
-            return false;
-    }
-
     return true;
-
-    // FIXME: this covers the common cases efficiently: sequential or random
-    // access for reading just subimage metadata, and sequential access to
-    // subimages for reading pixels. Random access to subimages requiring
-    // pixel reads incurs lots of backtracking. It would be straightforward
-    // to add the case where we randomly seek forward (just keep reading
-    // until we catch up), but we can leave that until it becomes apparent
-    // that this is an important performance case.
 }
 
 
@@ -356,6 +340,18 @@ WebpInput::read_current_subimage()
 
     if (m_subimage_read != m_subimage - 1)
         return false;  // fail -- last read is not merely one frame behind
+
+    // On failure the canvas may be partially overwritten, so forget it.
+    auto decode_failed = [&]() {
+        errorfmt("Couldn't decode subimage {}", m_subimage);
+        m_subimage_read = -1;
+        return false;
+    };
+
+    // Only this frame's rectangle is touched: the rest of the canvas is
+    // already premultiplied.
+    const ROI frame_roi(m_iter.x_offset, m_iter.x_offset + m_iter.width,
+                        m_iter.y_offset, m_iter.y_offset + m_iter.height);
 
     uint8_t* okptr = nullptr;
     if (m_subimage == 0 || !m_iter.has_alpha) {
@@ -378,6 +374,8 @@ WebpInput::read_current_subimage()
                                        m_decoded_image.get() + offset,
                                        m_spec.image_bytes() - offset,
                                        m_spec.scanline_bytes());
+            if (!okptr)
+                return decode_failed();
 
             // WebP is unassociated alpha and sRGB.
             // Convert to the OIIO-native associated form if required.
@@ -385,7 +383,7 @@ WebpInput::read_current_subimage()
                 ImageBuf fullbuf(
                     m_spec, span<std::byte>((std::byte*)m_decoded_image.get(),
                                             m_spec.image_bytes()));
-                ImageBufAlgo::premult(fullbuf, fullbuf);
+                ImageBufAlgo::premult(fullbuf, fullbuf, frame_roi);
             }
         }
     } else {
@@ -403,20 +401,19 @@ WebpInput::read_current_subimage()
                                    (uint8_t*)fragbuf.localpixels(),
                                    fragspec.image_bytes(),
                                    fragspec.scanline_bytes());
-
+        if (!okptr)
+            return decode_failed();
 
         // WebP is unassociated alpha and sRGB.
         // Convert to the OIIO-native associated form if required.
         if (!m_keep_unassociated_alpha) {
             ImageBufAlgo::premult(fragbuf, fragbuf);
-            ImageBufAlgo::over(fullbuf, fragbuf, fullbuf);
+            ImageBufAlgo::over(fullbuf, fragbuf, fullbuf, frame_roi);
         }
     }
 
-    if (!okptr) {
-        errorfmt("Couldn't decode subimage {}", m_subimage);
-        return false;
-    }
+    if (!okptr)
+        return decode_failed();
 
     m_subimage_read = m_subimage;
     return true;
