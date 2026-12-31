@@ -12,6 +12,7 @@ the project.
 * Alejandro Conty
 * Alejandro Aguirre
 * Aleksandr Motsjonov
+* Aleksi Sapon
 * Alex Fuller
 * Alex Guirre
 * Alex Hughes
@@ -182,6 +183,7 @@ the project.
 * Michel Lerenard
 * Michel Normand
 * Mikael Sundell
+* Mike Kruskal
 * Mike Root
 * Morteza Ramezanali
 * Nandan Dubey
@@ -245,6 +247,8 @@ the project.
 * SRHMorris
 * Stefan Bruens
 * Stefan Stavrev
+* Stephanie / stevwya77
+* Suleyman Poyraz
 * Thiago Ize
 * Thomas Dinges
 * Thomas Klausner

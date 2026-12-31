@@ -1,3 +1,28 @@
+Release 3.1.21.0 (Jan 1, 2027) -- compared to 3.1.20.0
+---------------------------------------------------------
+  - *ImageBuf*: `get_pixels()` with an `UNKNOWN` format is now an error instead of writing past the end of the buffer. The Python binding raises `ValueError` in this case. [#5728](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5728) (by @stevwya77 / Stephanie)
+  - *IC*: A tile whose read failed no longer returns uninitialized pixels, or reports success if it is accessed again. [#5764](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5764) (by @lgritz / Larry Gritz)
+  - *IC*: Handle textures that mix tiled and untiled MIP levels, which could overflow a tile buffer. [#5741](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5741) (by @lgritz / Larry Gritz)
+  - *TS*: `texture3d()` read past the end of the tile for files with more than `max_tile_channels` channels. [#5744](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5744) (by @lgritz / Larry Gritz)
+  - *dpx*: Ignore an out-of-range original size in the header (or fail, if `imageinput:strict` is set) rather than using it for the display window. [#5735](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5735) (by @lgritz / Larry Gritz)
+  - *iptc*: Fix quadratic time and memory use when a file has many records of a repeatable IPTC tag. JPEG files with IPTC split over several APP13 segments now have it decoded all together. [#5736](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5736) (by @lgritz / Larry Gritz)
+  - *jpeg2000*: Reject corrupt files that are too small for the number of tiles they declare. [#5709](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5709) (by @lgritz / Larry Gritz)
+  - *jpegxl*: `open()` now reads only the header, and pixels are decoded at the first pixel read, so header-only queries are much cheaper. Corrupt pixel data is therefore reported when reading pixels rather than at open. Also bound the working memory used by libjxl, based on `limits:imagesize_MB`. [#5712](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5712) (by @lgritz / Larry Gritz)
+  - *psd*: Fix out-of-bounds read of the background color for composites with more than 4 channels, and clamp out-of-range values when unassociating alpha. [#5723](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5723) (by @lgritz / Larry Gritz)
+  - *raw*: Make the spec match the size and channel count of the image LibRaw produces (affects half-size, monochrome, and four-color sensor images), and report an error if they disagree instead of reading past the end of the buffer. [#5739](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5739) (by @Zaryob / Suleyman Poyraz)
+  - *raw*: Fix undefined behavior from a mismatched LibRaw Exif callback signature, which tripped sanitizers. [#5743](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5743) (by @mkruskal-google / Mike Kruskal)
+  - *rla*: Reject files with invalid channel type 3 instead of asserting. [#5722](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5722) (by @lgritz / Larry Gritz)
+  - *tiff*: Preserve `Exif:LensSpecification` on write. Multi-value float TIFF and Exif tags were passed to libtiff as the wrong type. [#5727](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5727) (by @Maxi741cv / Mixie)
+  - *tiff*: Fix buffer over-read when writing IPTC data with libtiff 4.1. [#5737](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5737) (by @lgritz / Larry Gritz)
+  - *tiff*: Honor `threads(1)` by not reading strips in parallel. [#5740](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5740) (by @Zaryob / Suleyman Poyraz)
+  - *webp*: Clear the canvas when the first frame of an animation covers only part of it, rather than returning uninitialized pixels. [#5758](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5758) (by @lgritz / Larry Gritz)
+  - *build*: Fix `remove_prefixes_from_variable` breaking on CMake lists. [#5717](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5717) (by @DDoS / Aleksi Sapon)
+  - *ci*: Update the dependency versions tested by CI, and document the latest tested versions in INSTALL.md. [#5785](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5785) (by @lgritz / Larry Gritz)
+  - *ci*: Avoid Homebrew updates and installs on Mac Intel, which now build from source and time out. [#5751](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5751) [#5759](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5759) (by @lgritz / Larry Gritz)
+  - *ci*: Build ABI-check jobs with `-Og` to reduce abi-dumper false positives. [#5755](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5755) [#5768](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5768) (by @lgritz / Larry Gritz)
+  - *test*: Make timer_test measure its sleeps instead of assuming they are exact. [#5738](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5738) (by @Len3d / Elvic Liang)
+
+
 Release 3.1.20.0 (Dec 1, 2026) -- compared to 3.1.19.0
 ---------------------------------------------------------
   - *ImageInput*: Reading a deep image through the flat pixel API (`read_scanline(s)`, `read_tile(s)`, `read_image`) is now an error instead of overrunning the caller's buffer. ImageCache tile reads of deep files fail cleanly, and iconvert always converts deep inputs via the deep API. [#5676](https://github.com/AcademySoftwareFoundation/OpenImageIO/pull/5676) (by @lgritz / Larry Gritz)
