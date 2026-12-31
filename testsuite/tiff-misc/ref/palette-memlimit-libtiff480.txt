@@ -1,0 +1,1 @@
+src/palette-colormap-memlimit.tif :    4 x    4, 1 channel, uint16 tiff

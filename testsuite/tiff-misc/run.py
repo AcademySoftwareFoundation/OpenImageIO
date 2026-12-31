@@ -114,7 +114,8 @@ if (major, minor) >= (4, 2):
 
 # If libtiff's copy of the ColorMap exceeds the memory limit, it gives null
 # pointers, which the reader dereferenced. Older libtiff has no cumulative
-# limit, so reads this file successfully.
+# limit, so reads this file successfully. After 4.7.2, libtiff treats the
+# ColorMap as missing and the image as grayscale (the -libtiff480 ref).
 if (major, minor) >= (4, 7):
     redirect_push("palette-memlimit.txt")
     redirect = " >> palette-memlimit.txt 2>&1 "
