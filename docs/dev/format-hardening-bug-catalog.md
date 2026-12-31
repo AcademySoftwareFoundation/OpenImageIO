@@ -400,6 +400,9 @@ mismatching the decoder. Then `seek_subimage()`'s "already there" early-out lies
   sentinel. Also check subimage-to-item-id style lookups for off-by-one.
 - Seen: tiff, then dds, dpx, fits, gif, heif (id lookup off by one), ico,
   openexr, ptex (adopted face res before checking mip level), rla.
+- Library variant: `WebPDemuxGetFrame` clears the caller's iterator on
+  failure, so probing one past the last frame wiped the live one. Seek into a
+  temporary and commit it on success. Seen: webp (hidden by a decode retry).
 - Note: reopening an ImageInput after a SUCCESSFUL close() is not a supported
   contract; don't report that as a defect. Only argue per-file state reset on
   its own merits.
@@ -487,6 +490,17 @@ wrong path with that level's buffer size and stride.
   orders, read through ImageCache/testtex.
 - Seen: ImageCache `untiled`/`autotiled` (GHSA-68mp-2mf7-656h): whole level
   read into one tile's buffer.
+
+### D11. Whole-canvas work per small or failed frame
+A tiny frame on a huge declared canvas costs a full-canvas pass (premult,
+composite) per frame, and again per retry, even when the frame didn't decode.
+A 144-byte file can then take a minute. Re-running an in-place premult over
+the whole canvas also corrupts pixels left by earlier frames.
+- Find: `ImageBufAlgo` calls or full-canvas loops in per-frame decode with no
+  ROI; decode status checked only after post-processing; decode retries.
+- Fix: check the decode result first, limit the work to the frame's
+  rectangle, and don't retry a deterministic failure.
+- Seen: webp (fuzz timeout).
 
 
 ## E. Alignment and pointer formation

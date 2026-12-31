@@ -131,6 +131,8 @@ OIIO validates geometry, checks returns, bounds its own buffers.
   bomb reachable (libwebp caps canvas, demux cross-validates). Canvas
   cleared before a frame 0 smaller than the canvas (A12; was uninitialized
   heap). Compositing of later frames is still approximate (deferral log).
+  Fuzz timeout: full-canvas premult per frame, even on failed decode, then
+  retried (D11); failed frame seek wiped the live iterator (D3).
 - heif: had NO check_open; C2 N/A (libheif has its own limits); `irot` +
   `oiio:reorient=0` transposed dims => OOB read; subimage-to-item-id off by
   one.

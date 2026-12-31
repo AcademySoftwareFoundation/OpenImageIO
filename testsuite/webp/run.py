@@ -50,3 +50,21 @@ command += info_command ("src/bomb-16383.webp", failureok=True, safematch=True)
 # uncovered canvas must read as zero, not uninitialized memory.
 for f in [ "anim-partial-first-frame.webp", "anim-partial-first-frame-rgba.webp" ]:
     command += oiiotool (f"-i:subimage=0 src/{f} --printstats")
+
+# Large RGBA canvas whose first frame doesn't decode: must fail promptly,
+# without processing the whole canvas.
+command += info_command ("src/anim-bad-first-frame.webp", failureok=True, safematch=True)
+
+# Opaque second frame covering part of an RGBA canvas: pixels outside it must
+# keep their first-frame values, not be premultiplied again.
+command += info_command ("src/anim-opaque-second-frame.webp", "--stats",
+                         hash=False, info_program="iinfo")
+
+# Reading frames out of order. Needs the Python bindings, so skip it where
+# they aren't available.
+if subprocess.call ([pythonbin, "-c", "import OpenImageIO"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL) == 0 :
+    redirect_push ("seek.txt")
+    command += pythonbin + " src/test_webp_seek.py " + redirect + " ;"
+    redirect_pop ()

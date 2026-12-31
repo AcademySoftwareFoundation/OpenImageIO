@@ -1,0 +1,26 @@
+All frames read and differ: True
+Nonexistent frame rejected: True
+Last frame still readable: True
+Skip forward:
+  subimage 0 pixels match: True
+  subimage 2 pixels match: True
+  subimage 4 pixels match: True
+Start past the first:
+  subimage 3 pixels match: True
+  subimage 4 pixels match: True
+Backward:
+  subimage 4 pixels match: True
+  subimage 3 pixels match: True
+  subimage 1 pixels match: True
+  subimage 0 pixels match: True
+Mixed:
+  subimage 2 pixels match: True
+  subimage 0 pixels match: True
+  subimage 3 pixels match: True
+  subimage 3 pixels match: True
+  subimage 1 pixels match: True
+  subimage 4 pixels match: True
+Seek without reading, then return:
+  subimage 2 pixels match: True
+  subimage 3 pixels match: True
+Done.
