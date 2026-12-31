@@ -19,9 +19,9 @@ NEW or CHANGED MINIMUM dependencies since the last major release are **bold**.
        CMake configuration flag: `-DCMAKE_CXX_STANDARD=20`, etc.
      * Note that no matter which version you compile with internally,
        OIIO's public APIs only require C++17 features.
- * Compilers: gcc 9.3 - 16, clang 10 - 22, MSVS 2017 - 2026 (v19.14
+ * Compilers: gcc 9.3 - 16, clang 10 - 23, MSVS 2017 - 2026 (v19.14
    and up), Intel OneAPI C++ compiler 2022+.
- * **CMake >= 3.23.0** (tested through 4.4)
+ * **CMake >= 3.23.0** (tested through 4.5)
  * Imath >= 3.1 (tested through 3.2 and main)
  * OpenEXR >= 3.1 (tested through 3.5 and main)
  * **libTIFF >= 4.1** (tested through 4.7 and master)
@@ -41,7 +41,7 @@ NEW or CHANGED MINIMUM dependencies since the last major release are **bold**.
      * Qt5 >= 5.6 (tested through 5.15) or Qt6 (tested through 6.12)
      * OpenGL
  * If you are building the Python bindings or running the testsuite:
-     * Python >= 3.9 (tested through 3.14).
+     * Python >= 3.9 (tested through 3.15).
      * **[nanobind](https://github.com/wjakob/nanobind) >= 2.8** (tested through 3.1 and master),
        if you are building with `OIIO_PYTHON_BINDINGS_BACKEND` set to either
        `nanobind` or `both`.  If not found at build time, nanobind will be
@@ -49,31 +49,31 @@ NEW or CHANGED MINIMUM dependencies since the last major release are **bold**.
      * [pybind11](https://github.com/pybind/pybind11) >= 2.7 (tested through
        3.1 and master), if you are building with `OIIO_PYTHON_BINDINGS_BACKEND` set to
        either `pybind11` or `both`.
-     * NumPy (tested through 2.5.4)
+     * NumPy (tested through 2.6.0)
  * If you want support for PNG files:
      * libPNG >= 1.6.0 (tested though 1.6.59 and master)
  * If you want support for camera "RAW" formats:
-     * **LibRaw >= 0.21.0** (tested though 0.22.2 and master; minimum of 0.21.3 recommended for security reasons)
+     * **LibRaw >= 0.21.0** (tested though 0.22.3 and master; minimum of 0.21.3 recommended for security reasons)
  * If you want support for a wide variety of video formats:
-     * ffmpeg >= 4.0 (tested through 9.0)
+     * ffmpeg >= 4.0 (tested through 9.1)
  * If you want support for jpeg 2000 images:
      * OpenJpeg >= 2.0 (tested through 2.5.4 and master; we recommend 2.4 or higher
        for multithreading support)
  * If you want support for OpenVDB files:
-     * OpenVDB >= 9.0 (tested through 13.1).
+     * OpenVDB >= 9.0 (tested through 14.0).
  * If you want to use TBB as the thread pool:
-     * TBB >= 2018 (tested through 2021 and OneTBB 2023.1)
+     * TBB >= 2018 (tested through 2021 and OneTBB 2023.3)
  * If you want support for converting to and from OpenCV data structures,
    or for capturing images from a camera:
-     * OpenCV 4.x or 5.x (tested through 5.0)
+     * OpenCV 4.x or 5.x (tested through 5.1)
  * If you want support for GIF images:
      * giflib >= 5.0 (tested through 6.1.3)
  * If you want support for HEIF/HEIC or AVIF images:
      * libheif >= 1.11 (1.16 required for correct orientation support and
-       1.17 required for monochrome HEIC support; tested through 1.23.6)
+       1.17 required for monochrome HEIC support; tested through 1.23.7)
      * libheif must be built with an AV1 encoder/decoder for AVIF support.
  * If you want support for DICOM medical image files:
-     * **DCMTK >= 3.6.2** (tested through 3.7.0)
+     * **DCMTK >= 3.6.2** (tested through 3.7.1)
  * If you want support for WebP images:
      * WebP >= 1.1 (tested through 1.6 and main)
  * If you want support for Ptex:
@@ -83,9 +83,9 @@ NEW or CHANGED MINIMUM dependencies since the last major release are **bold**.
  * If you want to be able to read "ultra-HDR" embedded in JPEG files:
      * libultrahdr >= 1.3 (tested through 2.0.2 and main)
  * If you want support for JPEG XL images:
-     * libjxl >= 0.10.1 (tested through 0.12.0)
+     * libjxl >= 0.10.1 (tested through 0.13.0)
  * If you want support for j2c files:
-     * OpenJPH >= 0.21.2 (tested through 0.33)
+     * OpenJPH >= 0.21.2 (tested through 0.33 and master)
  * We use PugiXML for XML parsing. There is a version embedded in the OIIO
    tree, but if you want to use an external, system-installed version (as
    may be required by some software distributions with policies against
