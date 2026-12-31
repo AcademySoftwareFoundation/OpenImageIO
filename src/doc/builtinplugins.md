@@ -1936,10 +1936,10 @@ samples.
 
 PNG input and output report `supports("clli")` when built with the respective
 [cLLI](https://www.w3.org/TR/png-3/#cLLI-chunk) support in libpng 1.6.46 or
-newer. The `clli_maxcll` and `clli_maxfall` attributes preserve the integer
-light levels documented in Section {ref}`sec-metadata-color`. They can be
-written independently of cICP and mDCV. A partial, invalid, or unsupported
-pair is omitted with a debug warning, as for mDCV.
+newer. The `CLLI` attribute stores MaxCLL and MaxFALL in an `int[2]` array,
+as documented in Section {ref}`sec-metadata-color`. It can be written
+independently of cICP and mDCV. Invalid or unsupported cLLI metadata is
+omitted with a debug warning, as for mDCV.
 
 **Configuration settings for PNG input**
 

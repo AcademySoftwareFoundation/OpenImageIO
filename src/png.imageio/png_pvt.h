@@ -64,6 +64,7 @@ http://lists.openimageio.org/pipermail/oiio-dev-openimageio.org/2009-April/00065
 OIIO_PLUGIN_NAMESPACE_BEGIN
 
 #define CICP_ATTR "CICP"
+#define CLLI_ATTR "CLLI"
 
 namespace PNG_pvt {
 
@@ -417,14 +418,16 @@ read_info(png_structp& sp, png_infop& ip, int& bit_depth, int& color_type,
 #    ifdef PNG_FIXED_POINT_SUPPORTED
     png_uint_32 maxcll, maxfall;
     if (png_get_cLLI_fixed(sp, ip, &maxcll, &maxfall)) {
-        spec.attribute("clli_maxcll", static_cast<int>(maxcll));
-        spec.attribute("clli_maxfall", static_cast<int>(maxfall));
+        const int clli[2] = { static_cast<int>(maxcll),
+                              static_cast<int>(maxfall) };
+        spec.attribute(CLLI_ATTR, TypeDesc(TypeDesc::INT, 2), clli);
     }
 #    else
     double maxcll, maxfall;
     if (png_get_cLLI(sp, ip, &maxcll, &maxfall)) {
-        spec.attribute("clli_maxcll", int(std::lround(maxcll * 10000.0)));
-        spec.attribute("clli_maxfall", int(std::lround(maxfall * 10000.0)));
+        const int clli[2] = { int(std::lround(maxcll * 10000.0)),
+                              int(std::lround(maxfall * 10000.0)) };
+        spec.attribute(CLLI_ATTR, TypeDesc(TypeDesc::INT, 2), clli);
     }
 #    endif
 #endif
@@ -889,30 +892,22 @@ write_info(png_structp& sp, png_infop& ip, int& color_type, ImageSpec& spec,
                            mdcv_error);
     }
 
-    const auto* maxcll  = spec.find_attribute("clli_maxcll");
-    const auto* maxfall = spec.find_attribute("clli_maxfall");
-    if (maxcll || maxfall) {
+    if (const auto* clli = spec.find_attribute(CLLI_ATTR)) {
 #ifdef OIIO_PNG_WRITE_CLLI
-        // A partial or invalid record must not invent a light level.
-        auto valid = [](const ParamValue* p) {
-            return p && p->nvalues() == 1
-                   && ((p->type() == TypeDesc::INT && p->get<int>() >= 0)
-                       || (p->type() == TypeDesc::UINT
-                           && p->get<unsigned>() <= 0x7fffffffU));
-        };
-        if (valid(maxcll) && valid(maxfall)) {
+        if (clli->type() == TypeDesc(TypeDesc::INT, 2) && clli->nvalues() == 1
+            && clli->get<int>(0) >= 0 && clli->get<int>(1) >= 0) {
             if (setjmp(png_jmpbuf(sp)))  // NOLINT(cert-err52-cpp)
                 return "Could not set PNG cLLI chunk";
 #    ifdef PNG_FIXED_POINT_SUPPORTED
-            png_set_cLLI_fixed(sp, ip, maxcll->get_int(), maxfall->get_int());
+            png_set_cLLI_fixed(sp, ip, clli->get<int>(0), clli->get<int>(1));
 #    else
-            png_set_cLLI(sp, ip, maxcll->get_int() / 10000.0,
-                         maxfall->get_int() / 10000.0);
+            png_set_cLLI(sp, ip, clli->get<int>(0) / 10000.0,
+                         clli->get<int>(1) / 10000.0);
 #    endif
         } else {
             OIIO::debugfmt(
-                "OpenImageIO WARNING: PNG cLLI requires clli_maxcll "
-                "and clli_maxfall as scalar integers in [0, 2147483647]; "
+                "OpenImageIO WARNING: PNG cLLI requires CLLI to be an int[2] "
+                "with nonnegative values; "
                 "omitting the cLLI chunk\n");
         }
 #else

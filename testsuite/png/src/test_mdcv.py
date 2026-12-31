@@ -92,7 +92,7 @@ def assert_omitted(result, path, reason):
     assert b"mDCV" not in read_chunks(path)[0]
 
 
-def read_record(tool, path, names=NAMES):
+def read_record(tool, path):
     # An unknown attribute is an error for --echo, and a record can be absent
     # (older libpng, or one libpng itself rejects), so read the whole record
     # from --info, where a missing attribute is simply a missing line.
@@ -101,43 +101,54 @@ def read_record(tool, path, names=NAMES):
     found = {}
     for line in result.stdout.splitlines():
         name, separator, value = line.strip().partition(": ")
-        if separator and name in names:
+        if separator and name in NAMES:
             found[name] = int(value)
     # A partially exposed record is invalid on either capability path.
-    assert len(found) in (0, len(names)), result.stdout
-    return tuple(found[name] for name in names) if found else None
+    assert len(found) in (0, len(NAMES)), result.stdout
+    return tuple(found[name] for name in NAMES) if found else None
 
 
-def attributes(values=VALUES, names=NAMES):
+def attributes(values=VALUES):
     result = []
-    for name, value in zip(names, values):
+    for name, value in zip(NAMES, values):
         result.extend(("--attrib:type=int", name, str(value)))
     return result
 
 
+def read_clli(tool, path):
+    result = invoke(tool, "--info", "-v", str(path))
+    assert result.returncode == 0, result.stderr
+    for line in result.stdout.splitlines():
+        name, sep, value = line.strip().partition(": ")
+        if sep and name == "CLLI":
+            return tuple(map(int, value.split(",")))
+    return None
+
+
 def test_clli(tool, root):
-    names = ("clli_maxcll", "clli_maxfall")
     levels = (10000000, 4000000)  # 1000 and 400 cd/m^2
     source, plain, output = (root / f"clli-{p}.png"
                              for p in ("source", "plain", "output"))
     png(source, with_cicp=True, clli=levels)
     png(plain)
-    record = read_record(tool, source, names)
+    record = read_clli(tool, source)
     assert record in (None, levels)
     if oiio is not None:
         reader = oiio.ImageInput.open(str(source))
         assert bool(reader.supports("clli")) == (record is not None)
+        assert reader.spec().getattribute("CLLI", oiio.TypeDesc("int[2]")) == record
         reader.close()
 
     # A missing chunk is distinct from a pair of explicit unknown values.
-    assert read_record(tool, plain, names) is None
+    assert read_clli(tool, plain) is None
     result = invoke(tool, str(plain), "-o", str(output))
     assert result.returncode == 0, result.stderr
     assert b"cLLI" not in read_chunks(output)[0]
 
     # cLLI can be supplied independently of cICP and mDCV.
     edges = (0, 0x7fffffff)
-    result = invoke(tool, str(plain), *attributes(edges, names), "-o", str(output))
+    result = invoke(tool, str(plain), "--attrib:type=int[2]", "CLLI",
+                    "0,2147483647", "-o", str(output))
     assert result.returncode == 0, result.stderr
     supported = "PNG output does not support cLLI" not in result.stderr
     if oiio is not None:
@@ -151,7 +162,7 @@ def test_clli(tool, root):
     assert order.index(b"cLLI") < order.index(b"IDAT")
 
     if record is not None:
-        assert read_record(tool, output, names) == edges
+        assert read_clli(tool, output) == edges
         result = invoke(tool, str(source), "-o", str(output))
         assert result.returncode == 0, result.stderr
         chunks, _ = read_chunks(output)
@@ -160,10 +171,10 @@ def test_clli(tool, root):
         pixels = invoke(tool, str(source), str(output), "--diff")
         assert pixels.returncode == 0, pixels.stdout + pixels.stderr
 
-    for args in (attributes((1,), names), attributes((1, -1), names),
-                 ["--attrib:type=float", names[0], "1.5",
-                  "--attrib:type=int", names[1], "1"]):
-        result = invoke(tool, str(plain), *args, "-o", str(output))
+    for datatype, value in (("int", "1"), ("int[3]", "1,2,3"),
+                            ("int[2]", "1,-1"), ("float[2]", "1.5,1")):
+        result = invoke(tool, str(plain), f"--attrib:type={datatype}", "CLLI",
+                        value, "-o", str(output))
         assert result.returncode == 0, result.stderr
         assert "omitting the cLLI chunk" in result.stderr
         assert b"cLLI" not in read_chunks(output)[0]

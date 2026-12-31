@@ -280,15 +280,17 @@ OpenImageIO understands.
 ```
 
 ```{eval-rst}
-.. option:: "clli_maxcll", "clli_maxfall" : int
+.. option:: "CLLI" : int[2]
 
-    Maximum content light level (MaxCLL) and maximum frame-average light
-    level (MaxFALL), in units of 0.0001 cd/m2. For example, 10000000
-    represents 1000 cd/m2. Zero means unknown for either value.
+    Content light level information, in units of 0.0001 cd/m2. The first
+    element is the maximum content light level (MaxCLL) and the second is
+    the maximum frame-average light level (MaxFALL). For example,
+    [10000000, 4000000] represents 1000 and 400 cd/m2, respectively.
+    Zero means unknown for either value.
 
     PNG preserves these values in the cLLI chunk when supported by libpng.
-    Supply both as scalar integers in [0, 2147483647]. Missing values are
-    never inferred from the pixels.
+    Each element must be in [0, 2147483647]. Missing values are never
+    inferred from the pixels.
 ```
 
 ```{eval-rst}
