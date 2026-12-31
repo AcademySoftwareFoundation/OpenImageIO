@@ -93,6 +93,7 @@ jobs:
       required_deps: ${{ matrix.required_deps || 'all' }}
       optional_deps: ${{ matrix.optional_deps || 'DCMTK;FFmpeg;Libheif;Nuke;OpenCV;OpenVDB;Qt5;R3DSDK;'}}${{matrix.optional_deps_append}}
       build_local_deps: ${{ matrix.build_local_deps }}
+      oiio_python_bindings_backend: ${{ matrix.oiio_python_bindings_backend || 'nanobind' }}
     strategy:
       fail-fast: false
       matrix:
@@ -119,8 +120,6 @@ jobs:
             oiio_python_bindings_backend: pybind11
             pybind11_ver: v2.12.0
             simd: "avx2,f16c"
-            fmt_ver: 10.1.1
-            fmt_commit: f5e54359df4c26b6230fc61d38aa294581393084
             setenvs: export PUGIXML_VERSION=v1.14
             optional_deps_append: "LibRaw"
           - desc: VFX2024 clang/C++17 py3.11 exr3.2 ocio2.3
@@ -134,8 +133,6 @@ jobs:
             oiio_python_bindings_backend: pybind11
             pybind11_ver: v2.12.0
             simd: "avx2,f16c"
-            fmt_ver: 10.1.1
-            fmt_commit: f5e54359df4c26b6230fc61d38aa294581393084
             setenvs: export PUGIXML_VERSION=v1.14
                             OPENJPH_VERSION=0.22.0
             optional_deps_append: "LibRaw"
@@ -266,8 +263,6 @@ jobs:
             runner: ubuntu-latest
             container: aswf/ci-oiio:2025.8
             build_type: RelWithDebInfo
-            fmt_ver: 11.1.4
-            fmt_commit: 123913715afeb8a437e6388b4473fcc4753e1c9a
             python_ver: "3.11"
             pybind11_ver: v3.0.0
             simd: "avx2,f16c"
@@ -283,8 +278,6 @@ jobs:
             runner: ubuntu-latest
             container: aswf/ci-oiio:2025.8
             build_type: RelWithDebInfo
-            fmt_ver: 11.1.4
-            fmt_commit: 123913715afeb8a437e6388b4473fcc4753e1c9a
             python_ver: "3.11"
             pybind11_ver: v3.0.0
             simd: "avx2,f16c"
@@ -300,8 +293,6 @@ jobs:
             runner: ubuntu-latest
             container: aswf/ci-oiio:2025.8
             build_type: RelWithDebInfo
-            fmt_ver: 11.1.4
-            fmt_commit: 123913715afeb8a437e6388b4473fcc4753e1c9a
             python_ver: "3.11"
             pybind11_ver: v3.0.0
             simd: "avx2,f16c"
@@ -389,19 +380,19 @@ jobs:
             # cc_compiler: gcc-13
             # cxx_compiler: g++-13
             cxx_std: 23
-            fmt_ver: 12.2.0
-            fmt_commit: 1be298e1bd68957e4cd352e1f676f00e07dcfb57
+            fmt_ver: 12.2.1
+            fmt_commit: 208219daff58f2a7438f6931cc2ddc358acf33ef
             opencolorio_ver: v2.6.0
-            openexr_ver: v3.5.3
+            openexr_ver: v3.5.5
             pybind11_ver: v3.1.0
             python_ver: "3.12"
             oiio_python_bindings_backend: both
             simd: avx2,f16c
             gcc_action_ver: 15
             setenvs: export OIIO_CC=gcc-15 OIIO_CXX=g++-15
-                            LIBJPEGTURBO_VERSION=3.2.0
+                            LIBJPEGTURBO_VERSION=3.2.2
                             LIBPNG_VERSION=v1.6.59
-                            LIBRAW_VERSION=0.22.2
+                            LIBRAW_VERSION=0.22.3
                             LIBTIFF_VERSION=v4.7.2
                             OPENJPEG_VERSION=v2.5.4
                             OPENJPH_VERSION=0.33.0
@@ -478,7 +469,6 @@ jobs:
                             LIBRAW_VERSION=0.22.0
                             PTEX_VERSION=v2.4.2
                             PUGIXML_VERSION=v1.14
-                            WEBP_VERSION=v1.4.0
                             OIIO_HARDENING=3
           - desc: clang18 C++17 avx2 exr3.1 ocio2.3
             nametag: linux-clang18
@@ -502,16 +492,16 @@ jobs:
             cc_compiler: gcc-14
             cxx_compiler: g++-14
             cxx_std: 20
-            fmt_ver: 12.2.0
-            fmt_commit: 1be298e1bd68957e4cd352e1f676f00e07dcfb57
+            fmt_ver: 12.2.1
+            fmt_commit: 208219daff58f2a7438f6931cc2ddc358acf33ef
             opencolorio_ver: v2.6.0
-            openexr_ver: v3.5.3
+            openexr_ver: v3.5.5
             pybind11_ver: v3.1.0
             python_ver: "3.12"
             oiio_python_bindings_backend: both
-            setenvs: export LIBJPEGTURBO_VERSION=3.2.0
+            setenvs: export LIBJPEGTURBO_VERSION=3.2.2
                             LIBPNG_VERSION=v1.6.59
-                            LIBRAW_VERSION=0.22.2
+                            LIBRAW_VERSION=0.22.3
                             LIBTIFF_VERSION=v4.7.2
                             OPENJPEG_VERSION=v2.5.4
                             OPENJPH_VERSION=0.33.0
@@ -532,16 +522,16 @@ jobs:
             cc_compiler: clang-18
             cxx_compiler: clang++-18
             cxx_std: 20
-            fmt_ver: 12.2.0
-            fmt_commit: 1be298e1bd68957e4cd352e1f676f00e07dcfb57
+            fmt_ver: 12.2.1
+            fmt_commit: 208219daff58f2a7438f6931cc2ddc358acf33ef
             opencolorio_ver: v2.6.0
-            openexr_ver: v3.5.3
+            openexr_ver: v3.5.5
             pybind11_ver: v3.1.0
             python_ver: "3.12"
             oiio_python_bindings_backend: both
-            setenvs: export LIBJPEGTURBO_VERSION=3.2.0
+            setenvs: export LIBJPEGTURBO_VERSION=3.2.2
                             LIBPNG_VERSION=v1.6.59
-                            LIBRAW_VERSION=0.22.2
+                            LIBRAW_VERSION=0.22.3
                             LIBTIFF_VERSION=v4.7.2
                             OPENJPEG_VERSION=v2.5.4
                             OPENJPH_VERSION=0.33.0
@@ -561,8 +551,8 @@ jobs:
             # Oldest gcc and versions of the dependencies that we support.
             # Caveats: many optional deps (ffmpeg, TBB, OpenCV, giflib,
             # libheif, OpenJPEG, zlib, ...) are whatever Ubuntu 22.04 ships,
-            # not their minimums, and libpng and libjpeg-turbo are not at
-            # their minimums.
+            # not their minimums, and libpng, libjpeg-turbo, and libjxl are
+            # not at their minimums.
             nametag: linux-oldest-ubuntu
             runner: ubuntu-22.04
             cc_compiler: gcc-9
@@ -603,8 +593,8 @@ jobs:
             # Oldest clang and versions of the dependencies that we support.
             # Caveats: many optional deps (ffmpeg, TBB, OpenCV, giflib,
             # libheif, OpenJPEG, zlib, ...) are whatever Ubuntu 22.04 ships,
-            # not their minimums, and libpng and libjpeg-turbo are not at
-            # their minimums.
+            # not their minimums, and libpng, libjpeg-turbo, and libjxl are
+            # not at their minimums.
             # Deliberately sets no `simd`, so that this job exercises the
             # default SIMD level for x86_64 (x86-64-v2). Please leave it unset.
             nametag: linux-oldest-clang-ubuntu
