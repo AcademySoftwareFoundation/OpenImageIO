@@ -1934,6 +1934,13 @@ icons, but ICO does not report `supports("mdcv")`. No mastering values are
 inferred, and the metadata does not change the encoded color space or image
 samples.
 
+PNG input and output report `supports("clli")` when built with the respective
+[cLLI](https://www.w3.org/TR/png-3/#cLLI-chunk) support in libpng 1.6.46 or
+newer. The `clli_maxcll` and `clli_maxfall` attributes preserve the integer
+light levels documented in Section {ref}`sec-metadata-color`. They can be
+written independently of cICP and mDCV. A partial, invalid, or unsupported
+pair is omitted with a debug warning, as for mDCV.
+
 **Configuration settings for PNG input**
 
 When opening an PNG ImageInput with a *configuration* (see

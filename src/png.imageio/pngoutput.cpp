@@ -31,6 +31,9 @@ public:
 #if defined(OIIO_PNG_MDCV_SUPPORTED) && defined(PNG_cICP_SUPPORTED)
                 || feature == "mdcv"
 #endif
+#ifdef OIIO_PNG_WRITE_CLLI
+                || feature == "clli"
+#endif
         );
     }
     bool open(const std::string& name, const ImageSpec& spec,
