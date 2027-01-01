@@ -164,8 +164,7 @@ public:
                                  int z, span<std::byte> data);
     bool read_native_tiles_locked(int subimage, int miplevel, int xbegin,
                                   int xend, int ybegin, int yend, int zbegin,
-                                  int zend, size_t ntiles,
-                                  span<std::byte> data);
+                                  int zend, span<std::byte> data);
 
     bool read_native_scanlines(int subimage, int miplevel, int ybegin, int yend,
                                span<std::byte> data) override;
@@ -285,7 +284,17 @@ private:
     void bit_convert(int n, const unsigned char* in, int inbits, void* out,
                      int outbits);
 
-    void invert_photometric(imagesize_t n, void* data);
+    void invert_photometric(imagesize_t n, void* data)
+    {
+        invert_photometric(m_spec.format, n, data);
+    }
+    static void invert_photometric(TypeDesc format, imagesize_t n, void* data);
+
+    // Number of tiles needed to cover [begin,end) along one axis.
+    static size_t tiles_in_range(int begin, int end, int tilesize)
+    {
+        return size_t((int64_t(end) - begin + tilesize - 1) / tilesize);
+    }
 
     const TIFFField* find_field(int tifftag, TIFFDataType tifftype = TIFF_ANY)
     {
@@ -599,8 +608,8 @@ private:
     // horizontal predictor to each row. It is permitted for src and dst to
     // be the same.
     template<typename T>
-    void undo_horizontal_predictor(T* dst, const T* src, int chans, int width,
-                                   int height)
+    static void undo_horizontal_predictor(T* dst, const T* src, int chans,
+                                          int width, int height)
     {
         for (int y = 0; y < height;
              ++y, src += chans * width, dst += chans * width)
@@ -612,17 +621,39 @@ private:
             }
     }
 
-    void uncompress_one_strip(const void* compressed_buf, unsigned long csize,
-                              void* uncompressed_buf, size_t strip_bytes,
-                              int channels, int width, int height, bool* ok)
+    // What a queued decode task needs to know about the image. It must use
+    // this copy, not the members: a thread waiting for tasks may run other
+    // queued tasks, and one of those can seek this reader to another subimage.
+    struct DecodeParams {
+        int compression;
+        int predictor;
+        int photometric;
+        bool byte_swapped;
+        TypeDesc format;
+        int nchannels;
+    };
+
+    DecodeParams decode_params() const
     {
-        OIIO_DASSERT (m_compression == COMPRESSION_ADOBE_DEFLATE /*||
-                      m_compression == COMPRESSION_NONE*/);
-        size_t nvals = size_t(width) * size_t(height) * size_t(channels);
-        if (m_compression == COMPRESSION_NONE) {
+        return { m_compression,     m_predictor,   m_photometric,
+                 m_is_byte_swapped, m_spec.format, m_spec.nchannels };
+    }
+
+    // Decompress one strip or tile of `width` x `height` pixels and undo
+    // its predictor and photometric inversion.
+    static void decode_one_strip(const DecodeParams& p,
+                                 const void* compressed_buf,
+                                 unsigned long csize, void* uncompressed_buf,
+                                 size_t strip_bytes, int width, int height,
+                                 bool* ok)
+    {
+        OIIO_DASSERT (p.compression == COMPRESSION_ADOBE_DEFLATE /*||
+                      p.compression == COMPRESSION_NONE*/);
+        size_t nvals = size_t(width) * size_t(height) * size_t(p.nchannels);
+        if (p.compression == COMPRESSION_NONE) {
             // just copy if there's no compression
             memcpy(uncompressed_buf, compressed_buf, csize);
-            if (m_is_byte_swapped && m_spec.format == TypeUInt16)
+            if (p.byte_swapped && p.format == TypeUInt16)
                 TIFFSwabArrayOfShort((unsigned short*)uncompressed_buf, nvals);
             return;
         }
@@ -633,18 +664,20 @@ private:
             *ok = false;
             return;
         }
-        if (m_is_byte_swapped && m_spec.format == TypeUInt16)
+        if (p.byte_swapped && p.format == TypeUInt16)
             TIFFSwabArrayOfShort((unsigned short*)uncompressed_buf, nvals);
-        if (m_predictor == PREDICTOR_HORIZONTAL) {
-            if (m_spec.format == TypeUInt8)
+        if (p.predictor == PREDICTOR_HORIZONTAL) {
+            if (p.format == TypeUInt8)
                 undo_horizontal_predictor((unsigned char*)uncompressed_buf,
                                           (unsigned char*)uncompressed_buf,
-                                          channels, width, height);
-            else if (m_spec.format == TypeUInt16)
+                                          p.nchannels, width, height);
+            else if (p.format == TypeUInt16)
                 undo_horizontal_predictor((unsigned short*)uncompressed_buf,
                                           (unsigned short*)uncompressed_buf,
-                                          channels, width, height);
+                                          p.nchannels, width, height);
         }
+        if (p.photometric == PHOTOMETRIC_MINISWHITE)
+            invert_photometric(p.format, nvals, uncompressed_buf);
     }
 
     int tile_index(int x, int y, int z)
@@ -1961,9 +1994,9 @@ TIFFInput::bit_convert(int n, const unsigned char* in, int inbits, void* out,
 
 
 void
-TIFFInput::invert_photometric(imagesize_t n, void* data)
+TIFFInput::invert_photometric(TypeDesc format, imagesize_t n, void* data)
 {
-    switch (m_spec.format.basetype) {
+    switch (format.basetype) {
     case TypeDesc::UINT8: {
         unsigned char* d = (unsigned char*)data;
         for (imagesize_t i = 0; i < n; ++i)
@@ -2376,6 +2409,8 @@ TIFFInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
         // one is read, kick off the decompress and any other extras, to execute
         // in parallel.
         compressed_scratch.reset(new char[cbound * nstrips * planes]);
+        const DecodeParams dparams = decode_params();
+        const int width = m_spec.width, rps = m_rowsperstrip;
         for (size_t stripidx = 0; y + m_rowsperstrip <= yend;
              y += m_rowsperstrip, ++stripidx) {
             char* cbuf        = compressed_scratch.get() + stripidx * cbound;
@@ -2390,15 +2425,9 @@ TIFFInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
                 ok = false;
                 break;  // failed strip read -- bail, don't decompress
             }
-            auto out            = this;
             auto uncompress_etc = [=, &ok](int /*id*/) {
-                out->uncompress_one_strip(cbuf, (unsigned long)csize,
-                                          data.data(), strip_bytes,
-                                          out->m_spec.nchannels,
-                                          out->m_spec.width,
-                                          out->m_rowsperstrip, &ok);
-                if (out->m_photometric == PHOTOMETRIC_MINISWHITE)
-                    out->invert_photometric(stripvals, data.data());
+                decode_one_strip(dparams, cbuf, (unsigned long)csize,
+                                 data.data(), strip_bytes, width, rps, &ok);
             };
             if (parallelize) {
                 // Push the rest of the work onto the thread pool queue
@@ -2661,15 +2690,11 @@ TIFFInput::read_native_tiles(int subimage, int miplevel, int xbegin, int xend,
     if (!m_spec.valid_tile_range(xbegin, xend, ybegin, yend, zbegin, zend))
         return false;
 
-    OIIO_DASSERT(m_spec.tile_depth >= 1);
-    size_t ntiles = size_t(
-        (xend - xbegin + m_spec.tile_width - 1) / m_spec.tile_width
-        * (yend - ybegin + m_spec.tile_height - 1) / m_spec.tile_height
-        * (zend - zbegin + m_spec.tile_depth - 1) / m_spec.tile_depth);
-    auto native_tile_bytes = m_spec.tile_bytes(true);
-    return read_native_tiles_locked(
-        subimage, miplevel, xbegin, xend, ybegin, yend, zbegin, zend, ntiles,
-        as_writable_bytes(data, ntiles * native_tile_bytes));
+    size_t size = m_spec.pixel_bytes(true) * size_t(xend - xbegin)
+                  * size_t(yend - ybegin) * size_t(zend - zbegin);
+    return read_native_tiles_locked(subimage, miplevel, xbegin, xend, ybegin,
+                                    yend, zbegin, zend,
+                                    as_writable_bytes(data, size));
 }
 
 
@@ -2677,8 +2702,7 @@ TIFFInput::read_native_tiles(int subimage, int miplevel, int xbegin, int xend,
 bool
 TIFFInput::read_native_tiles_locked(int subimage, int miplevel, int xbegin,
                                     int xend, int ybegin, int yend, int zbegin,
-                                    int zend, size_t ntiles,
-                                    span<std::byte> data)
+                                    int zend, span<std::byte> data)
 {
     // Not necessary, we assume this has already been done:
     //
@@ -2699,6 +2723,25 @@ TIFFInput::read_native_tiles_locked(int subimage, int miplevel, int xbegin,
     stride_t ystride       = (xend - xbegin) * pixel_bytes;
     stride_t zstride       = (yend - ybegin) * ystride;
     imagesize_t tile_bytes = m_spec.tile_bytes(true);
+    OIIO_DASSERT(m_spec.tile_depth >= 1);
+    size_t ntiles = tiles_in_range(xbegin, xend, m_spec.tile_width)
+                    * tiles_in_range(ybegin, yend, m_spec.tile_height)
+                    * tiles_in_range(zbegin, zend, m_spec.tile_depth);
+    // The parallel path keeps at most `nslots` tiles in flight, so that its
+    // scratch memory and task count are bounded even if the request has a
+    // huge number of tiles or the tiles are much bigger than the image.
+    const size_t max_slots   = 4096;
+    size_t max_scratch_bytes = size_t(
+        std::clamp(clamped_mult64(4, m_spec.image_bytes(true)),
+                   imagesize_t(1) << 30,
+                   imagesize_t(std::numeric_limits<size_t>::max())));
+    size_t cbound = 0, nslots = 0;
+    if (tile_bytes <= std::numeric_limits<uLong>::max() / 4) {
+        cbound = compressBound(uLong(tile_bytes));
+        nslots = std::min(
+            { ntiles, max_slots,
+              max_scratch_bytes / (size_t(tile_bytes) + cbound) });
+    }
 
     // If the stars all align properly, use the thread pool to parallelize
     // the decompression. This can give a large speedup (5x or more!)
@@ -2710,7 +2753,7 @@ TIFFInput::read_native_tiles_locked(int subimage, int miplevel, int xbegin,
     thread_pool* pool = default_thread_pool();
     bool parallelize =
         // more than one tile, or no point parallelizing
-        ntiles > 1
+        nslots > 1
         // and not palette or cmyk color separated conversions
         && (m_photometric != PHOTOMETRIC_SEPARATED
             && m_photometric != PHOTOMETRIC_PALETTE)
@@ -2767,24 +2810,66 @@ TIFFInput::read_native_tiles_locked(int subimage, int miplevel, int xbegin,
     // Make room for, and read the raw (still compressed) tiles. As each one
     // is read, kick off the decompress and any other extras, to execute in
     // parallel.
-    imagesize_t tilevals = m_spec.tile_pixels() * m_spec.nchannels;
-    size_t cbound        = compressBound((uLong)tile_bytes);
-    std::unique_ptr<char[]> compressed_scratch(new char[cbound * ntiles]);
-    std::unique_ptr<char[]> scratch(new char[tile_bytes * ntiles]);
-    task_set tasks(pool);
+    std::unique_ptr<char[]> compressed_scratch(new char[cbound * nslots]);
+    std::unique_ptr<char[]> scratch(new char[tile_bytes * nslots]);
     bool ok = true;  // failed compression will stash a false here
+    const DecodeParams dparams = decode_params();
+    const int tile_width = m_spec.tile_width, tile_height = m_spec.tile_height;
+    const int tile_depth = std::max(1, m_spec.tile_depth);
+    // Decode one tile and copy the part inside the rectangle to the caller.
+    // Uses no reader state, see DecodeParams.
+    auto decode_tile = [=, &ok](const char* cbuf, unsigned long csize,
+                                char* ubuf, int x, int y, int z, int xw, int yh,
+                                int zd) {
+        decode_one_strip(dparams, cbuf, csize, ubuf, tile_bytes, tile_width,
+                         tile_height * tile_depth, &ok);
+        copy_image(dparams.nchannels, xw, yh, zd, ubuf, size_t(pixel_bytes),
+                   pixel_bytes, tileystride, tilezstride,
+                   data.data() + (z - zbegin) * zstride + (y - ybegin) * ystride
+                       + (x - xbegin) * pixel_bytes,
+                   pixel_bytes, ystride, zstride);
+    };
+    // If the slots must be reused, the last one is for tiles this thread
+    // decodes itself because the slot it would give a task is still in use.
+    // It can't wait instead, see DecodeParams: m_tif would be moved.
+    const size_t ntaskslots = ntiles > nslots ? nslots - 1 : nslots;
+    // The task using each slot. Declared after what the tasks use, so that
+    // leaving early waits for them first.
+    struct InFlight {
+        thread_pool* pool;
+        std::vector<std::future<void>> tasks;
+        bool busy(size_t slot) const
+        {
+            return tasks[slot].valid()
+                   && tasks[slot].wait_for(std::chrono::seconds(0))
+                          != std::future_status::ready;
+        }
+        // Wait for all the tasks, running queued tasks in the meantime.
+        void wait_all()
+        {
+            for (size_t slot = 0; slot < tasks.size(); ++slot)
+                while (busy(slot))
+                    if (!pool->run_one_task(std::this_thread::get_id()))
+                        std::this_thread::yield();
+        }
+        ~InFlight() { wait_all(); }
+    } inflight { pool, std::vector<std::future<void>>(ntaskslots) };
 
     // Strutil::printf ("Parallel tile case %d %d  %d %d  %d %d\n",
     //                  xbegin, xend, ybegin, yend, zbegin, zend);
     size_t tileidx = 0;
     for (int z = zbegin, zd = 0; z < zend; z += zd) {
-        zd = std::min(zend - z, std::max(1, m_spec.tile_depth));
+        zd = std::min(zend - z, tile_depth);
         for (int y = ybegin, yh = 0; ok && y < yend; y += yh) {
-            yh = std::min(yend - y, m_spec.tile_height);
+            yh = std::min(yend - y, tile_height);
             for (int x = xbegin, xw = 0; ok && x < xend; x += xw, ++tileidx) {
-                xw         = std::min(xend - x, m_spec.tile_width);
-                char* cbuf = compressed_scratch.get() + tileidx * cbound;
-                char* ubuf = scratch.get() + tileidx * tile_bytes;
+                xw             = std::min(xend - x, tile_width);
+                size_t slot    = tileidx % ntaskslots;
+                bool do_it_now = inflight.busy(slot);
+                if (do_it_now)
+                    slot = ntaskslots;
+                char* cbuf = compressed_scratch.get() + slot * cbound;
+                char* ubuf = scratch.get() + slot * tile_bytes;
                 auto csize = TIFFReadRawTile(m_tif, tile_index(x, y, z), cbuf,
                                              tmsize_t(cbound));
                 if (csize < 0) {
@@ -2795,29 +2880,20 @@ TIFFInput::read_native_tiles_locked(int subimage, int miplevel, int xbegin,
                     ok = false;
                     break;
                 }
-                // Push the rest of the work onto the thread pool queue
-                auto out = this;
-                tasks.push(pool->push([=, &ok](int /*id*/) {
-                    out->uncompress_one_strip(cbuf, (unsigned long)csize, ubuf,
-                                              tile_bytes, out->m_spec.nchannels,
-                                              out->m_spec.tile_width,
-                                              out->m_spec.tile_height
-                                                  * out->m_spec.tile_depth,
-                                              &ok);
-                    if (out->m_photometric == PHOTOMETRIC_MINISWHITE)
-                        out->invert_photometric(tilevals, ubuf);
-                    copy_image(out->m_spec.nchannels, xw, yh, zd, ubuf,
-                               size_t(pixel_bytes), pixel_bytes, tileystride,
-                               tilezstride,
-                               data.data() + (z - zbegin) * zstride
-                                   + (y - ybegin) * ystride
-                                   + (x - xbegin) * pixel_bytes,
-                               pixel_bytes, ystride, zstride);
-                }));
+                if (do_it_now) {
+                    decode_tile(cbuf, (unsigned long)csize, ubuf, x, y, z, xw,
+                                yh, zd);
+                } else {
+                    // Push the rest of the work onto the thread pool queue
+                    inflight.tasks[slot] = pool->push([=](int /*id*/) {
+                        decode_tile(cbuf, (unsigned long)csize, ubuf, x, y, z,
+                                    xw, yh, zd);
+                    });
+                }
             }
         }
     }
-    tasks.wait();
+    inflight.wait_all();
     return ok;
 }
 
@@ -2836,11 +2912,8 @@ TIFFInput::read_native_tiles(int subimage, int miplevel, int xbegin, int xend,
         return false;
 
     OIIO_DASSERT(m_spec.tile_depth == 1);
-    size_t ntiles = size_t(
-        (xend - xbegin + m_spec.tile_width - 1) / m_spec.tile_width
-        * (yend - ybegin + m_spec.tile_height - 1) / m_spec.tile_height);
     return read_native_tiles_locked(subimage, miplevel, xbegin, xend, ybegin,
-                                    yend, 0, 1, ntiles, data);
+                                    yend, 0, 1, data);
 }
 
 
@@ -2860,13 +2933,8 @@ TIFFInput::read_native_volumetric_tiles(int subimage, int miplevel, int xbegin,
                              zend))
         return false;
 
-    OIIO_DASSERT(m_spec.tile_depth >= 1);
-    size_t ntiles = size_t(
-        (xend - xbegin + m_spec.tile_width - 1) / m_spec.tile_width
-        * (yend - ybegin + m_spec.tile_height - 1) / m_spec.tile_height
-        * (zend - zbegin + m_spec.tile_depth - 1) / m_spec.tile_depth);
     return read_native_tiles_locked(subimage, miplevel, xbegin, xend, ybegin,
-                                    yend, zbegin, zend, ntiles, data);
+                                    yend, zbegin, zend, data);
 }
 
 

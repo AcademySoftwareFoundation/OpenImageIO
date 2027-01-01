@@ -1129,6 +1129,189 @@ test_tiff_unassoc_reads()
 
 
 
+// A read of very many tiles at once, where the tiles are also much taller
+// than the image, so that they hold far more pixels than the range being
+// read. The in-memory TIFF is W x 3 with 1 x 4096 deflate tiles whose
+// entries all point at one of a few stored (uncompressed) deflate streams.
+static void
+test_tiff_many_tiles()
+{
+    if (onlyformat.size() && onlyformat != "tiff")
+        return;
+    std::cout << "Testing TIFF read of many tiles at once\n";
+    using Bytes      = std::vector<unsigned char>;
+    const uint32_t W = 1 << 20, H = 3, TH = 4096, nblobs = 7;
+    auto put = [](Bytes& b, uint32_t x, int nbytes) {
+        for (int i = 0; i < nbytes; ++i)
+            b.push_back((unsigned char)(x >> (8 * i)));
+    };
+    Bytes file = { 'I', 'I', 42, 0, 0, 0, 0, 0 };
+    std::vector<uint32_t> blob_offset, blob_size;
+    for (uint32_t k = 0; k < nblobs; ++k) {
+        Bytes tile(TH, 0);
+        for (uint32_t y = 0; y < H; ++y)
+            tile[y] = (unsigned char)(1 + k * H + y);
+        blob_offset.push_back(uint32_t(file.size()));
+        put(file, 0x0178, 2);  // zlib header
+        uint32_t a = 1, b = 0;
+        for (uint32_t pos = 0; pos < TH;) {
+            uint32_t n = std::min(TH - pos, 65535u);
+            put(file, pos + n == TH, 1);  // final block?
+            put(file, n, 2);
+            put(file, ~n, 2);
+            file.insert(file.end(), &tile[pos], &tile[pos] + n);
+            pos += n;
+        }
+        for (unsigned char c : tile) {
+            a = (a + c) % 65521;
+            b = (b + a) % 65521;
+        }
+        for (uint32_t v : { b >> 8, b, a >> 8, a })  // big endian adler32
+            put(file, v & 0xff, 1);
+        blob_size.push_back(uint32_t(file.size()) - blob_offset.back());
+    }
+    file.resize((file.size() + 1) & ~size_t(1));
+    uint32_t offsets = uint32_t(file.size());
+    for (uint32_t i = 0; i < W; ++i)
+        put(file, blob_offset[i % nblobs], 4);
+    uint32_t sizes = uint32_t(file.size());
+    for (uint32_t i = 0; i < W; ++i)
+        put(file, blob_size[i % nblobs], 4);
+    uint32_t ifd = uint32_t(file.size());
+    for (int i = 0; i < 4; ++i)
+        file[4 + i] = (unsigned char)(ifd >> (8 * i));
+    const uint32_t SHORT = 3, LONG = 4;
+    const uint32_t tags[][4] = {
+        { 256, LONG, 1, W },        // ImageWidth
+        { 257, LONG, 1, H },        // ImageLength
+        { 258, SHORT, 1, 8 },       // BitsPerSample
+        { 259, SHORT, 1, 8 },       // Compression: deflate
+        { 262, SHORT, 1, 1 },       // Photometric: MinIsBlack
+        { 277, SHORT, 1, 1 },       // SamplesPerPixel
+        { 284, SHORT, 1, 1 },       // PlanarConfig: contig
+        { 317, SHORT, 1, 2 },       // Predictor: horizontal
+        { 322, LONG, 1, 1 },        // TileWidth
+        { 323, LONG, 1, TH },       // TileLength
+        { 324, LONG, W, offsets },  // TileOffsets
+        { 325, LONG, W, sizes },    // TileByteCounts
+    };
+    put(file, uint32_t(std::size(tags)), 2);
+    for (auto& t : tags) {
+        put(file, t[0], 2);
+        put(file, t[1], 2);
+        put(file, t[2], 4);
+        put(file, t[3], 4);
+    }
+    put(file, 0, 4);
+
+    Filesystem::IOMemReader inproxy(file);
+    auto in = ImageInput::open("mem.tif", nullptr, &inproxy);
+    OIIO_CHECK_ASSERT(in);
+    if (!in)
+        return;
+    const ImageSpec& spec = in->spec();
+    OIIO_CHECK_EQUAL(spec.width, int(W));
+    OIIO_CHECK_EQUAL(spec.height, int(H));
+    OIIO_CHECK_EQUAL(spec.tile_height, int(TH));
+    Bytes buf(size_t(W) * H, 0);
+    // The reader only decodes tiles in parallel if it may use threads and
+    // there is a thread pool.
+    in->threads(0);
+    int threads = OIIO::get_int_attribute("threads");
+    OIIO::attribute("threads", 4);
+    OIIO_CHECK_ASSERT(
+        in->read_native_tiles(0, 0, 0, W, 0, H, 0, 1, buf.data()));
+    OIIO::attribute("threads", threads);
+    bool match = true;
+    for (uint32_t y = 0; y < H; ++y)
+        for (uint32_t x = 0; x < W; ++x)
+            match &= buf[size_t(y) * W + x] == 1 + (x % nblobs) * H + y;
+    OIIO_CHECK_ASSERT(match);
+}
+
+
+
+// While a multi-tile or multi-strip read waits for the thread pool, the
+// calling thread may run other queued tasks, including a read of another
+// subimage of the same file. That must not disturb either read. The
+// subimages differ in size, tile size and pixel values, and the first has
+// more tiles than are decoded at once.
+static void
+test_tiff_read_during_read(bool tiled)
+{
+    if (onlyformat.size() && onlyformat != "tiff")
+        return;
+    print("Testing TIFF read of a file from within a read of it ({})\n",
+          tiled ? "tiles" : "strips");
+    const int res[2] = { 1040, 520 }, tilesize[2] = { 16, 64 };
+    std::vector<unsigned char> pixels[2], file;
+    {
+        Filesystem::IOVecOutput outproxy(file);
+        ImageSpec specs[2];
+        for (int s = 0; s < 2; ++s) {
+            specs[s] = ImageSpec(res[s], res[s], 1, TypeUInt8);
+            if (tiled)
+                specs[s].tile_width = specs[s].tile_height = tilesize[s];
+            specs[s].attribute("compression", "zip");
+            pixels[s].resize(specs[s].image_bytes());
+            for (size_t i = 0; i < pixels[s].size(); ++i)
+                pixels[s][i] = (unsigned char)(s * 100 + i % 97);
+        }
+        auto out = ImageOutput::create("tiff", &outproxy);
+        OIIO_CHECK_ASSERT(out && out->open("mem.tif", 2, specs));
+        for (int s = 0; out && s < 2; ++s) {
+            if (s)
+                OIIO_CHECK_ASSERT(out->open("mem.tif", specs[s],
+                                            ImageOutput::AppendSubimage));
+            OIIO_CHECK_ASSERT(out->write_image(TypeUInt8, pixels[s].data()));
+        }
+        OIIO_CHECK_ASSERT(out && out->close());
+    }
+
+    int threads = OIIO::get_int_attribute("threads");
+    OIIO::attribute("threads", 4);
+    thread_pool* pool = default_thread_pool();
+    Filesystem::IOMemReader inproxy(file);
+    auto in = ImageInput::open("mem.tif", nullptr, &inproxy);
+    OIIO_CHECK_ASSERT(in);
+    if (in) {
+        std::vector<unsigned char> buf[2];
+        bool ok[2] = { false, false };
+        auto read  = [&](int s) {
+            buf[s].resize(pixels[s].size());
+            ok[s] = tiled ? in->read_native_tiles(s, 0, 0, res[s], 0, res[s], 0,
+                                                  1, buf[s].data())
+                          : in->read_native_scanlines(s, 0, 0, res[s], 0,
+                                                      buf[s].data());
+        };
+        // Keep every pool thread busy, so that the read of subimage 1 stays
+        // queued until this thread runs it while reading subimage 0.
+        std::atomic<int> nblocked(0);
+        std::atomic<bool> release(false);
+        task_set tasks(pool);
+        const int nworkers = pool->size();
+        for (int i = 0; i < nworkers; ++i)
+            tasks.push(pool->push([&](int) {
+                ++nblocked;
+                while (!release)
+                    Sysutil::usleep(1000);
+            }));
+        while (nblocked < nworkers)
+            Sysutil::usleep(1000);
+        tasks.push(pool->push([&](int) { read(1); }));
+        read(0);
+        release = true;
+        tasks.wait();
+        for (int s = 0; s < 2; ++s) {
+            OIIO_CHECK_ASSERT(ok[s]);
+            OIIO_CHECK_ASSERT(buf[s] == pixels[s]);
+        }
+    }
+    OIIO::attribute("threads", threads);
+}
+
+
+
 // Explicit-subimage reads must use the requested MIP level's dimensions even
 // if the ImageInput is currently positioned on a different one. DDS uses the
 // base class read_native_scanlines loop.
@@ -1142,7 +1325,8 @@ test_read_other_miplevel()
     // 64x64 8-bit luminance DDS with a full MIP chain
     const uint32_t W = 64, nmips = 7;
     std::vector<unsigned char> file = { 'D', 'D', 'S', ' ' };
-    auto put32                      = [&](uint32_t x) {
+    file.reserve(128);  // avoids a gcc 16 stringop-overflow false positive
+    auto put32 = [&](uint32_t x) {
         for (int i = 0; i < 4; ++i)
             file.push_back((unsigned char)(x >> (8 * i)));
     };
@@ -1565,6 +1749,9 @@ main(int argc, char* argv[])
     test_read_tricky_sizes();
     test_span_nonzero_origin();
     test_tiff_unassoc_reads();
+    test_tiff_many_tiles();
+    test_tiff_read_during_read(true);
+    test_tiff_read_during_read(false);
     test_read_other_miplevel();
     test_psd_read_other_subimage();
     test_raw_ioproxy();
