@@ -291,6 +291,11 @@ OpenImageIO understands.
     PNG preserves these values in the cLLI chunk when supported by libpng.
     Each element must be in [0, 2147483647]. Missing values are never
     inferred from the pixels.
+
+    These levels describe the entire sequence. OpenImageIO does not
+    recalculate them after pixel edits. If an edit changes the light
+    levels, update them for the sequence or remove the attribute
+    (for example, with ``oiiotool --eraseattrib CLLI``).
 ```
 
 ```{eval-rst}

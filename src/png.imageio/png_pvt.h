@@ -892,7 +892,8 @@ write_info(png_structp& sp, png_infop& ip, int& color_type, ImageSpec& spec,
                            mdcv_error);
     }
 
-    if (const auto* clli = spec.find_attribute(CLLI_ATTR)) {
+    const auto* clli = spec.find_attribute(CLLI_ATTR);
+    if (clli) {
 #ifdef OIIO_PNG_WRITE_CLLI
         if (clli->type() == TypeDesc(TypeDesc::INT, 2) && clli->nvalues() == 1
             && clli->get<int>(0) >= 0 && clli->get<int>(1) >= 0) {
