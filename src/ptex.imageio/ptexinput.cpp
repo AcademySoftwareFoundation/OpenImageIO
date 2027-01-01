@@ -4,6 +4,7 @@
 
 #include <Ptexture.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 
@@ -69,11 +70,13 @@ private:
         if (m_ptex)
             m_ptex->release();
         m_ptex     = NULL;
+        m_numFaces = 0;
         m_subimage = -1;
         m_miplevel = -1;
     }
 
     void get_ptex_metadata(PtexMetaData* pmeta);
+    bool reader_failed(int subimage, Ptex::Res res, PtexFaceData* facedata);
 };
 
 
@@ -119,6 +122,7 @@ constexpr int ptex_header_size = 64;
 // resolution of 2^20 in each dimension -- well beyond anything real.
 constexpr uint32_t ptex_max_channels = 1024;
 constexpr uint32_t ptex_max_levels   = 20;
+constexpr int ptex_max_reslog2       = 20;
 
 // Maximum plausible expansion of a zlib-compressed block. zlib's theoretical
 // worst case is ~1032:1; we use a looser bound so that we never reject a valid
@@ -324,12 +328,9 @@ PtexInput::open(const std::string& name, ImageSpec& newspec)
 
     Ptex::String perr;
     m_ptex = PtexTexture::open(name.c_str(), perr, true /*premultiply*/);
-    if (!perr.empty()) {
-        if (m_ptex) {
-            m_ptex->release();
-            m_ptex = NULL;
-        }
-        errorfmt("{}", perr.c_str());
+    if (!m_ptex || !perr.empty()) {
+        errorfmt("{}",
+                 perr.empty() ? "Could not open Ptex file" : perr.c_str());
         close();
         return false;
     }
@@ -351,7 +352,7 @@ bool
 PtexInput::seek_subimage(int subimage, int miplevel)
 {
     // Range check before the "already there" early out, so that the -1 pair
-    // we leave behind on a rejected seek can't satisfy it.
+    // of a reader with no current subimage can't satisfy it.
     if (subimage < 0 || subimage >= m_numFaces || miplevel < 0)
         return false;
 
@@ -360,6 +361,12 @@ PtexInput::seek_subimage(int subimage, int miplevel)
 
     const Ptex::FaceInfo& pface = m_ptex->getFaceInfo(subimage);
     Ptex::Res faceres           = pface.res;
+    if (faceres.ulog2 < 0 || faceres.ulog2 > ptex_max_reslog2
+        || faceres.vlog2 < 0 || faceres.vlog2 > ptex_max_reslog2) {
+        errorfmt("Invalid Ptex resolution (log2 {} x {}) for face {}",
+                 int(faceres.ulog2), int(faceres.vlog2), subimage);
+        return false;
+    }
 
     // Check the miplevel before adopting the new face, so that probing for a
     // level this face doesn't have leaves the reader on the one it was on.
@@ -376,15 +383,43 @@ PtexInput::seek_subimage(int subimage, int miplevel)
     default: errorfmt("Ptex with unknown data format"); return false;
     }
 
-    m_subimage   = subimage;
-    m_faceres    = faceres;
-    m_miplevel   = miplevel;
-    m_mipfaceres = Ptex::Res(std::max(0, m_faceres.ulog2 - miplevel),
-                             std::max(0, m_faceres.vlog2 - miplevel));
+    Ptex::Res mipfaceres(std::max(0, faceres.ulog2 - miplevel),
+                         std::max(0, faceres.vlog2 - miplevel));
+    ImageSpec newspec(mipfaceres.u(), mipfaceres.v(), m_ptex->numChannels(),
+                      format);
+    const int maxres = 1 << ptex_max_reslog2;
+    if (!check_open(newspec,
+                    { 0, maxres, 0, maxres, 0, 1, 0, int(ptex_max_channels) }))
+        return false;
 
-    m_spec = ImageSpec(std::max(1, m_faceres.u() >> miplevel),
-                       std::max(1, m_faceres.v() >> miplevel),
-                       m_ptex->numChannels(), format);
+    // The tiling is that of this MIP level's data, which is stored (or
+    // generated) independently of the full resolution face.
+    PtexFaceData* facedata = m_ptex->getData(subimage, mipfaceres);
+    if (!facedata || reader_failed(subimage, mipfaceres, facedata)) {
+        errorfmt("Could not read Ptex face data for face {}", subimage);
+        if (facedata)
+            facedata->release();
+        return false;
+    }
+    bool tiled        = facedata->isTiled();
+    Ptex::Res tileres = tiled ? facedata->tileRes() : mipfaceres;
+    facedata->release();
+    if (tileres.ulog2 < 0 || tileres.ulog2 > mipfaceres.ulog2
+        || tileres.vlog2 < 0 || tileres.vlog2 > mipfaceres.vlog2) {
+        errorfmt("Invalid Ptex tile size for face {}", subimage);
+        return false;
+    }
+
+    m_subimage         = subimage;
+    m_miplevel         = miplevel;
+    m_faceres          = faceres;
+    m_mipfaceres       = mipfaceres;
+    m_isTiled          = tiled;
+    m_tileres          = tileres;
+    m_ntilesu          = mipfaceres.ntilesu(tileres);
+    m_spec             = newspec;
+    m_spec.tile_width  = tileres.u();
+    m_spec.tile_height = tileres.v();
 
     m_spec.alpha_channel = m_ptex->alphaChannel();
 
@@ -395,31 +430,6 @@ PtexInput::seek_subimage(int subimage, int miplevel)
 
     if (m_ptex->hasEdits())
         m_spec.attribute("ptex:hasEdits", (int)1);
-
-    PtexFaceData* facedata = m_ptex->getData(m_subimage, m_faceres);
-    if (!facedata) {
-        // getData() returns null if the Ptex reader hit an error while
-        // lazily reading this face's data -- e.g. a corrupt or truncated
-        // per-face block whose size the 64-byte header check can't catch.
-        errorfmt("Could not read Ptex face data for face {}", m_subimage);
-        // m_spec and m_faceres already describe this face, so don't leave it
-        // current -- the early out above would hand it back as usable.
-        m_subimage = -1;
-        m_miplevel = -1;
-        m_spec     = ImageSpec();
-        return false;
-    }
-    m_isTiled = facedata->isTiled();
-    if (m_isTiled) {
-        m_tileres          = facedata->tileRes();
-        m_spec.tile_width  = m_tileres.u();
-        m_spec.tile_height = m_tileres.v();
-        m_ntilesu          = m_faceres.ntilesu(m_tileres);
-    } else {
-        // Always make it look tiled
-        m_spec.tile_width  = m_spec.width;
-        m_spec.tile_height = m_spec.height;
-    }
 
     std::string wrapmode;
     if (m_ptex->uBorderMode() == Ptex::m_clamp)
@@ -454,8 +464,22 @@ PtexInput::seek_subimage(int subimage, int miplevel)
     if (miplevel == 0 && nmiplevels > 1)
         m_spec.attribute("oiio:miplevels", nmiplevels);
 
-    facedata->release();
     return true;
+}
+
+
+
+// Once a Ptex reader has flagged a read error, getData() stops returning its
+// cached face data and makes a new constant "error face" for every call.
+// Errors that Ptex doesn't flag itself (it misses some) can't be seen at all.
+bool
+PtexInput::reader_failed(int subimage, Ptex::Res res, PtexFaceData* facedata)
+{
+    PtexFaceData* again = m_ptex->getData(subimage, res);
+    bool failed         = !again || again->getData() != facedata->getData();
+    if (again)
+        again->release();
+    return failed;
 }
 
 
@@ -548,10 +572,26 @@ PtexInput::read_native_tile(int subimage, int miplevel, int x, int y, int /*z*/,
         return false;
     }
 
+    // Tile indexing below is only valid for the layout seek_subimage() saw.
+    if (facedata->isTiled() != m_isTiled
+        || (m_isTiled && !(facedata->tileRes() == m_tileres))) {
+        errorfmt("Could not read Ptex face data for face {}", m_subimage);
+        facedata->release();
+        return false;
+    }
+
     PtexFaceData* f = facedata;
     if (m_isTiled) {
-        int tileno = y / m_spec.tile_height * m_ntilesu + x / m_spec.tile_width;
-        f          = facedata->getTile(tileno);
+        int tx = x / m_spec.tile_width;
+        int ty = y / m_spec.tile_height;
+        if (x < 0 || y < 0 || tx >= m_ntilesu
+            || ty >= m_mipfaceres.ntilesv(m_tileres)) {
+            errorfmt("Tile at ({},{}) is outside Ptex face {}", x, y,
+                     m_subimage);
+            facedata->release();
+            return false;
+        }
+        f = facedata->getTile(ty * m_ntilesu + tx);
         if (!f) {
             // getTile() returns null on a failed tile read.
             errorfmt("Could not read Ptex tile for face {}", m_subimage);
@@ -560,12 +600,24 @@ PtexInput::read_native_tile(int subimage, int miplevel, int x, int y, int /*z*/,
         }
     }
 
-    bool ok        = true;
-    void* tiledata = f->getData();
-    if (tiledata) {
-        memcpy(data, tiledata, m_spec.tile_bytes());
+    bool ok              = false;
+    const void* tiledata = f->getData();
+    auto dst = make_span(static_cast<std::byte*>(data), m_spec.tile_bytes());
+    if (!tiledata || reader_failed(m_subimage, m_mipfaceres, facedata)) {
+        errorfmt("Could not read Ptex pixel data for face {}", m_subimage);
+    } else if (f->isConstant()) {
+        // A constant face or tile holds just one pixel: replicate it.
+        size_t filled = std::min(m_spec.pixel_bytes(), dst.size());
+        memcpy(dst.data(), tiledata, filled);
+        for (; filled < dst.size(); filled *= 2)
+            memcpy(dst.data() + filled, dst.data(),
+                   std::min(filled, dst.size() - filled));
+        ok = true;
+    } else if (f->res() == m_tileres) {
+        memcpy(dst.data(), tiledata, dst.size());
+        ok = true;
     } else {
-        ok = false;
+        errorfmt("Ptex face {} data is the wrong size", m_subimage);
     }
 
     if (m_isTiled)
