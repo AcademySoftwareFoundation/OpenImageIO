@@ -819,6 +819,62 @@ test_failed_read(bool tiled, int autotile)
 
 
 
+// get_tile for coordinates outside the image has no tile to return.
+static void
+test_get_tile_out_of_range()
+{
+    Strutil::print("\nTesting get_tile outside the image\n");
+    const int res = 256;
+    const ustring names[] = { ustring("oor_untiled.null?RES=256x256"),
+                              ustring("oor_tiled.null?RES=256x256&TILE=64x64") };
+    for (int autotile : { 0, 64 }) {
+        std::shared_ptr<ImageCache> ic = ImageCache::create(false);
+        ic->attribute("autotile", autotile);
+        for (ustring name : names) {
+            ImageCache::Tile* tile = ic->get_tile(name, 0, 0, res - 1, res - 1,
+                                                  0);
+            OIIO_CHECK_ASSERT(tile != nullptr);
+            ic->release_tile(tile);
+            const int outside[][3] = { { -1, 0, 0 },     { -64, 0, 0 },
+                                       { -1024, 0, 0 },  { 0, -1024, 0 },
+                                       { 0, 0, -1 },     { 0, 0, 1 },
+                                       { res, 0, 0 },    { 0, res, 0 },
+                                       { 102400, 0, 0 }, { 0, 102400, 0 },
+                                       { 0, 0, 102400 } };
+            for (auto& p : outside)
+                OIIO_CHECK_ASSERT(ic->get_tile(name, 0, 0, p[0], p[1], p[2])
+                                  == nullptr);
+        }
+    }
+}
+
+
+
+// A MIP level whose tile count does not fit in an int.
+static void
+test_huge_tile_count()
+{
+    Strutil::print("\nTesting image with 2^31 or more tiles\n");
+    // The images are about 2 GB, which the default limit rejects on a
+    // machine with less memory than that.
+    int old_limit = OIIO::get_int_attribute("limits:imagesize_MB");
+    OIIO::attribute("limits:imagesize_MB", 4096);
+    const char* args = "&TILE=1x1&CHANNELS=1&TYPE=uint8";
+    // 2^31 - 2^20 tiles is accepted, 2^31 is not
+    OIIO_CHECK_ASSERT(
+        ImageInput::open(Strutil::format("ok.null?RES=1048576x2047{}", args)));
+    std::string toomany = Strutil::format("bad.null?RES=1048576x2048{}", args);
+    OIIO_CHECK_ASSERT(!ImageInput::open(toomany));
+    OIIO_CHECK_ASSERT(Strutil::contains(OIIO::geterror(), "too many tiles"));
+    std::shared_ptr<ImageCache> ic = ImageCache::create(false);
+    ImageSpec spec;
+    OIIO_CHECK_ASSERT(!ic->get_imagespec(ustring(toomany), spec));
+    OIIO_CHECK_ASSERT(Strutil::contains(ic->geterror(), "too many tiles"));
+    OIIO::attribute("limits:imagesize_MB", old_limit);
+}
+
+
+
 int
 main(int /*argc*/, char* /*argv*/[])
 {
@@ -844,6 +900,8 @@ main(int /*argc*/, char* /*argv*/[])
     test_failed_read(false, 0);
     test_failed_read(false, 16);
     test_failed_read(true, 0);
+    test_get_tile_out_of_range();
+    test_huge_tile_count();
 
     auto ic = ImageCache::create();
     Strutil::print("\n\n{}\n", ic->getstats(5));
