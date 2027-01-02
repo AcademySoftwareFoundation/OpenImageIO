@@ -105,6 +105,8 @@ ImageViewer::ImageViewer(bool use_ocio, const std::string& image_color_space,
         m_palette = QPalette();
     QApplication::setPalette(m_palette);  // FIXME -- why not work?
     this->setPalette(m_palette);
+#else
+    iv_set_dark_style(darkPalette());
 #endif
 
     slideTimer       = new IvTimer();
@@ -1194,6 +1196,21 @@ ImageViewer::moveToNewWindow()
         imageViewer->current_image(0);
         imageViewer->raise();
         imageViewer->activateWindow();
+    }
+#else
+    // Hand the image to a new iv process, and stop showing it here.
+    if (IvImage* img = cur()) {
+        std::vector<std::string> args { "-F" };
+        if (rawcolor())
+            args.emplace_back("--rawcolor");
+        if (m_useOCIO)
+            for (auto a : { "--image-color-space", m_ocioColourSpace.c_str(),
+                            "--display", m_ocioDisplay.c_str(), "--view",
+                            m_ocioView.c_str() })
+                args.emplace_back(a);
+        args.emplace_back(img->name());
+        if (iv_launch(args))
+            closeImg();
     }
 #endif
 }
@@ -2689,6 +2706,11 @@ ImageViewer::about()
         tr("<p><b>iv</b> is the image viewer for OpenImageIO.</p>"
            "<p>(c) Copyright Contributors to the OpenImageIO project.</p>"
            "<p>See <a href='https://openimageio.org'>https://openimageio.org</a> for details.</p>"));
+#else
+    iv_message(this, "About iv",
+               "iv is the image viewer for OpenImageIO.\n\n"
+               "(c) Copyright Contributors to the OpenImageIO project.\n\n"
+               "See https://openimageio.org for details.");
 #endif
 }
 

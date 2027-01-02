@@ -84,8 +84,12 @@ iv_str(const QString& s)
     return s.toStdString();
 }
 
+#elif defined(IV_USE_IMGUI)
+
+#    include "ivui_imgui.h"
+
 #else
-#    error "Build problem? IV_USE_QT is not defined."
+#    error "Build problem? Neither IV_USE_QT nor IV_USE_IMGUI is defined."
 #endif
 
 
