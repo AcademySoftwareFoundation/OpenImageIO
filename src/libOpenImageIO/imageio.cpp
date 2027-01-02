@@ -29,20 +29,40 @@
 OIIO_NAMESPACE_BEGIN
 
 static int
+threads_env()
+{
+    return Strutil::from_string<int>(
+        Sysutil::getenv("OPENIMAGEIO_THREADS", Sysutil::getenv("CUE_THREADS")));
+}
+
+
+
+static int
 threads_default()
 {
-    int n = Strutil::from_string<int>(
-        Sysutil::getenv("OPENIMAGEIO_THREADS", Sysutil::getenv("CUE_THREADS")));
+    int n = threads_env();
     if (n < 1)
         n = Sysutil::hardware_concurrency();
     return n;
+}
+
+
+
+/// Default for the `exr_threads` attribute, which unlike `threads` accepts -1
+/// to disable OpenEXR's thread pools. The clamp in threads_default() turns that
+/// into the core count, so set_exr_threads() could never see it.
+static int
+exr_threads_default()
+{
+    int n = threads_env();
+    return n == -1 ? -1 : threads_default();
 }
 
 // Global private data
 namespace pvt {
 std::recursive_mutex imageio_mutex;
 atomic_int oiio_threads(threads_default());
-atomic_int oiio_exr_threads(threads_default());
+atomic_int oiio_exr_threads(exr_threads_default());
 atomic_int oiio_read_chunk(256);
 atomic_int oiio_try_all_readers(1);
 #ifndef OIIO_OPENEXR_CORE_DEFAULT
