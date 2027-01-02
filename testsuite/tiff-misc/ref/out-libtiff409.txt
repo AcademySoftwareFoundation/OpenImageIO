@@ -114,5 +114,14 @@ avg=0.501961,0.501961,0.501961
 nchannels=4
 avg=0.501961,0.501961,0.501961
 Keywords=alphabet ObjectName=Title
+oiiotool ERROR: read : "src/missing-tile-offsets.tif": Missing data for tile 2
+Full command line was:
+> oiiotool --oiioattrib try_all_readers 0 src/missing-tile-offsets.tif -o out.exr
+oiiotool ERROR: read : "src/missing-strip-offsets.tif": Missing data for strip 2
+Full command line was:
+> oiiotool --oiioattrib try_all_readers 0 src/missing-strip-offsets.tif -o out.exr
+oiiotool ERROR: read : "src/missing-strip-offsets-ycbcr.tif": Missing data for strip 2
+Full command line was:
+> oiiotool --oiioattrib try_all_readers 0 src/missing-strip-offsets-ycbcr.tif -o out.exr
 Comparing "check1.tif" and "ref/check1.tif"
 PASS

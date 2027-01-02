@@ -372,6 +372,22 @@ build, no OIIO), then check the latest release.
   simple. If the latest release still has it, report upstream.
 - Seen: OpenJPH 0.32.0 `param_nlt::read` overflowed a heap buffer on
   LUT-style NLT markers with 8-bit points; fixed in 0.33.0.
+- Before settling for a bump, find out why the new release rejects the file
+  and try variants. libtiff 4.7.2 rejected the fuzzer's file, but not the
+  same defect with slightly different tag counts (C-9).
+
+### C-9. Library repairs a corrupt index and "reads" absent data
+A lenient library patches up a bad offset/size table, so reads of blocks that
+are not in the file succeed with made-up pixels. A tiny file then costs the
+full declared image, which can sit under the 1 GB floor of the ratio guard.
+- Find: warnings such as "ignoring and calculating"; a fuzz timeout whose
+  stack is ordinary per-pixel work.
+- Fix: check the library's offset for each block before reading it. Do not
+  reject at open: the blocks that are present stay readable.
+- Seen: tiff, uncompressed with a short TileOffsets/StripOffsets. libtiff
+  zero-fills the offsets, and estimates the byte counts if the first two
+  differ, so each missing tile or strip decoded from offset 0, the file
+  header (`check_strile_offset`).
 
 
 ## D. Structure walking: loops, recursion, state
