@@ -166,6 +166,12 @@ private:
     // Are we fairly certain that the spec is describing RGB values?
     bool source_is_rgb(const ImageSpec& spec);
 
+    // Number of tiles needed to cover [begin,end) along one axis.
+    static size_t tiles_in_range(int begin, int end, int tilesize)
+    {
+        return size_t((int64_t(end) - begin + tilesize - 1) / tilesize);
+    }
+
     // If we're at scanline y, where does the next strip start?
     int next_strip_boundary(int y)
     {
@@ -1738,10 +1744,9 @@ TIFFOutput::write_tiles(int xbegin, int xend, int ybegin, int yend, int zbegin,
     // uncommon cases with strips. This covers most real-world cases.
     thread_pool* pool = default_thread_pool();
     OIIO_DASSERT(m_spec.tile_depth >= 1);
-    size_t ntiles = size_t(
-        (xend - xbegin + m_spec.tile_width - 1) / m_spec.tile_width
-        * (yend - ybegin + m_spec.tile_height - 1) / m_spec.tile_height
-        * (zend - zbegin + m_spec.tile_depth - 1) / m_spec.tile_depth);
+    size_t ntiles = tiles_in_range(xbegin, xend, m_spec.tile_width)
+                    * tiles_in_range(ybegin, yend, m_spec.tile_height)
+                    * tiles_in_range(zbegin, zend, m_spec.tile_depth);
     bool parallelize =
         // more than one tile, or no point parallelizing
         ntiles > 1
@@ -1780,7 +1785,8 @@ TIFFOutput::write_tiles(int xbegin, int xend, int ybegin, int yend, int zbegin,
     std::vector<std::vector<unsigned char>> tilebuf(ntiles);
     size_t cbound = compressBound((uLong)tile_bytes);
     std::unique_ptr<char[]> compressed_scratch(new char[ntiles * cbound]);
-    unsigned long* compressed_len = OIIO_ALLOCA(unsigned long, ntiles);
+    unsigned long* compressed_len;
+    OIIO_ALLOCATE_STACK_OR_HEAP(compressed_len, unsigned long, ntiles);
 
     if (format == TypeDesc::UNKNOWN && xstride == AutoStride)
         xstride = m_spec.pixel_bytes(true);
