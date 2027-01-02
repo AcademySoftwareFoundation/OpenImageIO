@@ -7550,7 +7550,7 @@ Oiiotool::getargs(int argc, char* argv[])
       .help("Render text into the current image (options: x=, y=, size=, color=)")
       .OTACTION(action_text);
     ap.arg("--demosaic")
-      .help("Demosaic (options: pattern=%s, algorithm=%s, layout=%s, white_balance=%f:R,G1,G2,B)")
+      .help("Demosaic (options: pattern=%s, algorithm=%s, layout=%s, white_balance=%f:R,G1,B,G2)")
       .OTACTION(action_demosaic);
 
     ap.separator("Manipulating channels or subimages:");

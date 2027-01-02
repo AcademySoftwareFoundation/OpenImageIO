@@ -1024,7 +1024,7 @@ demosaic(ImageBuf& dst, const ImageBuf& src, KWArgs options, ROI roi,
                 custom_white_balance_RGBG[0] = pv.get_float_indexed(0);
                 custom_white_balance_RGBG[1] = pv.get_float_indexed(1);
                 custom_white_balance_RGBG[2] = pv.get_float_indexed(2);
-                custom_white_balance_RGBG[3] = custom_white_balance_RGBG[2];
+                custom_white_balance_RGBG[3] = custom_white_balance_RGBG[1];
             } else {
                 dst.errorfmt("ImageBufAlgo::demosaic() invalid white balance");
             }
