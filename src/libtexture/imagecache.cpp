@@ -323,15 +323,17 @@ LevelInfo::LevelInfo(ImageSpec* spec_, ImageDims* dims_)
     autotiled             = false;
     // Allocate bit field for which tiles have been read at least once.
     if (!onetile) {
-        nxtiles = (dims.width + dims.tile_width - 1) / dims.tile_width;
-        nytiles = (dims.height + dims.tile_height - 1) / dims.tile_height;
-        nztiles = (dims.depth + dims.tile_depth - 1) / dims.tile_depth;
+        nxtiles = int((int64_t(dims.width) + dims.tile_width - 1)
+                      / dims.tile_width);
+        nytiles = int((int64_t(dims.height) + dims.tile_height - 1)
+                      / dims.tile_height);
+        nztiles = int((int64_t(dims.depth) + dims.tile_depth - 1)
+                      / dims.tile_depth);
     }
-    int total_tiles = nxtiles * nytiles * nztiles;
-    OIIO_DASSERT(total_tiles >= 1);
-    const int sz = round_to_multiple(total_tiles, 64) / 64;
-    tiles_read   = new atomic_ll[sz];
-    for (int i = 0; i < sz; i++)
+    OIIO_DASSERT(nxtiles >= 1 && nytiles >= 1 && nztiles >= 1);
+    const size_t nwords = tiles_read_words();
+    tiles_read          = new atomic_ll[nwords];
+    for (size_t i = 0; i < nwords; ++i)
         tiles_read[i] = 0;
 }
 
@@ -353,10 +355,29 @@ LevelInfo::LevelInfo(const LevelInfo& src)
         polecolor.reset(new float[2 * nchannels]);
         std::copy_n(src.polecolor.get(), 2 * nchannels, polecolor.get());
     }
-    int nwords = round_to_multiple(nxtiles * nytiles * nztiles, 64) / 64;
-    tiles_read = new atomic_ll[nwords];
-    for (int i = 0; i < nwords; ++i)
+    const size_t nwords = tiles_read_words();
+    tiles_read          = new atomic_ll[nwords];
+    for (size_t i = 0; i < nwords; ++i)
         tiles_read[i] = src.tiles_read[i].load();
+}
+
+
+
+LevelInfo::LevelInfo(LevelInfo&& src) noexcept
+    : m_dims(src.m_dims)
+    , polecolor(std::move(src.polecolor))
+    , tiles_read(src.tiles_read)
+    , nxtiles(src.nxtiles)
+    , nytiles(src.nytiles)
+    , nztiles(src.nztiles)
+    , nchannels(src.nchannels)
+    , full_pixel_range(src.full_pixel_range)
+    , onetile(src.onetile)
+    , polecolorcomputed(src.polecolorcomputed)
+    , untiled(src.untiled)
+    , autotiled(src.autotiled)
+{
+    src.tiles_read = nullptr;
 }
 
 
@@ -944,7 +965,7 @@ ImageCacheFile::open(ImageCachePerThreadInfo* thread_info)
                 dims = find_or_create_dims(nsubimages, nmip, tempspec);
                 OIIO_DASSERT(dims);
             }
-            si.levels.emplace_back(LevelInfo(sispec, dims));
+            si.levels.emplace_back(sispec, dims);
             si.levels.back().untiled   = lvl_untiled;
             si.levels.back().autotiled = lvl_autotiled;
             ++nmip;
@@ -994,7 +1015,7 @@ ImageCacheFile::open(ImageCachePerThreadInfo* thread_info)
                     dims = find_or_create_dims(nsubimages, nmip, s);
                     OIIO_DASSERT(dims);
                 }
-                si.levels.emplace_back(LevelInfo(sispec, dims));
+                si.levels.emplace_back(sispec, dims);
             }
         }
         if (si.untiled && !imagecache().accept_untiled())
@@ -1935,15 +1956,19 @@ ImageCacheTile::read(ImageCachePerThreadInfo* thread_info)
         const ImageDims& dims(si.leveldims(m_id.miplevel()));
         m_tile_width = dims.tile_width;
         OIIO_DASSERT(m_tile_width > 0);
-        int whichtile = ((m_id.x() - dims.x) / dims.tile_width)
-                        + ((m_id.y() - dims.y) / dims.tile_height) * lev.nxtiles
-                        + ((m_id.z() - dims.z) / dims.tile_depth)
-                              * (lev.nxtiles * lev.nytiles);
-        int index     = whichtile / 64;
-        int64_t bitmask = int64_t(1ULL << (whichtile & 63));
-        int64_t oldval  = lev.tiles_read[index].fetch_or(bitmask);
-        if (oldval & bitmask)  // Was it previously read?
-            file.register_redundant_tile(si.get_tile_bytes(m_id.miplevel()));
+        int64_t xtile = (int64_t(m_id.x()) - dims.x) / dims.tile_width;
+        int64_t ytile = (int64_t(m_id.y()) - dims.y) / dims.tile_height;
+        int64_t ztile = (int64_t(m_id.z()) - dims.z) / dims.tile_depth;
+        if (xtile >= 0 && xtile < lev.nxtiles && ytile >= 0
+            && ytile < lev.nytiles && ztile >= 0 && ztile < lev.nztiles) {
+            int64_t whichtile = xtile
+                                + (ytile + ztile * lev.nytiles) * lev.nxtiles;
+            int64_t bitmask   = int64_t(1ULL << (whichtile & 63));
+            int64_t oldval = lev.tiles_read[whichtile / 64].fetch_or(bitmask);
+            if (oldval & bitmask)  // Was it previously read?
+                file.register_redundant_tile(
+                    si.get_tile_bytes(m_id.miplevel()));
+        }
     } else {
         // (! m_valid)
         m_used = false;  // Don't let it hold mem if invalid
@@ -3856,6 +3881,10 @@ ImageCacheImpl::get_tile(ImageHandle* file, Perthread* thread_info,
         return nullptr;
     const SubimageInfo& si(file->subimageinfo(subimage));
     const ImageDims& dims(si.leveldims(miplevel));
+    if (x < dims.x || x >= dims.x + dims.width || y < dims.y
+        || y >= dims.y + dims.height || z < dims.z
+        || z >= dims.z + std::max(dims.depth, 1))
+        return nullptr;
     // Snap x,y,z to the corner of the tile
     int xtile = (x - dims.x) / dims.tile_width;
     int ytile = (y - dims.y) / dims.tile_height;

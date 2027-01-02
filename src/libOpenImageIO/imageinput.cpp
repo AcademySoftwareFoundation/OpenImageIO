@@ -1927,6 +1927,22 @@ ImageInput::check_open(const ImageSpec& spec, ROI range, uint64_t /*flags*/)
             spec.format, OIIO::pvt::limit_imagesize_MB);
         return false;
     }
+    // Tiles are commonly counted and indexed with an int.
+    if (spec.tile_width) {
+        auto ntiles = [](int size, int tilesize) {
+            return (uint64_t(size) + tilesize - 1) / tilesize;
+        };
+        uint64_t nxy = ntiles(spec.width, spec.tile_width)
+                       * ntiles(spec.height, spec.tile_height);
+        if (nxy > uint64_t(intmax)
+            || nxy * ntiles(spec.depth, spec.tile_depth) > uint64_t(intmax)) {
+            errorfmt(
+                "{} image of {}x{}x{} with tile size {}x{}x{} has too many tiles. Possible corrupt input?",
+                format_name(), spec.width, spec.height, spec.depth,
+                spec.tile_width, spec.tile_height, spec.tile_depth);
+            return false;
+        }
+    }
     return true;  // all is ok
 }
 

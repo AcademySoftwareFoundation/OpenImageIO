@@ -341,7 +341,15 @@ public:
 
         LevelInfo(ImageSpec* spec, ImageDims* dims = nullptr);
         LevelInfo(const LevelInfo& src);  // needed for vector<LevelInfo>
+        LevelInfo(LevelInfo&& src) noexcept;
         ~LevelInfo() { delete[] tiles_read; }
+
+        /// Number of 64-bit words in the `tiles_read` bitfield.
+        size_t tiles_read_words() const
+        {
+            size_t ntiles = size_t(nxtiles) * size_t(nytiles) * size_t(nztiles);
+            return ntiles / 64 + (ntiles % 64 ? 1 : 0);
+        }
     };
 
     /// Info for each subimage

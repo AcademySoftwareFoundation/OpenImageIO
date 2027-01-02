@@ -25,9 +25,7 @@ heapsize<ImageCacheFile::LevelInfo>(const ImageCacheFile::LevelInfo& lvl)
 {
     size_t size = heapsize(lvl.polecolor);
     if (lvl.tiles_read) {
-        const size_t total_tiles   = lvl.nxtiles * lvl.nytiles * lvl.nztiles;
-        const size_t bitfield_size = round_to_multiple(total_tiles, 64) / 64;
-        size += sizeof(atomic_ll) * bitfield_size;
+        size += sizeof(atomic_ll) * lvl.tiles_read_words();
     }
     return size;
 }
