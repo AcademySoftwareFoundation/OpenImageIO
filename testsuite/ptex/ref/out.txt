@@ -353,6 +353,239 @@ src/triangle.ptx     :    4 x    4, 3 channel, float ptex
       Constant: Yes
       Constant Color: 0.316691 0.450849 0.591512 (float)
       Monochrome: No
+Reading src/tiled.ptx
+src/tiled.ptx        :   16 x   16, 3 channel, uint8 ptex
+    4 subimages: 16x16 [u8,u8,u8], 16x8 [u8,u8,u8], 8x8 [u8,u8,u8], 8x8 [u8,u8,u8]
+ subimage  0:   16 x   16, 3 channel, uint8 ptex
+    MIP-map levels: 16x16 8x8 4x4 2x2 1x1
+    SHA-1: 22C65B2EF7C085BDB740685C193601FC1002525F
+    channel list: R, G, B
+    tile size: 4 x 4
+    wrapmode: "clamp,clamp"
+    oiio:miplevels: 5
+    oiio:subimages: 4
+    ptex:meshType: "quad"
+    MIP 0 of 5 (16 x 16):
+      Stats Min: 0 0 0 (of 255)
+      Stats Max: 255 255 255 (of 255)
+      Stats Avg: 113.13 83.62 120.13 (of 255)
+      Stats StdDev: 86.42 74.63 83.24 (of 255)
+      Stats NanCount: 0 0 0 
+      Stats InfCount: 0 0 0 
+      Stats FiniteCount: 256 256 256 
+      Constant: No
+      Monochrome: No
+    MIP 1 of 5 (8 x 8):
+      Stats Min: 9 9 9 (of 255)
+      Stats Max: 247 247 247 (of 255)
+      Stats Avg: 113.50 84.00 120.50 (of 255)
+      Stats StdDev: 86.29 74.38 83.05 (of 255)
+      Stats NanCount: 0 0 0 
+      Stats InfCount: 0 0 0 
+      Stats FiniteCount: 64 64 64 
+      Constant: No
+      Monochrome: No
+    MIP 2 of 5 (4 x 4):
+      Stats Min: 10 20 26 (of 255)
+      Stats Max: 230 230 230 (of 255)
+      Stats Avg: 113.50 84.00 120.50 (of 255)
+      Stats StdDev: 85.17 72.90 81.73 (of 255)
+      Stats NanCount: 0 0 0 
+      Stats InfCount: 0 0 0 
+      Stats FiniteCount: 16 16 16 
+      Constant: No
+      Monochrome: No
+    MIP 3 of 5 (2 x 2):
+      Stats Min: 10 20 30 (of 255)
+      Stats Max: 196 196 196 (of 255)
+      Stats Avg: 113.50 84.00 120.50 (of 255)
+      Stats StdDev: 80.52 66.69 76.24 (of 255)
+      Stats NanCount: 0 0 0 
+      Stats InfCount: 0 0 0 
+      Stats FiniteCount: 4 4 4 
+      Constant: No
+      Monochrome: No
+    MIP 4 of 5 (1 x 1):
+      Stats Min: 114 84 121 (of 255)
+      Stats Max: 114 84 121 (of 255)
+      Stats Avg: 114.00 84.00 121.00 (of 255)
+      Stats StdDev: 0.00 0.00 0.00 (of 255)
+      Stats NanCount: 0 0 0 
+      Stats InfCount: 0 0 0 
+      Stats FiniteCount: 1 1 1 
+      Constant: Yes
+      Constant Color: 114.00 84.00 121.00 (of 255)
+      Monochrome: No
+ subimage  1:   16 x    8, 3 channel, uint8 ptex
+    MIP-map levels: 16x8 8x4 4x2 2x1 1x1
+    SHA-1: 0540EB09CBA582BF12BA8FCA1E1B2D0C0EAC9A8B
+    channel list: R, G, B
+    tile size: 8 x 2
+    wrapmode: "clamp,clamp"
+    oiio:miplevels: 5
+    ptex:meshType: "quad"
+    MIP 0 of 5 (16 x 8):
+      Stats Min: 5 0 0 (of 255)
+      Stats Max: 142 240 224 (of 255)
+      Stats Avg: 69.75 113.75 110.88 (of 255)
+      Stats StdDev: 39.61 79.66 74.62 (of 255)
+      Stats NanCount: 0 0 0 
+      Stats InfCount: 0 0 0 
+      Stats FiniteCount: 128 128 128 
+      Constant: No
+      Monochrome: No
+    MIP 1 of 5 (8 x 4):
+      Stats Min: 5 6 7 (of 255)
+      Stats Max: 133 232 208 (of 255)
+      Stats Avg: 69.75 113.75 110.88 (of 255)
+      Stats StdDev: 38.89 79.31 73.11 (of 255)
+      Stats NanCount: 0 0 0 
+      Stats InfCount: 0 0 0 
+      Stats FiniteCount: 32 32 32 
+      Constant: No
+      Monochrome: No
+    MIP 2 of 5 (4 x 2):
+      Stats Min: 24 15 43 (of 255)
+      Stats Max: 115 216 176 (of 255)
+      Stats Avg: 69.75 113.75 110.75 (of 255)
+      Stats StdDev: 34.72 76.45 65.27 (of 255)
+      Stats NanCount: 0 0 0 
+      Stats InfCount: 0 0 0 
+      Stats FiniteCount: 8 8 8 
+      Constant: No
+      Monochrome: No
+    MIP 3 of 5 (2 x 1):
+      Stats Min: 60 43 109 (of 255)
+      Stats Max: 79 184 112 (of 255)
+      Stats Avg: 69.50 113.50 110.50 (of 255)
+      Stats StdDev: 9.50 70.50 1.50 (of 255)
+      Stats NanCount: 0 0 0 
+      Stats InfCount: 0 0 0 
+      Stats FiniteCount: 2 2 2 
+      Constant: No
+      Monochrome: No
+    MIP 4 of 5 (1 x 1):
+      Stats Min: 70 114 111 (of 255)
+      Stats Max: 70 114 111 (of 255)
+      Stats Avg: 70.00 114.00 111.00 (of 255)
+      Stats StdDev: 0.00 0.00 0.00 (of 255)
+      Stats NanCount: 0 0 0 
+      Stats InfCount: 0 0 0 
+      Stats FiniteCount: 1 1 1 
+      Constant: Yes
+      Constant Color: 70.00 114.00 111.00 (of 255)
+      Monochrome: No
+ subimage  2:    8 x    8, 3 channel, uint8 ptex
+    MIP-map levels: 8x8 4x4 2x2 1x1
+    SHA-1: 0895BBD12B6649359B1802EA0909CC4345ED9EA4
+    channel list: R, G, B
+    tile size: 8 x 8
+    wrapmode: "clamp,clamp"
+    oiio:miplevels: 4
+    ptex:meshType: "quad"
+    MIP 0 of 4 (8 x 8):
+      Stats Min: 0 100 0 (of 255)
+      Stats Max: 200 100 200 (of 255)
+      Stats Avg: 100.00 100.00 100.00 (of 255)
+      Stats StdDev: 100.00 0.00 100.00 (of 255)
+      Stats NanCount: 0 0 0 
+      Stats InfCount: 0 0 0 
+      Stats FiniteCount: 64 64 64 
+      Constant: No
+      Monochrome: No
+    MIP 1 of 4 (4 x 4):
+      Stats Min: 100 100 100 (of 255)
+      Stats Max: 100 100 100 (of 255)
+      Stats Avg: 100.00 100.00 100.00 (of 255)
+      Stats StdDev: 0.00 0.00 0.00 (of 255)
+      Stats NanCount: 0 0 0 
+      Stats InfCount: 0 0 0 
+      Stats FiniteCount: 16 16 16 
+      Constant: Yes
+      Constant Color: 100.00 100.00 100.00 (of 255)
+      Monochrome: Yes
+    MIP 2 of 4 (2 x 2):
+      Stats Min: 100 100 100 (of 255)
+      Stats Max: 100 100 100 (of 255)
+      Stats Avg: 100.00 100.00 100.00 (of 255)
+      Stats StdDev: 0.00 0.00 0.00 (of 255)
+      Stats NanCount: 0 0 0 
+      Stats InfCount: 0 0 0 
+      Stats FiniteCount: 4 4 4 
+      Constant: Yes
+      Constant Color: 100.00 100.00 100.00 (of 255)
+      Monochrome: Yes
+    MIP 3 of 4 (1 x 1):
+      Stats Min: 100 100 100 (of 255)
+      Stats Max: 100 100 100 (of 255)
+      Stats Avg: 100.00 100.00 100.00 (of 255)
+      Stats StdDev: 0.00 0.00 0.00 (of 255)
+      Stats NanCount: 0 0 0 
+      Stats InfCount: 0 0 0 
+      Stats FiniteCount: 1 1 1 
+      Constant: Yes
+      Constant Color: 100.00 100.00 100.00 (of 255)
+      Monochrome: Yes
+ subimage  3:    8 x    8, 3 channel, uint8 ptex
+    MIP-map levels: 8x8 4x4 2x2 1x1
+    SHA-1: 8CD16DC44C664274E951FCB31556DF40FDC8AB3E
+    channel list: R, G, B
+    tile size: 8 x 8
+    wrapmode: "clamp,clamp"
+    oiio:miplevels: 4
+    ptex:meshType: "quad"
+    MIP 0 of 4 (8 x 8):
+      Stats Min: 64 128 192 (of 255)
+      Stats Max: 64 128 192 (of 255)
+      Stats Avg: 64.00 128.00 192.00 (of 255)
+      Stats StdDev: 0.00 0.00 0.00 (of 255)
+      Stats NanCount: 0 0 0 
+      Stats InfCount: 0 0 0 
+      Stats FiniteCount: 64 64 64 
+      Constant: Yes
+      Constant Color: 64.00 128.00 192.00 (of 255)
+      Monochrome: No
+    MIP 1 of 4 (4 x 4):
+      Stats Min: 64 128 192 (of 255)
+      Stats Max: 64 128 192 (of 255)
+      Stats Avg: 64.00 128.00 192.00 (of 255)
+      Stats StdDev: 0.00 0.00 0.00 (of 255)
+      Stats NanCount: 0 0 0 
+      Stats InfCount: 0 0 0 
+      Stats FiniteCount: 16 16 16 
+      Constant: Yes
+      Constant Color: 64.00 128.00 192.00 (of 255)
+      Monochrome: No
+    MIP 2 of 4 (2 x 2):
+      Stats Min: 64 128 192 (of 255)
+      Stats Max: 64 128 192 (of 255)
+      Stats Avg: 64.00 128.00 192.00 (of 255)
+      Stats StdDev: 0.00 0.00 0.00 (of 255)
+      Stats NanCount: 0 0 0 
+      Stats InfCount: 0 0 0 
+      Stats FiniteCount: 4 4 4 
+      Constant: Yes
+      Constant Color: 64.00 128.00 192.00 (of 255)
+      Monochrome: No
+    MIP 3 of 4 (1 x 1):
+      Stats Min: 64 128 192 (of 255)
+      Stats Max: 64 128 192 (of 255)
+      Stats Avg: 64.00 128.00 192.00 (of 255)
+      Stats StdDev: 0.00 0.00 0.00 (of 255)
+      Stats NanCount: 0 0 0 
+      Stats InfCount: 0 0 0 
+      Stats FiniteCount: 1 1 1 
+      Constant: Yes
+      Constant Color: 64.00 128.00 192.00 (of 255)
+      Monochrome: No
+tiled-face0-mip1.tif :    8 x    8, 3 channel, uint8 tiff
+    SHA-1: 0B1A9DEB044A99FCA432CEE93D11FCFBA8FDF666
+tiled-face0-mip2.tif :    4 x    4, 3 channel, uint8 tiff
+    SHA-1: 6C057D4C7E2C73C6AE27C9402C170DE944A74D35
+tiled-face1-mip1.tif :    8 x    4, 3 channel, uint8 tiff
+    SHA-1: 42A33B3EABE4F89E8619F2E83E15BC4E15EC17FE
+tiled-face1-mip2.tif :    4 x    2, 3 channel, uint8 tiff
+    SHA-1: FA03A057B32EF111592EBFEE87A9CC21221968D7
 oiiotool ERROR: read : "src/truncated-header.ptx": file is too small to contain a Ptex header
 Full command line was:
 > oiiotool --info --hash src/truncated-header.ptx
@@ -371,3 +604,10 @@ Full command line was:
 oiiotool ERROR: read : "src/bad-nfaces.ptx": Ptex header block sizes exceed the file size (corrupt header?)
 Full command line was:
 > oiiotool --info --hash src/bad-nfaces.ptx
+PtexReader error: unzip failed, file corrupt PtexFile: src/corrupt-tile.ptx
+oiiotool ERROR: -info : SHA-1: Could not read Ptex pixel data for face 0
+Full command line was:
+> oiiotool --info --hash src/corrupt-tile.ptx
+src/corrupt-tile.ptx :   16 x   16, 3 channel, uint8 ptex (4 subimages +mipmap))
+PtexReader error: unzip failed, file corrupt PtexFile: src/corrupt-face.ptx
+PtexReader error: unzip failed, file corrupt PtexFile: src/corrupt-face.ptx
