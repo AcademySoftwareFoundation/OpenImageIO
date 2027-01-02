@@ -2177,6 +2177,7 @@ INCLUDE_FILE_PATTERNS  = *.h
 
 PREDEFINED             = DOXYGEN_SHOULD_SKIP_THIS \
                          OIIO_DOXYGEN:=1 \
+                         OIIO_IMAGEIO_ABI:=303 \
                          OIIO_NO_SANITIZE_ADDRESS:= \
                          OIIO_NO_SANITIZE_UNDEFINED:= \
                          OIIO_API:= \

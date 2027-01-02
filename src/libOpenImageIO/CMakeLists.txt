@@ -57,6 +57,7 @@ set (libOpenImageIO_srcs
                           icc.cpp imagebuf.cpp
                           imageinput.cpp imageio.cpp imageioplugin.cpp
                           imageoutput.cpp
+                          imageinput_v3_1.cpp imageoutput_v3_1.cpp
                           iptc.cpp xmp.cpp
                           color_ocio.cpp
                           maketexture.cpp
@@ -222,6 +223,10 @@ if (CMAKE_UNITY_BUILD)
         endif ()
     endforeach ()
     set_property (SOURCE ${iba_sources} APPEND PROPERTY SKIP_UNITY_BUILD_INCLUSION TRUE)
+    # These define the same static functions and macros as each other
+    set_property (SOURCE imageinput.cpp imageinput_v3_1.cpp
+                         imageoutput.cpp imageoutput_v3_1.cpp
+                  APPEND PROPERTY SKIP_UNITY_BUILD_INCLUSION TRUE)
     set_property (SOURCE ../openvdb.imageio/openvdbinput.cpp APPEND PROPERTY SKIP_UNITY_BUILD_INCLUSION TRUE)
 endif ()
 
@@ -297,6 +302,14 @@ if (OIIO_BUILD_TESTS AND BUILD_TESTING)
                           FOLDER "Unit Tests" NO_INSTALL)
     add_test (unit_imageinout ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/imageinout_test)
     set_tests_properties (unit_imageinout PROPERTIES PROCESSORS 2 COST 30)
+
+    fancy_add_executable (NAME imageio_abi_test SRC imageio_abi_test.cpp
+                          LINK_LIBRARIES OpenImageIO
+                          FOLDER "Unit Tests" NO_INSTALL)
+    # Shares the test format and checks with testsuite/abi-plugins
+    target_include_directories (imageio_abi_test PRIVATE
+                                ${PROJECT_SOURCE_DIR}/testsuite/abi-plugins/src)
+    add_test (unit_imageio_abi ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/imageio_abi_test)
 
     fancy_add_executable (NAME imagespeed_test SRC imagespeed_test.cpp
                           LINK_LIBRARIES OpenImageIO

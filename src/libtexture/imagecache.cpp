@@ -363,7 +363,8 @@ LevelInfo::LevelInfo(const LevelInfo& src)
 
 ImageCacheFile::ImageCacheFile(ImageCacheImpl& imagecache,
                                ImageCachePerThreadInfo* /*thread_info*/,
-                               ustring filename, ImageInput::Creator creator,
+                               ustring filename,
+                               OIIO::pvt::InputCreator creator,
                                const ImageSpec* config)
     : m_filename(filename)
     , m_used(true)
@@ -418,7 +419,7 @@ ImageCacheFile::~ImageCacheFile()
 
 
 void
-ImageCacheFile::reset(ImageInput::Creator creator, const ImageSpec* config)
+ImageCacheFile::reset(OIIO::pvt::InputCreator creator, const ImageSpec* config)
 {
     m_inputcreator = creator;
     m_configspec.reset(config ? new ImageSpec(*config) : nullptr);
@@ -426,7 +427,7 @@ ImageCacheFile::reset(ImageInput::Creator creator, const ImageSpec* config)
 
 
 
-std::shared_ptr<ImageInput>
+std::shared_ptr<OIIO::ImageInput>
 ImageCacheFile::get_imageinput(ImageCachePerThreadInfo* /*thread_info*/)
 {
 #if defined(__GLIBCXX__) && __GLIBCXX__ < 20160822
@@ -444,7 +445,7 @@ ImageCacheFile::get_imageinput(ImageCachePerThreadInfo* /*thread_info*/)
 
 
 void
-ImageCacheFile::set_imageinput(std::shared_ptr<ImageInput> newval)
+ImageCacheFile::set_imageinput(std::shared_ptr<OIIO::ImageInput> newval)
 {
     if (newval)
         imagecache().incr_open_files();
@@ -452,7 +453,7 @@ ImageCacheFile::set_imageinput(std::shared_ptr<ImageInput> newval)
     // Older gcc libstdc++ does not properly support std::atomic
     // operations on std::shared_ptr, despite it being a C++11
     // feature. No choice but to lock.
-    std::shared_ptr<ImageInput> oldval;
+    std::shared_ptr<OIIO::ImageInput> oldval;
     {
         recursive_timed_lock_guard guard(m_input_mutex);
         oldval  = m_input;
@@ -732,13 +733,13 @@ clamp_dimensions(ImageSpec& spec)
 
 
 
-std::shared_ptr<ImageInput>
+std::shared_ptr<OIIO::ImageInput>
 ImageCacheFile::open(ImageCachePerThreadInfo* thread_info)
 {
     // Simple case -- no lock needed: atomically retrieve a shared pointer
     // to the ImageInput. If it exists, return it. Unless the file is
     // marked as broken, in which case return an empty pointer.
-    std::shared_ptr<ImageInput> inp = get_imageinput(thread_info);
+    std::shared_ptr<OIIO::ImageInput> inp = get_imageinput(thread_info);
     if (m_broken)
         return {};
     if (inp)
@@ -773,8 +774,10 @@ ImageCacheFile::open(ImageCachePerThreadInfo* thread_info)
     if (imagecache().unassociatedalpha())
         configspec.attribute("oiio:UnassociatedAlpha", 1);
 
+    std::string creation_error;
     if (m_inputcreator)
-        inp.reset(m_inputcreator());
+        inp = OIIO::pvt::create_input<OIIO::ImageInput>(m_inputcreator,
+                                                        creation_error);
     else {
         // If we are trusting extensions and this isn't a special "REST-ful"
         // name construction, just open with the extension in order to skip
@@ -785,19 +788,22 @@ ImageCacheFile::open(ImageCachePerThreadInfo* thread_info)
             fmt = OIIO::Filesystem::extension(m_filename.string(), false);
         else
             fmt = m_filename.string();
-        inp = ImageInput::create(fmt, false, &configspec, nullptr,
-                                 m_imagecache.plugin_searchpath());
+        inp = OIIO::ImageInput::create(fmt, false, &configspec, nullptr,
+                                       m_imagecache.plugin_searchpath());
+        if (!inp)
+            creation_error = OIIO::geterror();
     }
 
     //! helper: use `return invalid_file("error message")` whenever an error occurs
-    auto invalid_file = [&](string_view error) -> std::shared_ptr<ImageInput> {
+    auto invalid_file =
+        [&](string_view error) -> std::shared_ptr<OIIO::ImageInput> {
         inp.reset();
         mark_broken(error);  // Note: this already calls invalidate_spec()
         return {};
     };
 
     if (!inp)
-        return invalid_file(OIIO::geterror());
+        return invalid_file(creation_error);
 
     ImageSpec nativespec, tempspec;
     mark_not_broken();
@@ -1130,7 +1136,7 @@ ImageCacheFile::read_tile(ImageCachePerThreadInfo* thread_info,
     if (si.unmipped && miplevel != 0)
         return read_unmipped(thread_info, id, data);
 
-    std::shared_ptr<ImageInput> inp = open(thread_info);
+    std::shared_ptr<OIIO::ImageInput> inp = open(thread_info);
     if (!inp)
         return false;
 
@@ -1307,7 +1313,8 @@ ImageCacheFile::read_unmipped(ImageCachePerThreadInfo* thread_info,
 // of reading a "tile" from a file that's scanline-oriented.
 bool
 ImageCacheFile::read_untiled(ImageCachePerThreadInfo* thread_info,
-                             ImageInput* inp, const TileID& id, void* data)
+                             OIIO::ImageInput* inp, const TileID& id,
+                             void* data)
 {
     const int subimage         = id.subimage();
     const int miplevel         = id.miplevel();
@@ -1430,7 +1437,7 @@ ImageCacheFile::close()
 {
     // Clearing the m_input will close and free it when no other threads
     // are still hanging onto it.
-    std::shared_ptr<ImageInput> empty;
+    std::shared_ptr<OIIO::ImageInput> empty;
     set_imageinput(empty);
 }
 
@@ -1569,8 +1576,8 @@ ImageCacheFile::heapsize() const
 ImageCacheFile*
 ImageCacheImpl::find_file(ustring filename,
                           ImageCachePerThreadInfo* thread_info,
-                          ImageInput::Creator creator, const ImageSpec* config,
-                          bool replace)
+                          OIIO::pvt::InputCreator creator,
+                          const ImageSpec* config, bool replace)
 {
     // Debugging aid: attribute "substitute_image" forces all image
     // references to be to one named file.
@@ -3522,7 +3529,7 @@ ImageCacheImpl::get_thumbnail(ImageCacheFile* file,
                               ImageCachePerThreadInfo* thread_info,
                               ImageBuf& thumb, int subimage)
 {
-    std::shared_ptr<ImageInput> inp = file->open(thread_info);
+    std::shared_ptr<OIIO::ImageInput> inp = file->open(thread_info);
     if (!inp)
         return false;  // indicates a broken file
     return inp->get_thumbnail(thumb, subimage);
@@ -3928,7 +3935,7 @@ ImageCacheImpl::tile_pixels(ImageCache::Tile* tile, TypeDesc& format) const
 
 
 bool
-ImageCacheImpl::add_file(ustring filename, ImageInput::Creator creator,
+ImageCacheImpl::add_file(ustring filename, OIIO::pvt::InputCreator creator,
                          const ImageSpec* config, bool replace)
 {
     ImageCachePerThreadInfo* thread_info = get_perthread_info();
@@ -5008,7 +5015,16 @@ ImageCache::tile_pixels(Tile* tile, TypeDesc& format) const
 
 
 bool
-ImageCache::add_file(ustring filename, ImageInput::Creator creator,
+ImageCache::add_file(ustring filename, v3_3::ImageInput::Creator creator,
+                     const ImageSpec* config, bool replace)
+{
+    return m_impl->add_file(filename, creator, config, replace);
+}
+
+
+
+bool
+ImageCache::add_file(ustring filename, v3_1::ImageInput::Creator creator,
                      const ImageSpec* config, bool replace)
 {
     return m_impl->add_file(filename, creator, config, replace);

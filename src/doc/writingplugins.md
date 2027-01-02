@@ -384,6 +384,38 @@ library to perform the actual JPEG encoding.
 :language: cpp
 ```
 
+## Plugins and ABI versions
+
+The `name_imageio_version` symbol tells OpenImageIO which version of the
+ImageInput and ImageOutput base classes the plugin was compiled against:
+
+| Version | Constant                  | Base classes                                               |
+| ------- | ------------------------- | ---------------------------------------------------------- |
+| 303     | `OIIO_PLUGIN_VERSION_3_3` | `OIIO::v3_3::ImageInput`, `OIIO::v3_3::ImageOutput`        |
+| 27      | `OIIO_PLUGIN_VERSION_3_1` | `OIIO::v3_1::ImageInput`, `OIIO::v3_1::ImageOutput`        |
+
+Unqualified `OIIO::ImageInput` and `OIIO::ImageOutput` refer to the v3_3
+classes, and `OIIO_PLUGIN_VERSION` is 303, so new plugins that follow the
+instructions in this chapter do not need to do anything special.
+
+Plugins compiled against OpenImageIO 3.1 or 3.2 have version 27 and can still
+be loaded. Applications may use either version of the classes, and their
+`create()` and `open()` methods work with both kinds of plugin, adapting those
+of the other version as needed. Plugins with any other version are ignored.
+
+- To deliberately keep using the older classes, define `OIIO_DEFAULT_ABI` as 301
+  or 302 (for the API of OpenImageIO 3.1 or 3.2) before including any
+  OpenImageIO header, or for the whole project in your build system. Then
+  `OIIO::ImageInput`, `OIIO::ImageOutput`, and `OIIO_PLUGIN_VERSION` all refer
+  to the older version, and the source code of the plugin needs no changes.
+  Applications can do this, too.
+- A mismatch between the declared version and the actual base class is
+  undefined behavior.
+- An older plugin should use the same OpenImageIO library as the application.
+  If it causes a second, older OpenImageIO library to be loaded into the same
+  process, then error messages and `threads()` settings may be lost.
+
+
 ## Tips and Conventions
 
 OpenImageIO's main goal is to hide all the pesky details of individual file

@@ -220,6 +220,7 @@ macro (oiio_add_all_tests)
     # Tests that build a nested consumer project against the installed
     # package; skipped for static builds (see OIIO_STATIC_BUILD above).
     oiio_add_tests (cmake-consumer docs-examples-cpp
+                    abi-v3_1 abi-plugins
                     DISABLEVAR OIIO_STATIC_BUILD)
 
     # Freestanding tests:

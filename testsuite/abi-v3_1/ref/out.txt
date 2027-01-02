@@ -1,0 +1,10 @@
+Testing tif
+Testing exr
+Testing jpg
+Testing custom reader
+Done, 0 failures
+OK
+OIIO_DEFAULT_ABI 301, 0 failures
+OK
+OIIO_DEFAULT_ABI 302, 0 failures
+OK

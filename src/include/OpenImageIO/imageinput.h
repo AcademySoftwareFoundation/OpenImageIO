@@ -3,20 +3,34 @@
 // https://github.com/AcademySoftwareFoundation/OpenImageIO
 
 
-// This header defines class ImageInput. It is included by imageio.h, which is
-// what applications should include. Including this directly does the same.
+// This header defines ImageInput for ONE ABI version, selected by OIIO_IMAGEIO_ABI:
+// 301 for v3_1::ImageInput, 303 for v3_3::ImageInput. It deliberately has no include
+// guard, because imageio.h includes it once for each version.
+//
+// Applications should include imageio.h. Including this directly does the same.
+//
+// To change the class in a way that breaks the ABI, use
+//     #if OIIO_IMAGEIO_ABI >= 303
+// around the new declarations. What the other versions see must never change.
 
-#if !defined(OPENIMAGEIO_IMAGEIO_H) && !defined(OIIO_DOXYGEN)
+#ifndef OIIO_IMAGEIO_ABI
 #    include <OpenImageIO/imageio.h>
-#elif !defined(OPENIMAGEIO_IMAGEINPUT_H)
-#    define OPENIMAGEIO_IMAGEINPUT_H
+#else
 
+#    if OIIO_IMAGEIO_ABI == 301
 OIIO_NAMESPACE_3_1_BEGIN
+#    elif OIIO_IMAGEIO_ABI == 303
+OIIO_NAMESPACE_3_3_BEGIN
+#    else
+#        error "Unknown OIIO_IMAGEIO_ABI"
+#    endif
 
 
 /// ImageInput abstracts the reading of an image file in a file
 /// format-agnostic manner.
 class OIIO_API ImageInput {
+    // N.B. Any virtual method added here must also be added to
+    // ImageInput_abi_wrapper in imageioplugin.cpp.
 public:
     /// unique_ptr to an ImageInput
     using unique_ptr = std::unique_ptr<ImageInput>;
@@ -1484,9 +1498,16 @@ private:
     void append_error(string_view message) const; // add to error message
 
     /// declare friend heapsize and footprint definitions
-    template <typename T> friend size_t pvt::heapsize(const T&);
+    template <typename T> friend size_t v3_1::pvt::heapsize(const T&);
+#    ifndef OIIO_DOXYGEN
+    friend struct v3_1::pvt::ImageInputAccess;
+#    endif
 };
 
+#if OIIO_IMAGEIO_ABI == 301
 OIIO_NAMESPACE_3_1_END
+#else
+OIIO_NAMESPACE_3_3_END
+#endif
 
-#endif /* OPENIMAGEIO_IMAGEINPUT_H */
+#endif /* OIIO_IMAGEIO_ABI */

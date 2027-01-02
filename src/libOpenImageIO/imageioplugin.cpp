@@ -22,8 +22,8 @@
 OIIO_NAMESPACE_BEGIN
 using namespace pvt;
 
-typedef std::map<std::string, ImageInput::Creator> InputPluginMap;
-typedef std::map<std::string, ImageOutput::Creator> OutputPluginMap;
+typedef std::map<std::string, InputCreator> InputPluginMap;
+typedef std::map<std::string, OutputCreator> OutputPluginMap;
 typedef const char* (*PluginLibVersionFunc)();
 
 namespace {
@@ -69,9 +69,9 @@ add_if_missing(std::vector<std::string>& vec, const std::string& val)
 // Same as declare_imageio_format except that ownership of imageio_mutex is implied
 void
 declare_imageio_format_locked(const std::string& format_name,
-                              ImageInput::Creator input_creator,
+                              InputCreator input_creator,
                               const char** input_extensions,
-                              ImageOutput::Creator output_creator,
+                              OutputCreator output_creator,
                               const char** output_extensions,
                               const char* lib_version)
 {
@@ -187,6 +187,26 @@ is_imageio_format_name(string_view name)
 OIIO_NAMESPACE_3_1_END
 
 
+OIIO_NAMESPACE_3_3_BEGIN
+
+/// Register the input and output 'create' routine and list of file
+/// extensions for a particular format.
+void
+declare_imageio_format(const std::string& format_name,
+                       ImageInput::Creator input_creator,
+                       const char** input_extensions,
+                       ImageOutput::Creator output_creator,
+                       const char** output_extensions, const char* lib_version)
+{
+    std::lock_guard<std::recursive_mutex> lock(OIIO::pvt::imageio_mutex);
+    declare_imageio_format_locked(format_name, input_creator, input_extensions,
+                                  output_creator, output_extensions,
+                                  lib_version);
+}
+
+OIIO_NAMESPACE_3_3_END
+
+
 
 OIIO_NAMESPACE_BEGIN
 
@@ -212,13 +232,20 @@ catalog_plugin(const std::string& format_name,
 
     Plugin::Handle handle = Plugin::open(plugin_fullpath);
     if (!handle) {
+        OIIO::debugfmt("OpenImageIO: could not load plugin \"{}\": {}\n",
+                       plugin_fullpath, Plugin::geterror());
         return;
     }
 
     std::string version_function = format_name + "_imageio_version";
     int* plugin_version = (int*)Plugin::getsym(handle,
                                                version_function.c_str());
-    if (!plugin_version || *plugin_version != OIIO_PLUGIN_VERSION) {
+    int version         = plugin_version ? *plugin_version : 0;
+    if (version != OIIO_PLUGIN_VERSION_3_1
+        && version != OIIO_PLUGIN_VERSION_3_3) {
+        OIIO::debugfmt(
+            "OpenImageIO: ignoring plugin \"{}\" with incompatible version {}\n",
+            plugin_fullpath, version);
         Plugin::close(handle);
         return;
     }
@@ -231,12 +258,22 @@ catalog_plugin(const std::string& format_name,
     plugin_filepaths[format_name] = plugin_fullpath;
     plugin_handles[format_name]   = handle;
 
-    ImageInput::Creator input_creator = (ImageInput::Creator)
-        Plugin::getsym(handle, format_name + "_input_imageio_create");
+    void* input_sym = Plugin::getsym(handle,
+                                     format_name + "_input_imageio_create");
+    InputCreator input_creator;
+    if (version == OIIO_PLUGIN_VERSION_3_3)
+        input_creator = (v3_3::ImageInput::Creator)input_sym;
+    else
+        input_creator = (v3_1::ImageInput::Creator)input_sym;
     const char** input_extensions = (const char**)
         Plugin::getsym(handle, format_name + "_input_extensions");
-    ImageOutput::Creator output_creator = (ImageOutput::Creator)
-        Plugin::getsym(handle, format_name + "_output_imageio_create");
+    void* output_sym = Plugin::getsym(handle,
+                                      format_name + "_output_imageio_create");
+    OutputCreator output_creator;
+    if (version == OIIO_PLUGIN_VERSION_3_3)
+        output_creator = (v3_3::ImageOutput::Creator)output_sym;
+    else
+        output_creator = (v3_1::ImageOutput::Creator)output_sym;
     const char** output_extensions = (const char**)
         Plugin::getsym(handle, format_name + "_output_extensions");
 
@@ -503,8 +540,8 @@ pvt::catalog_all_plugins(std::string searchpath)
     auto current_input_formats = input_formats;  // do a copy
     for (auto&& f : current_input_formats) {
         lock.unlock();
-        // ImageInput::create will take a lock of imageio_mutex
-        auto inp = ImageInput::create(f.first);
+        std::string error;  // ignored: the caller didn't ask for this format
+        auto inp = create_input<ImageInput>(f.second, error);
         lock.lock();
         if (inp && inp->supports("procedural"))
             procedural_plugins.insert(f.first);
@@ -533,11 +570,12 @@ OIIO_NAMESPACE_END
 OIIO_NAMESPACE_3_1_BEGIN
 
 
-std::unique_ptr<ImageOutput>
-ImageOutput::create(string_view filename, Filesystem::IOProxy* ioproxy,
+template<class IO>
+static std::unique_ptr<IO>
+create_image_output(string_view filename, Filesystem::IOProxy* ioproxy,
                     string_view plugin_searchpath)
 {
-    std::unique_ptr<ImageOutput> out;
+    std::unique_ptr<IO> out;
     if (filename.empty()) {  // Can't even guess if no filename given
         OIIO::errorfmt("ImageOutput::create() called with no filename");
         return out;
@@ -550,7 +588,7 @@ ImageOutput::create(string_view filename, Filesystem::IOProxy* ioproxy,
         format = filename;
     }
 
-    ImageOutput::Creator create_function = nullptr;
+    OutputCreator create_function;
     {  // scope the lock:
         std::unique_lock<std::recursive_mutex> lock(imageio_mutex);
 
@@ -587,13 +625,11 @@ ImageOutput::create(string_view filename, Filesystem::IOProxy* ioproxy,
         }
     }
 
-    OIIO_ASSERT(create_function != nullptr);
-    try {
-        out = std::unique_ptr<ImageOutput>(create_function());
-    } catch (...) {
-        // Safety in case the ctr throws an exception
-        out.reset();
-    }
+    OIIO_ASSERT(create_function);
+    std::string creation_error;
+    out = create_output<IO>(create_function, creation_error);
+    if (!creation_error.empty())
+        OIIO::errorfmt("{}", creation_error);
     if (out && ioproxy) {
         if (!out->supports("ioproxy")) {
             OIIO::errorfmt(
@@ -609,14 +645,15 @@ ImageOutput::create(string_view filename, Filesystem::IOProxy* ioproxy,
 
 
 
-std::unique_ptr<ImageInput>
-ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
+template<class II>
+static std::unique_ptr<II>
+create_image_input(string_view filename, bool do_open, const ImageSpec* config,
                    Filesystem::IOProxy* ioproxy, string_view plugin_searchpath)
 {
     // In case the 'filename' was really a REST-ful URI with query/config
     // details tacked on to the end, strip them off so we can correctly
     // extract the file extension.
-    std::unique_ptr<ImageInput> in;
+    std::unique_ptr<II> in;
     std::map<std::string, std::string> args;
     std::string filename_stripped;
 
@@ -651,7 +688,7 @@ ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
             ioproxy = p->get<Filesystem::IOProxy*>();
     }
 
-    ImageInput::Creator create_function = nullptr;
+    InputCreator create_function;
     {  // scope the lock:
         std::unique_lock<std::recursive_mutex> lock(imageio_mutex);
 
@@ -673,7 +710,7 @@ ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
     }
 
     // Remember which prototypes we've already tried, so we don't double dip.
-    std::vector<ImageInput::Creator> formats_tried;
+    std::vector<InputCreator> formats_tried;
 
     std::string specific_error;
     if (create_function && filename != format) {
@@ -682,7 +719,7 @@ ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
         // when somebody will have an incorrectly-named file, let's
         // deal with it robustly.
         formats_tried.push_back(create_function);
-        in = std::unique_ptr<ImageInput>(create_function());
+        in = create_input<II>(create_function, specific_error);
         if (!do_open && in) {
             // We created the ImageInput but we don't need a full open yet
             if ((ioproxy && in->supports("ioproxy") && in->valid_file(ioproxy))
@@ -752,12 +789,8 @@ ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
             formats_tried.push_back(plugin->second);  // remember
 
             ImageSpec tmpspec;
-            try {
-                ImageInput::Creator create_function = plugin->second;
-                in = std::unique_ptr<ImageInput>(create_function());
-            } catch (...) {
-                // Safety in case the ctr throws an exception
-            }
+            std::string ignored_error;
+            in = create_input<II>(plugin->second, ignored_error);
             if (!in)
                 continue;
 
@@ -832,7 +865,10 @@ ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
         return in;
     }
 
-    in = std::unique_ptr<ImageInput>(create_function());
+    std::string creation_error;
+    in = create_input<II>(create_function, creation_error);
+    if (!creation_error.empty())
+        OIIO::errorfmt("{}", creation_error);
     if (in && ioproxy) {
         if (!in->supports("ioproxy")) {
             OIIO::errorfmt(
@@ -847,4 +883,817 @@ ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
 }
 
 
+
+std::unique_ptr<ImageOutput>
+ImageOutput::create(string_view filename, Filesystem::IOProxy* ioproxy,
+                    string_view plugin_searchpath)
+{
+    return v3_1::create_image_output<ImageOutput>(filename, ioproxy,
+                                                  plugin_searchpath);
+}
+
+
+
+std::unique_ptr<ImageInput>
+ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
+                   Filesystem::IOProxy* ioproxy, string_view plugin_searchpath)
+{
+    return v3_1::create_image_input<ImageInput>(filename, do_open, config,
+                                                ioproxy, plugin_searchpath);
+}
+
 OIIO_NAMESPACE_3_1_END
+
+
+OIIO_NAMESPACE_3_3_BEGIN
+
+std::unique_ptr<ImageOutput>
+ImageOutput::create(string_view filename, Filesystem::IOProxy* ioproxy,
+                    string_view plugin_searchpath)
+{
+    return v3_1::create_image_output<ImageOutput>(filename, ioproxy,
+                                                  plugin_searchpath);
+}
+
+
+
+std::unique_ptr<ImageInput>
+ImageInput::create(string_view filename, bool do_open, const ImageSpec* config,
+                   Filesystem::IOProxy* ioproxy, string_view plugin_searchpath)
+{
+    return v3_1::create_image_input<ImageInput>(filename, do_open, config,
+                                                ioproxy, plugin_searchpath);
+}
+
+OIIO_NAMESPACE_3_3_END
+
+
+
+OIIO_NAMESPACE_BEGIN
+namespace pvt {
+
+#ifdef __clang__
+#    pragma clang diagnostic push
+// See below about methods that aren't in every ABI version
+#    pragma clang diagnostic ignored "-Winconsistent-missing-override"
+#endif
+
+// A shim class that presents a `Wrapped` (an ImageInput of one ABI version) as
+// a `Facade` (an ImageInput of another ABI version). Either may be the newer.
+//
+// For a virtual method that is not in every ABI version, declare it here with
+// neither `virtual` nor `override`: it will override if Facade has it, and
+// otherwise is never instantiated. Its body must handle Wrapped lacking it.
+template<class Facade, class Wrapped>
+class ImageInput_abi_wrapper final : public Facade {
+public:
+    using wrapped_unique_ptr = std::unique_ptr<Wrapped>;
+    wrapped_unique_ptr wrapped;
+
+    ImageInput_abi_wrapper(wrapped_unique_ptr&& ii) : wrapped(std::move(ii))
+    {
+        this->threads(wrapped->threads());
+        // lock() isn't virtual. Make ours lock the same mutex that the
+        // wrapped object's own methods do.
+        using Access = v3_1::pvt::ImageInputAccess;
+        Access::set_lock_mutex(*this, Access::mutex(*wrapped));
+    }
+
+    ~ImageInput_abi_wrapper() override = default;
+
+    const char* format_name(void) const override
+    {
+        return wrapped->format_name();
+    }
+
+    int supports(string_view feature) const override
+    {
+        return wrapped->supports(feature);
+    }
+
+    bool valid_file(const std::string& filename) const override
+    {
+        auto r = synced()->valid_file(filename);
+        propagate_errors();
+        return r;
+    }
+
+    bool valid_file(Filesystem::IOProxy* ioproxy) const override
+    {
+        auto r = synced()->valid_file(ioproxy);
+        propagate_errors();
+        return r;
+    }
+
+    bool open(const std::string& name, ImageSpec& newspec) override
+    {
+        auto r = synced()->open(name, newspec);
+        propagate_errors();
+        return r;
+    }
+
+    bool open(const std::string& name, ImageSpec& newspec,
+              const ImageSpec& config) override
+    {
+        auto r = synced()->open(name, newspec, config);
+        propagate_errors();
+        return r;
+    }
+
+    const ImageSpec& spec(void) const override { return wrapped->spec(); }
+
+    ImageSpec spec(int subimage, int miplevel = 0) override
+    {
+        auto r = synced()->spec(subimage, miplevel);
+        propagate_errors();
+        return r;
+    }
+
+    ImageSpec spec_dimensions(int subimage, int miplevel = 0) override
+    {
+        auto r = synced()->spec_dimensions(subimage, miplevel);
+        propagate_errors();
+        return r;
+    }
+
+    bool get_thumbnail(ImageBuf& thumb, int subimage) override
+    {
+        auto r = synced()->get_thumbnail(thumb, subimage);
+        propagate_errors();
+        return r;
+    }
+
+    bool close() override
+    {
+        auto r = synced()->close();
+        propagate_errors();
+        return r;
+    }
+
+    int current_subimage(void) const override
+    {
+        return wrapped->current_subimage();
+    }
+
+    int current_miplevel(void) const override
+    {
+        return wrapped->current_miplevel();
+    }
+
+    bool seek_subimage(int subimage, int miplevel) override
+    {
+        auto r = synced()->seek_subimage(subimage, miplevel);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_image(int subimage, int miplevel, int chbegin, int chend,
+                    TypeDesc format, const image_span<std::byte>& data) override
+    {
+        auto r = synced()->read_image(subimage, miplevel, chbegin, chend,
+                                      format, data);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_scanlines(int subimage, int miplevel, int ybegin, int yend,
+                        int chbegin, int chend, TypeDesc format,
+                        const image_span<std::byte>& data) override
+    {
+        auto r = synced()->read_scanlines(subimage, miplevel, ybegin, yend,
+                                          chbegin, chend, format, data);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_tiles(int subimage, int miplevel, int xbegin, int xend,
+                    int ybegin, int yend, int zbegin, int zend, int chbegin,
+                    int chend, TypeDesc format,
+                    const image_span<std::byte>& data) override
+    {
+        auto r = synced()->read_tiles(subimage, miplevel, xbegin, xend, ybegin,
+                                      yend, zbegin, zend, chbegin, chend,
+                                      format, data);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_native_deep_scanlines(int subimage, int miplevel, int ybegin,
+                                    int yend, int z, int chbegin, int chend,
+                                    DeepData& deepdata) override
+    {
+        auto r = synced()->read_native_deep_scanlines(subimage, miplevel,
+                                                      ybegin, yend, z, chbegin,
+                                                      chend, deepdata);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_native_deep_tiles(int subimage, int miplevel, int xbegin,
+                                int xend, int ybegin, int yend, int zbegin,
+                                int zend, int chbegin, int chend,
+                                DeepData& deepdata) override
+    {
+        auto r = synced()->read_native_deep_tiles(subimage, miplevel, xbegin,
+                                                  xend, ybegin, yend, zbegin,
+                                                  zend, chbegin, chend,
+                                                  deepdata);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_native_deep_image(int subimage, int miplevel,
+                                DeepData& deepdata) override
+    {
+        auto r = synced()->read_native_deep_image(subimage, miplevel, deepdata);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_scanline(int y, int z, TypeDesc format, void* data,
+                       stride_t xstride = AutoStride) override
+    {
+        auto r = synced()->read_scanline(y, z, format, data, xstride);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_scanlines(int subimage, int miplevel, int ybegin, int yend, int z,
+                        int chbegin, int chend, TypeDesc format, void* data,
+                        stride_t xstride = AutoStride,
+                        stride_t ystride = AutoStride) override
+    {
+        auto r = synced()->read_scanlines(subimage, miplevel, ybegin, yend, z,
+                                          chbegin, chend, format, data, xstride,
+                                          ystride);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_tile(int x, int y, int z, TypeDesc format, void* data,
+                   stride_t xstride = AutoStride, stride_t ystride = AutoStride,
+                   stride_t zstride = AutoStride) override
+    {
+        auto r = synced()->read_tile(x, y, z, format, data, xstride, ystride,
+                                     zstride);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_tiles(int subimage, int miplevel, int xbegin, int xend,
+                    int ybegin, int yend, int zbegin, int zend, int chbegin,
+                    int chend, TypeDesc format, void* data,
+                    stride_t xstride = AutoStride,
+                    stride_t ystride = AutoStride,
+                    stride_t zstride = AutoStride) override
+    {
+        auto r = synced()->read_tiles(subimage, miplevel, xbegin, xend, ybegin,
+                                      yend, zbegin, zend, chbegin, chend,
+                                      format, data, xstride, ystride, zstride);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_image(int subimage, int miplevel, int chbegin, int chend,
+                    TypeDesc format, void* data, stride_t xstride = AutoStride,
+                    stride_t ystride                         = AutoStride,
+                    stride_t zstride                         = AutoStride,
+                    v3_1::ProgressCallback progress_callback = NULL,
+                    void* progress_callback_data             = NULL) override
+    {
+        auto r = synced()->read_image(subimage, miplevel, chbegin, chend,
+                                      format, data, xstride, ystride, zstride,
+                                      progress_callback,
+                                      progress_callback_data);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_native_scanlines(int subimage, int miplevel, int ybegin, int yend,
+                               span<std::byte> data) override
+    {
+        auto r = synced()->read_native_scanlines(subimage, miplevel, ybegin,
+                                                 yend, data);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_native_scanlines(int subimage, int miplevel, int ybegin, int yend,
+                               int chbegin, int chend,
+                               span<std::byte> data) override
+    {
+        auto r = synced()->read_native_scanlines(subimage, miplevel, ybegin,
+                                                 yend, chbegin, chend, data);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_native_tiles(int subimage, int miplevel, int xbegin, int xend,
+                           int ybegin, int yend, span<std::byte> data) override
+    {
+        auto r = synced()->read_native_tiles(subimage, miplevel, xbegin, xend,
+                                             ybegin, yend, data);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_native_tiles(int subimage, int miplevel, int xbegin, int xend,
+                           int ybegin, int yend, int chbegin, int chend,
+                           span<std::byte> data) override
+    {
+        auto r = synced()->read_native_tiles(subimage, miplevel, xbegin, xend,
+                                             ybegin, yend, chbegin, chend,
+                                             data);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_native_volumetric_tiles(int subimage, int miplevel, int xbegin,
+                                      int xend, int ybegin, int yend,
+                                      int zbegin, int zend,
+                                      span<std::byte> data) override
+    {
+        auto r = synced()->read_native_volumetric_tiles(subimage, miplevel,
+                                                        xbegin, xend, ybegin,
+                                                        yend, zbegin, zend,
+                                                        data);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_native_volumetric_tiles(int subimage, int miplevel, int xbegin,
+                                      int xend, int ybegin, int yend,
+                                      int zbegin, int zend, int chbegin,
+                                      int chend, span<std::byte> data) override
+    {
+        auto r = synced()->read_native_volumetric_tiles(subimage, miplevel,
+                                                        xbegin, xend, ybegin,
+                                                        yend, zbegin, zend,
+                                                        chbegin, chend, data);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_native_scanline(int subimage, int miplevel, int y, int z,
+                              void* data) override
+    {
+        auto r = synced()->read_native_scanline(subimage, miplevel, y, z, data);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_native_scanlines(int subimage, int miplevel, int ybegin, int yend,
+                               int z, void* data) override
+    {
+        auto r = synced()->read_native_scanlines(subimage, miplevel, ybegin,
+                                                 yend, z, data);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_native_scanlines(int subimage, int miplevel, int ybegin, int yend,
+                               int z, int chbegin, int chend,
+                               void* data) override
+    {
+        auto r = synced()->read_native_scanlines(subimage, miplevel, ybegin,
+                                                 yend, z, chbegin, chend, data);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_native_tile(int subimage, int miplevel, int x, int y, int z,
+                          void* data) override
+    {
+        auto r = synced()->read_native_tile(subimage, miplevel, x, y, z, data);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_native_tiles(int subimage, int miplevel, int xbegin, int xend,
+                           int ybegin, int yend, int zbegin, int zend,
+                           void* data) override
+    {
+        auto r = synced()->read_native_tiles(subimage, miplevel, xbegin, xend,
+                                             ybegin, yend, zbegin, zend, data);
+        propagate_errors();
+        return r;
+    }
+
+    bool read_native_tiles(int subimage, int miplevel, int xbegin, int xend,
+                           int ybegin, int yend, int zbegin, int zend,
+                           int chbegin, int chend, void* data) override
+    {
+        auto r = synced()->read_native_tiles(subimage, miplevel, xbegin, xend,
+                                             ybegin, yend, zbegin, zend,
+                                             chbegin, chend, data);
+        propagate_errors();
+        return r;
+    }
+
+    // General message passing between client and image input server. This
+    // is currently undefined and is reserved for future use.
+    // C varargs can't be forwarded, so only `format` is passed along.
+    int send_to_input(const char* format, ...) override
+    {
+        return wrapped->send_to_input(format);
+    }
+
+    bool set_ioproxy(Filesystem::IOProxy* ioproxy) override
+    {
+        return wrapped->set_ioproxy(ioproxy);
+    }
+
+    size_t heapsize() const override { return wrapped->heapsize(); }
+
+    size_t footprint() const override
+    {
+        return sizeof(*this) + wrapped->footprint();
+    }
+
+    // Return the wrapped object, ready to have a method called on it. The
+    // threads() methods are not virtual, so calling threads(n) on this class
+    // can't be intercepted, and has to be passed along here.
+    Wrapped* synced() const
+    {
+        int n = this->threads();
+        if (wrapped->threads() != n)
+            wrapped->threads(n);
+        return wrapped.get();
+    }
+
+    // Errors aren't virtual either. Move any from the wrapped object to us.
+    void propagate_errors() const
+    {
+        if (wrapped->has_error())
+            this->errorfmt("{}", wrapped->geterror());
+    }
+};
+
+
+
+// A shim class that presents a `Wrapped` (an ImageOutput of one ABI version) as
+// a `Facade` (an ImageOutput of another ABI version). Either may be the newer.
+//
+// For a virtual method that is not in every ABI version, declare it here with
+// neither `virtual` nor `override`: it will override if Facade has it, and
+// otherwise is never instantiated. Its body must handle Wrapped lacking it.
+template<class Facade, class Wrapped>
+class ImageOutput_abi_wrapper final : public Facade {
+public:
+    using wrapped_unique_ptr = std::unique_ptr<Wrapped>;
+    wrapped_unique_ptr wrapped;
+
+    ImageOutput_abi_wrapper(wrapped_unique_ptr&& io) : wrapped(std::move(io))
+    {
+        this->threads(wrapped->threads());
+        this->m_spec = wrapped->spec();
+    }
+
+    ~ImageOutput_abi_wrapper() override = default;
+
+    const char* format_name(void) const override
+    {
+        return wrapped->format_name();
+    }
+
+    int supports(string_view feature) const override
+    {
+        return wrapped->supports(feature);
+    }
+
+    bool open(const std::string& filename, const ImageSpec& newspec,
+              typename Facade::OpenMode mode = Facade::Create) override
+    {
+        auto r = synced()->open(filename, newspec,
+                                static_cast<typename Wrapped::OpenMode>(mode));
+        // spec() is not virtual, it returns our own m_spec
+        this->m_spec = wrapped->spec();
+        propagate_errors();
+        return r;
+    }
+
+    bool open(const std::string& filename, int subimages,
+              const ImageSpec* specs) override
+    {
+        auto r       = synced()->open(filename, subimages, specs);
+        this->m_spec = wrapped->spec();
+        propagate_errors();
+        return r;
+    }
+
+    bool close() override
+    {
+        auto r = synced()->close();
+        propagate_errors();
+        return r;
+    }
+
+    bool write_image(TypeDesc format,
+                     const image_span<const std::byte>& data) override
+    {
+        auto r = synced()->write_image(format, data);
+        propagate_errors();
+        return r;
+    }
+
+    bool write_scanline(int y, TypeDesc format,
+                        const image_span<const std::byte>& data) override
+    {
+        auto r = synced()->write_scanline(y, format, data);
+        propagate_errors();
+        return r;
+    }
+
+    bool write_scanlines(int ybegin, int yend, TypeDesc format,
+                         const image_span<const std::byte>& data) override
+    {
+        auto r = synced()->write_scanlines(ybegin, yend, format, data);
+        propagate_errors();
+        return r;
+    }
+
+    bool write_tile(int x, int y, int z, TypeDesc format,
+                    const image_span<const std::byte>& data) override
+    {
+        auto r = synced()->write_tile(x, y, z, format, data);
+        propagate_errors();
+        return r;
+    }
+
+    bool write_tiles(int xbegin, int xend, int ybegin, int yend, int zbegin,
+                     int zend, TypeDesc format,
+                     const image_span<const std::byte>& data) override
+    {
+        auto r = synced()->write_tiles(xbegin, xend, ybegin, yend, zbegin, zend,
+                                       format, data);
+        propagate_errors();
+        return r;
+    }
+
+    bool write_rectangle(int xbegin, int xend, int ybegin, int yend, int zbegin,
+                         int zend, TypeDesc format,
+                         const image_span<const std::byte>& data) override
+    {
+        auto r = synced()->write_rectangle(xbegin, xend, ybegin, yend, zbegin,
+                                           zend, format, data);
+        propagate_errors();
+        return r;
+    }
+
+    bool write_deep_scanlines(int ybegin, int yend, int z,
+                              const DeepData& deepdata) override
+    {
+        auto r = synced()->write_deep_scanlines(ybegin, yend, z, deepdata);
+        propagate_errors();
+        return r;
+    }
+
+    bool write_deep_tiles(int xbegin, int xend, int ybegin, int yend,
+                          int zbegin, int zend,
+                          const DeepData& deepdata) override
+    {
+        auto r = synced()->write_deep_tiles(xbegin, xend, ybegin, yend, zbegin,
+                                            zend, deepdata);
+        propagate_errors();
+        return r;
+    }
+
+    bool write_deep_image(const DeepData& deepdata) override
+    {
+        auto r = synced()->write_deep_image(deepdata);
+        propagate_errors();
+        return r;
+    }
+
+    bool set_thumbnail(const ImageBuf& thumb) override
+    {
+        auto r = synced()->set_thumbnail(thumb);
+        propagate_errors();
+        return r;
+    }
+
+    bool write_scanline(int y, int z, TypeDesc format, const void* data,
+                        stride_t xstride = AutoStride) override
+    {
+        auto r = synced()->write_scanline(y, z, format, data, xstride);
+        propagate_errors();
+        return r;
+    }
+
+    bool write_scanlines(int ybegin, int yend, int z, TypeDesc format,
+                         const void* data, stride_t xstride = AutoStride,
+                         stride_t ystride = AutoStride) override
+    {
+        auto r = synced()->write_scanlines(ybegin, yend, z, format, data,
+                                           xstride, ystride);
+        propagate_errors();
+        return r;
+    }
+
+    bool write_tile(int x, int y, int z, TypeDesc format, const void* data,
+                    stride_t xstride = AutoStride,
+                    stride_t ystride = AutoStride,
+                    stride_t zstride = AutoStride) override
+    {
+        auto r = synced()->write_tile(x, y, z, format, data, xstride, ystride,
+                                      zstride);
+        propagate_errors();
+        return r;
+    }
+
+    bool write_tiles(int xbegin, int xend, int ybegin, int yend, int zbegin,
+                     int zend, TypeDesc format, const void* data,
+                     stride_t xstride = AutoStride,
+                     stride_t ystride = AutoStride,
+                     stride_t zstride = AutoStride) override
+    {
+        auto r = synced()->write_tiles(xbegin, xend, ybegin, yend, zbegin, zend,
+                                       format, data, xstride, ystride, zstride);
+        propagate_errors();
+        return r;
+    }
+
+    bool write_rectangle(int xbegin, int xend, int ybegin, int yend, int zbegin,
+                         int zend, TypeDesc format, const void* data,
+                         stride_t xstride = AutoStride,
+                         stride_t ystride = AutoStride,
+                         stride_t zstride = AutoStride) override
+    {
+        auto r = synced()->write_rectangle(xbegin, xend, ybegin, yend, zbegin,
+                                           zend, format, data, xstride, ystride,
+                                           zstride);
+        propagate_errors();
+        return r;
+    }
+
+    bool write_image(TypeDesc format, const void* data,
+                     stride_t xstride                         = AutoStride,
+                     stride_t ystride                         = AutoStride,
+                     stride_t zstride                         = AutoStride,
+                     v3_1::ProgressCallback progress_callback = nullptr,
+                     void* progress_callback_data = nullptr) override
+    {
+        auto r = synced()->write_image(format, data, xstride, ystride, zstride,
+                                       progress_callback,
+                                       progress_callback_data);
+        propagate_errors();
+        return r;
+    }
+
+    bool copy_image(typename Facade::ImageInput* in) override
+    {
+        // The wrapped output can only accept an input of its own ABI. For any
+        // other input, use the generic copy, which reads from `in` and calls
+        // our own write methods.
+        using InputWrapper
+            = ImageInput_abi_wrapper<typename Facade::ImageInput,
+                                     typename Wrapped::ImageInput>;
+        auto inwrap = dynamic_cast<InputWrapper*>(in);
+        if (!inwrap)
+            return Facade::copy_image(in);
+        auto r = synced()->copy_image(inwrap->synced());
+        inwrap->propagate_errors();
+        propagate_errors();
+        return r;
+    }
+
+    // General message passing between client and image output server. This
+    // is currently undefined and is reserved for future use.
+    // C varargs can't be forwarded, so only `format` is passed along.
+    int send_to_output(const char* format, ...) override
+    {
+        return wrapped->send_to_output(format);
+    }
+
+    bool set_ioproxy(Filesystem::IOProxy* ioproxy) override
+    {
+        return wrapped->set_ioproxy(ioproxy);
+    }
+
+    size_t heapsize() const override { return wrapped->heapsize(); }
+
+    size_t footprint() const override
+    {
+        return sizeof(*this) + wrapped->footprint();
+    }
+
+private:
+    // Return the wrapped object, ready to have a method called on it. The
+    // threads() methods are not virtual, so calling threads(n) on this class
+    // can't be intercepted, and has to be passed along here.
+    Wrapped* synced() const
+    {
+        int n = this->threads();
+        if (wrapped->threads() != n)
+            wrapped->threads(n);
+        return wrapped.get();
+    }
+
+    // Errors aren't virtual either. Move any from the wrapped object to us.
+    void propagate_errors() const
+    {
+        if (wrapped->has_error())
+            this->errorfmt("{}", wrapped->geterror());
+    }
+};
+
+#ifdef __clang__
+#    pragma clang diagnostic pop
+#endif
+
+
+template<class Facade, class Native>
+static std::unique_ptr<Facade>
+create_input_native(typename Native::Creator creator, std::string& error)
+{
+    std::unique_ptr<Native> obj;
+    try {
+        obj.reset(creator());
+    } catch (const std::exception& e) {
+        error = Strutil::format("ImageInput creation failed: {}", e.what());
+    } catch (...) {
+        error = "ImageInput creation failed: unknown exception";
+    }
+    if constexpr (std::is_same_v<Facade, Native>) {
+        return obj;
+    } else {
+        if (!obj)
+            return {};
+        return std::make_unique<ImageInput_abi_wrapper<Facade, Native>>(
+            std::move(obj));
+    }
+}
+
+
+
+template<class II>
+std::unique_ptr<II>
+create_input(const InputCreator& creator, std::string& error)
+{
+    if (creator.c33)
+        return create_input_native<II, v3_3::ImageInput>(creator.c33, error);
+    if (creator.c31)
+        return create_input_native<II, v3_1::ImageInput>(creator.c31, error);
+    return {};
+}
+
+template std::unique_ptr<v3_1::ImageInput>
+create_input<v3_1::ImageInput>(const InputCreator&, std::string&);
+template std::unique_ptr<v3_3::ImageInput>
+create_input<v3_3::ImageInput>(const InputCreator&, std::string&);
+
+
+
+template<class Facade, class Native>
+static std::unique_ptr<Facade>
+create_output_native(typename Native::Creator creator, std::string& error)
+{
+    std::unique_ptr<Native> obj;
+    try {
+        obj.reset(creator());
+    } catch (const std::exception& e) {
+        error = Strutil::format("ImageOutput creation failed: {}", e.what());
+    } catch (...) {
+        error = "ImageOutput creation failed: unknown exception";
+    }
+    if constexpr (std::is_same_v<Facade, Native>) {
+        return obj;
+    } else {
+        if (!obj)
+            return {};
+        return std::make_unique<ImageOutput_abi_wrapper<Facade, Native>>(
+            std::move(obj));
+    }
+}
+
+
+
+template<class IO>
+std::unique_ptr<IO>
+create_output(const OutputCreator& creator, std::string& error)
+{
+    if (creator.c33)
+        return create_output_native<IO, v3_3::ImageOutput>(creator.c33, error);
+    if (creator.c31)
+        return create_output_native<IO, v3_1::ImageOutput>(creator.c31, error);
+    return {};
+}
+
+template std::unique_ptr<v3_1::ImageOutput>
+create_output<v3_1::ImageOutput>(const OutputCreator&, std::string&);
+template std::unique_ptr<v3_3::ImageOutput>
+create_output<v3_3::ImageOutput>(const OutputCreator&, std::string&);
+
+
+
+static_assert(int(v3_1::ImageOutput::Create) == int(v3_3::ImageOutput::Create)
+                  && int(v3_1::ImageOutput::AppendSubimage)
+                         == int(v3_3::ImageOutput::AppendSubimage)
+                  && int(v3_1::ImageOutput::AppendMIPLevel)
+                         == int(v3_3::ImageOutput::AppendMIPLevel),
+              "ImageOutput_abi_wrapper requires OpenMode values to match");
+static_assert(OIIO_PLUGIN_VERSION == OIIO_PLUGIN_VERSION_3_3,
+              "Don't build OIIO itself with an older OIIO_DEFAULT_ABI");
+
+}  // namespace pvt
+OIIO_NAMESPACE_END

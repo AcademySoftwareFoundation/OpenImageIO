@@ -164,6 +164,14 @@ message(STATUS "Outer namespace PROJ_OUTER_NAMESPACE:   ${PROJ_NAMESPACE}")
 message(STATUS "Inner namespace PROJ_VERSION_NAMESPACE: ${PROJ_VERSION_NAMESPACE}")
 message(STATUS "Joint namespace PROJ_NAMESPACE_V:       ${PROJ_NAMESPACE_V}")
 
+# If the current inner namespace is exactly v3_3, every reopening of v3_3 must
+# also say `inline`.
+if (PROJ_VERSION_NAMESPACE STREQUAL "v3_3")
+    set (OIIO_NS_3_3_INLINE "inline")
+else ()
+    set (OIIO_NS_3_3_INLINE "")
+endif ()
+
 
 # Define OIIO_INTERNAL symbol only when building OIIO itself, will not be
 # defined for downstream projects using OIIO.

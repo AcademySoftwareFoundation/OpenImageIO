@@ -14,12 +14,24 @@ MAJOR releases are those that break backward-compatibility of the public APIs,
 requiring existing application code to change their source code where it calls
 OIIO API functions in order to compile and work correctly.
 
-MINOR releases guarantee API backward-compatibility with prior releases that
-have the same major number, but can introduce ABI or link incompatibilities.
-Applications using OIIO need to be recompiled to move to a new minor release,
-but should not need to change their source code (except, of course, to take
-advantage of new features). Minor releases are allowed to drop support for
-sufficiently old compilers and dependencies.
+MINOR releases guarantee both API and ABI/link backward-compatibility with
+prior releases that have the same major number (beginning with 3.1; 3.0 is not
+ABI compatible with later releases). Applications and users' own format plugins
+that are already compiled do not need to be recompiled to use a new minor
+release. When they are recompiled, those that define `OIIO_DEFAULT_ABI` to stay
+with the API of an older release do not need to change their source code. Those
+that don't, and so always get the latest API by default, might occasionally need
+very minor source changes, which we work to minimize. OIIO's own command line
+tools and plugins must always be the same version as the library. Unlike patch releases, minor
+releases may introduce new versions of classes and functions that have a
+different ABI, as long as the old versions are kept for code that was already
+compiled. How we do that is explained in
+[ABI_Compatibility.md](ABI_Compatibility.md). Minor releases are also allowed to
+drop support for sufficiently old compilers and dependencies.
+
+Note that the soname of the libraries includes the minor version, so using a new
+minor release without recompiling also requires arranging for the old library
+name to resolve to the new library.
 
 PATCH releases guarantee both API and ABI/link backward-compatibility with
 prior releases that have the same minor number. Features and new public API
@@ -41,9 +53,9 @@ not alter public APIs in any way.
 Major (arbitrarily incompatible) releases happen rarely, usually with multiple
 years between them.
 
-Minor (API backward-compatible) releases are scheduled annually, targeted at
-late summer (SIGGRAPH time) to be in beta, and early autumn for a full
-release (aiming for no later than October).
+Minor (API and ABI backward-compatible) releases are scheduled annually,
+targeted at late summer (SIGGRAPH time) to be in beta, and early autumn for a
+full release (aiming for no later than October).
 
 Patch (API and ABI backward-compatible) releases are scheduled monthly,
 usually aiming for the first day of each month.
@@ -56,7 +68,9 @@ between scheduled patch releases.
 
 The "main" branch is where ongoing development occurs without any
 compatibility guarantees. We don't always know if the next year's release from
-main will turn out to be major (API breaking) or minor (only ABI breaking).
+main will turn out to be major (API and ABI breaking) or minor (compatible with
+the previous minor release). Unless we have decided that it will be major,
+changes to main should preserve the API and ABI of the last release.
 
 Some studios or products need the most up-to-date enhancements, and thus tend
 to build OIIO from the "main" branch rather than using tagged releases. For
@@ -70,8 +84,9 @@ In the "main" branch:
 - TWEAK tags within "main" only guarantee ABI back-compatibility, but may
   have additions or non-bug-fix behavior changes (akin to patch releases
   within a release branch).
-- PATCH tags within "main" are allowed to break ABI or API (changes that
-  would require minor or major releases, if they were not in "main").
+- PATCH tags within "main" are allowed to break ABI or API compared to earlier
+  tags in "main", such as by changing something new that has not yet been in a
+  release.
 - Beware of unmarked breaks in compatibility of commits in main that are
   in between developer preview tags.
 
@@ -173,15 +188,17 @@ have a heading added at the top for the *next* version.
      the amount of disruption that they will likely cause, and how important
      it is to rapidly discourage people from using the deprecated function.
      For a minor release, we don't allow backwards-incompatible API changes,
-     so only *remove* a function if there is another function that will accept
-     the same call signature in the source code. It's allowed to break ABI for
-     minor releases, so it's ok/encouraged to make a deprecated function from
-     linked to inline, for example (which might allow it to be removed later
-     without an ABI change).
-   - Major releases (a.b.c.d -> A+1.0.0.0): API compatibility breaks are
-     allowed here, so this is the time to completely remove any functions that
-     have already had a full minor release where they had been given
-     deprecation warning macros.
+     so only *remove* a function from the public headers if there is another
+     function that will accept the same call signature in the source code. We
+     don't allow ABI breaks either, so the symbols of a function that is
+     removed, or changed from linked to inline, must still be exported by the
+     library until the next major release, for the sake of code that was
+     already compiled. See [ABI_Compatibility.md](ABI_Compatibility.md).
+   - Major releases (a.b.c.d -> A+1.0.0.0): API and ABI compatibility breaks
+     are allowed here, so this is the time to completely remove any functions
+     that have already had a full minor release where they had been given
+     deprecation warning macros, and any old ABI versions of classes and
+     functions that were kept only for link compatibility.
    
 3. Release notes: [CHANGES.md](../CHANGES.md) should be updated to reflect
    all the new features and fixes. Looking at the notes from older releases
@@ -234,7 +251,9 @@ have a heading added at the top for the *next* version.
 
 7. Make sure everything passes the usual CI workflow. Also check the daily or
    weekly "analysis" workflows to make sure there aren't any important
-   warnings that should be fixed.
+   warnings that should be fixed. For anything but a major release, the "ABI
+   check" jobs must show full compatibility with the previous releases that have
+   the same major version.
 
 
 ### Staging alpha / beta / release candidate (annual minor/major releases only)
@@ -329,8 +348,13 @@ The following are the steps for making the release:
     > position. Henceforth, 3.1 is the supported production release family.
     > The API is now frozen -- we promise that subsequent 3.1.x releases
     > (which should happen monthly) will not break back-compatibility of API,
-    > ABI, or linkage, compared to this release. Please note that this release
-    > is *not* ABI or link compatible with 3.0 or older releases.
+    > ABI, or linkage, compared to this release.
+    > 
+    > (For a minor release:) This release is also API, ABI, and link
+    > back-compatible with prior 3.x releases, starting with 3.1.
+    > 
+    > (For a major release:) Please note that this release is *not* API, ABI, or
+    > link compatible with 3.x or older releases.
     > 
     > Release notes for 3.1 outlining all the changes since last year's
     > release can be found at *LINK TO THE GITHUB RELEASE PAGE.*
