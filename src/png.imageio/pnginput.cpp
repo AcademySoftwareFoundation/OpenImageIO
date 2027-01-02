@@ -28,6 +28,9 @@ public:
 #ifdef OIIO_PNG_MDCV_SUPPORTED
                 || feature == "mdcv"
 #endif
+#ifdef OIIO_PNG_READ_CLLI
+                || feature == "clli"
+#endif
         );
     }
     bool valid_file(Filesystem::IOProxy* ioproxy) const override;

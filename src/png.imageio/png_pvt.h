@@ -35,6 +35,18 @@
 #    define OIIO_PNG_MDCV_SUPPORTED 1
 #endif
 
+// libpng 1.6.46 added cLLI. Reading and writing can be disabled separately.
+#if defined(PNG_cLLI_SUPPORTED)            \
+    && (defined(PNG_FIXED_POINT_SUPPORTED) \
+        || defined(PNG_FLOATING_POINT_SUPPORTED))
+#    ifdef PNG_READ_cLLI_SUPPORTED
+#        define OIIO_PNG_READ_CLLI 1
+#    endif
+#    ifdef PNG_WRITE_cLLI_SUPPORTED
+#        define OIIO_PNG_WRITE_CLLI 1
+#    endif
+#endif
+
 
 /*
 This code has been extracted from the PNG plugin so as to provide access to PNG
@@ -52,6 +64,7 @@ http://lists.openimageio.org/pipermail/oiio-dev-openimageio.org/2009-April/00065
 OIIO_PLUGIN_NAMESPACE_BEGIN
 
 #define CICP_ATTR "CICP"
+#define CLLI_ATTR "CLLI"
 
 namespace PNG_pvt {
 
@@ -397,6 +410,26 @@ read_info(png_structp& sp, png_infop& ip, int& bit_depth, int& color_type,
         for (int i = 0; i < 10; ++i)
             spec.attribute(names[i], values[i]);
     }
+#endif
+
+#ifdef OIIO_PNG_READ_CLLI
+    // Preserve the wire units (0.0001 cd/m^2), including zero for unknown.
+    // libpng rejects values above 0x7fffffff, so both fit in an int.
+#    ifdef PNG_FIXED_POINT_SUPPORTED
+    png_uint_32 maxcll, maxfall;
+    if (png_get_cLLI_fixed(sp, ip, &maxcll, &maxfall)) {
+        const int clli[2] = { static_cast<int>(maxcll),
+                              static_cast<int>(maxfall) };
+        spec.attribute(CLLI_ATTR, TypeDesc(TypeDesc::INT, 2), clli);
+    }
+#    else
+    double maxcll, maxfall;
+    if (png_get_cLLI(sp, ip, &maxcll, &maxfall)) {
+        const int clli[2] = { int(std::lround(maxcll * 10000.0)),
+                              int(std::lround(maxfall * 10000.0)) };
+        spec.attribute(CLLI_ATTR, TypeDesc(TypeDesc::INT, 2), clli);
+    }
+#    endif
 #endif
 
 #ifdef PNG_eXIf_SUPPORTED
@@ -857,6 +890,31 @@ write_info(png_structp& sp, png_infop& ip, int& color_type, ImageSpec& spec,
         if (!mdcv_error.empty())
             OIIO::debugfmt("OpenImageIO WARNING: {}; omitting the mDCV chunk\n",
                            mdcv_error);
+    }
+
+    const auto* clli = spec.find_attribute(CLLI_ATTR);
+    if (clli) {
+#ifdef OIIO_PNG_WRITE_CLLI
+        if (clli->type() == TypeDesc(TypeDesc::INT, 2) && clli->nvalues() == 1
+            && clli->get<int>(0) >= 0 && clli->get<int>(1) >= 0) {
+            if (setjmp(png_jmpbuf(sp)))  // NOLINT(cert-err52-cpp)
+                return "Could not set PNG cLLI chunk";
+#    ifdef PNG_FIXED_POINT_SUPPORTED
+            png_set_cLLI_fixed(sp, ip, clli->get<int>(0), clli->get<int>(1));
+#    else
+            png_set_cLLI(sp, ip, clli->get<int>(0) / 10000.0,
+                         clli->get<int>(1) / 10000.0);
+#    endif
+        } else {
+            OIIO::debugfmt(
+                "OpenImageIO WARNING: PNG cLLI requires CLLI to be an int[2] "
+                "with nonnegative values; "
+                "omitting the cLLI chunk\n");
+        }
+#else
+        OIIO::debugfmt("OpenImageIO WARNING: PNG output does not support cLLI "
+                       "metadata; omitting the cLLI chunk\n");
+#endif
     }
 
 #ifdef PNG_eXIf_SUPPORTED

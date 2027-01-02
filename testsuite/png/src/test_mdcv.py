@@ -37,12 +37,14 @@ def chunk(kind, payload):
     return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", checksum)
 
 
-def png(path, with_cicp=False, with_mdcv=False, values=VALUES):
+def png(path, with_cicp=False, with_mdcv=False, values=VALUES, clli=None):
     chunks = [chunk(b"IHDR", struct.pack(">2I5B", 1, 1, 8, 2, 0, 0, 0))]
     if with_cicp:
         chunks.append(chunk(b"cICP", CICP))
     if with_mdcv:
         chunks.append(chunk(b"mDCV", struct.pack(">8H2I", *values)))
+    if clli is not None:
+        chunks.append(chunk(b"cLLI", struct.pack(">2I", *clli)))
     chunks.extend((chunk(b"IDAT", zlib.compress(bytes((0, 64, 96, 128)))),
                    chunk(b"IEND", b"")))
     path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"".join(chunks))
@@ -75,7 +77,7 @@ def assert_mdcv_order(order):
 
 
 def invoke(tool, *args):
-    # Omitted mDCV records are reported on OIIO's debug channel (stderr).
+    # Omitted records are reported on OIIO's debug channel (stderr).
     env = dict(os.environ, OPENIMAGEIO_DEBUG="1")
     env.pop("OPENIMAGEIO_DEBUG_FILE", None)
     return subprocess.run((tool, *args), text=True, capture_output=True,
@@ -113,9 +115,75 @@ def attributes(values=VALUES):
     return result
 
 
+def read_clli(tool, path):
+    result = invoke(tool, "--info", "-v", str(path))
+    assert result.returncode == 0, result.stderr
+    for line in result.stdout.splitlines():
+        name, sep, value = line.strip().partition(": ")
+        if sep and name == "CLLI":
+            return tuple(map(int, value.split(",")))
+    return None
+
+
+def test_clli(tool, root):
+    levels = (10000000, 4000000)  # 1000 and 400 cd/m^2
+    source, plain, output = (root / f"clli-{p}.png"
+                             for p in ("source", "plain", "output"))
+    png(source, with_cicp=True, clli=levels)
+    png(plain)
+    record = read_clli(tool, source)
+    assert record in (None, levels)
+    if oiio is not None:
+        reader = oiio.ImageInput.open(str(source))
+        assert bool(reader.supports("clli")) == (record is not None)
+        assert reader.spec().getattribute("CLLI", oiio.TypeDesc("int[2]")) == record
+        reader.close()
+
+    # A missing chunk is distinct from a pair of explicit unknown values.
+    assert read_clli(tool, plain) is None
+    result = invoke(tool, str(plain), "-o", str(output))
+    assert result.returncode == 0, result.stderr
+    assert b"cLLI" not in read_chunks(output)[0]
+
+    # cLLI can be supplied independently of cICP and mDCV.
+    edges = (0, 0x7fffffff)
+    result = invoke(tool, str(plain), "--attrib:type=int[2]", "CLLI",
+                    "0,2147483647", "-o", str(output))
+    assert result.returncode == 0, result.stderr
+    supported = "PNG output does not support cLLI" not in result.stderr
+    if oiio is not None:
+        assert bool(oiio.ImageOutput.create("png").supports("clli")) == supported
+    chunks, order = read_chunks(output)
+    if not supported:
+        assert b"cLLI" not in chunks
+        return
+    assert chunks[b"cLLI"] == struct.pack(">2I", *edges)
+    assert order.count(b"cLLI") == 1
+    assert order.index(b"cLLI") < order.index(b"IDAT")
+
+    if record is not None:
+        assert read_clli(tool, output) == edges
+        result = invoke(tool, str(source), "-o", str(output))
+        assert result.returncode == 0, result.stderr
+        chunks, _ = read_chunks(output)
+        assert chunks[b"cLLI"] == struct.pack(">2I", *levels)
+        assert chunks[b"cICP"] == CICP
+        pixels = invoke(tool, str(source), str(output), "--diff")
+        assert pixels.returncode == 0, pixels.stdout + pixels.stderr
+
+    for datatype, value in (("int", "1"), ("int[3]", "1,2,3"),
+                            ("int[2]", "1,-1"), ("float[2]", "1.5,1")):
+        result = invoke(tool, str(plain), f"--attrib:type={datatype}", "CLLI",
+                        value, "-o", str(output))
+        assert result.returncode == 0, result.stderr
+        assert "omitting the cLLI chunk" in result.stderr
+        assert b"cLLI" not in read_chunks(output)[0]
+
+
 tool = sys.argv[1]
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
+    test_clli(tool, root)
     source = root / "source.png"
     plain = root / "plain.png"
     output = root / "output.png"

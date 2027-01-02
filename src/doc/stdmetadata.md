@@ -280,6 +280,25 @@ OpenImageIO understands.
 ```
 
 ```{eval-rst}
+.. option:: "CLLI" : int[2]
+
+    Content light level information, in units of 0.0001 cd/m2. The first
+    element is the maximum content light level (MaxCLL) and the second is
+    the maximum frame-average light level (MaxFALL). For example,
+    [10000000, 4000000] represents 1000 and 400 cd/m2, respectively.
+    Zero means unknown for either value.
+
+    PNG preserves these values in the cLLI chunk when supported by libpng.
+    Each element must be in [0, 2147483647]. Missing values are never
+    inferred from the pixels.
+
+    These levels describe the entire sequence. OpenImageIO does not
+    recalculate them after pixel edits. If an edit changes the light
+    levels, update them for the sequence or remove the attribute
+    (for example, with ``oiiotool --eraseattrib CLLI``).
+```
+
+```{eval-rst}
 .. option:: "CICP" : int[4]
 
     The CICP color space information, as defined by
