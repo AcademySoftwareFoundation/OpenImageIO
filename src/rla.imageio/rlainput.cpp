@@ -403,8 +403,10 @@ RLAInput::seek_subimage(int subimage, int miplevel)
     // this is always true
     m_spec.attribute("compression", "rle");
 
+    // Header text fields are fixed width and need not be NUL-terminated
     if (m_rla.DateCreated[0]) {
-        string_view date(m_rla.DateCreated);
+        string_view date = Strutil::safe_string_view(m_rla.DateCreated,
+                                                     sizeof(m_rla.DateCreated));
         string_view month = Strutil::parse_word(date);
         int d, h, M, m, y;
         if (month.size() == 3 && Strutil::parse_int(date, d)
@@ -427,7 +429,7 @@ RLAInput::seek_subimage(int subimage, int miplevel)
     m_spec.attribute(name, m_rla.x)
 #define STRING_FIELD(x, name) \
     if (m_rla.x[0])           \
-    m_spec.attribute(name, m_rla.x)
+    m_spec.attribute(name, Strutil::safe_string_view(m_rla.x, sizeof(m_rla.x)))
 
     STRING_FIELD(Description, "ImageDescription");
     FIELD(FrameNumber, "rla:FrameNumber");
@@ -446,22 +448,24 @@ RLAInput::seek_subimage(int subimage, int miplevel)
 #undef STRING_FIELD
 #undef FIELD
 
-    float gamma = Strutil::from_string<float>(m_rla.Gamma);
+    float gamma = Strutil::from_string<float>(
+        Strutil::safe_string_view(m_rla.Gamma, sizeof(m_rla.Gamma)));
     if (gamma > 0.f) {
         set_colorspace_rec709_gamma(m_spec, gamma);
     }
 
-    float aspect = Strutil::stof(m_rla.AspectRatio);
+    float aspect = Strutil::stof(
+        Strutil::safe_string_view(m_rla.AspectRatio, sizeof(m_rla.AspectRatio)));
     if (aspect > 0.f)
         m_spec.attribute("PixelAspectRatio", aspect);
 
     float f[3];  // variable will be reused for chroma, thus the array
     // read chromaticity points
     if (m_rla.RedChroma[0]) {
-        bool three = Strutil::scan_values(m_rla.RedChroma, "",
-                                          span<float>(f, 3));
-        if (three
-            || Strutil::scan_values(m_rla.RedChroma, "", span<float>(f, 2)))
+        string_view str = Strutil::safe_string_view(m_rla.RedChroma,
+                                                    sizeof(m_rla.RedChroma));
+        bool three      = Strutil::scan_values(str, "", span<float>(f, 3));
+        if (three || Strutil::scan_values(str, "", span<float>(f, 2)))
             m_spec.attribute("rla:RedChroma",
                              TypeDesc(TypeDesc::FLOAT,
                                       three ? TypeDesc::VEC3 : TypeDesc::VEC2,
@@ -469,10 +473,10 @@ RLAInput::seek_subimage(int subimage, int miplevel)
                              f);
     }
     if (m_rla.GreenChroma[0]) {
-        bool three = Strutil::scan_values(m_rla.GreenChroma, "",
-                                          span<float>(f, 3));
-        if (three
-            || Strutil::scan_values(m_rla.GreenChroma, "", span<float>(f, 2)))
+        string_view str = Strutil::safe_string_view(m_rla.GreenChroma,
+                                                    sizeof(m_rla.GreenChroma));
+        bool three      = Strutil::scan_values(str, "", span<float>(f, 3));
+        if (three || Strutil::scan_values(str, "", span<float>(f, 2)))
             m_spec.attribute("rla:GreenChroma",
                              TypeDesc(TypeDesc::FLOAT,
                                       three ? TypeDesc::VEC3 : TypeDesc::VEC2,
@@ -480,10 +484,10 @@ RLAInput::seek_subimage(int subimage, int miplevel)
                              f);
     }
     if (m_rla.BlueChroma[0]) {
-        bool three = Strutil::scan_values(m_rla.BlueChroma, "",
-                                          span<float>(f, 3));
-        if (three
-            || Strutil::scan_values(m_rla.BlueChroma, "", span<float>(f, 2)))
+        string_view str = Strutil::safe_string_view(m_rla.BlueChroma,
+                                                    sizeof(m_rla.BlueChroma));
+        bool three      = Strutil::scan_values(str, "", span<float>(f, 3));
+        if (three || Strutil::scan_values(str, "", span<float>(f, 2)))
             m_spec.attribute("rla:BlueChroma",
                              TypeDesc(TypeDesc::FLOAT,
                                       three ? TypeDesc::VEC3 : TypeDesc::VEC2,
@@ -491,10 +495,10 @@ RLAInput::seek_subimage(int subimage, int miplevel)
                              f);
     }
     if (m_rla.WhitePoint[0]) {
-        bool three = Strutil::scan_values(m_rla.WhitePoint, "",
-                                          span<float>(f, 3));
-        if (three
-            || Strutil::scan_values(m_rla.WhitePoint, "", span<float>(f, 2)))
+        string_view str = Strutil::safe_string_view(m_rla.WhitePoint,
+                                                    sizeof(m_rla.WhitePoint));
+        bool three      = Strutil::scan_values(str, "", span<float>(f, 3));
+        if (three || Strutil::scan_values(str, "", span<float>(f, 2)))
             m_spec.attribute("rla:WhitePoint",
                              TypeDesc(TypeDesc::FLOAT,
                                       three ? TypeDesc::VEC3 : TypeDesc::VEC2,

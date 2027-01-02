@@ -25,6 +25,10 @@ CT_BYTE, CT_WORD, CT_DWORD, CT_FLOAT = 0, 1, 2, 4
 # Byte offsets of the fields we patch, within the 740-byte header.
 OFF_WINDOW_LEFT = 0
 OFF_ACTIVE_LEFT = 8
+OFF_ASPECT_RATIO = 572
+OFF_COLOR_CHANNEL = 580
+OFF_AUX_DATA = 668
+OFF_RESERVED = 700
 OFF_NEXT_OFFSET = 736
 
 
@@ -149,6 +153,17 @@ def main(outdir):
     write('bad-colortype.rla', build([{'w': 8, 'h': 8, 'chan_type': 3}]))
     write('bad-auxtype.rla',
           build([{'w': 8, 'h': 8, 'naux': 1, 'aux_type': 3}]))
+
+    # Full-width text fields with no NUL terminator. In subimage 1 there is no
+    # NUL from AuxData to the end of the header, so an unbounded read of it
+    # runs past the header. AspectRatio must parse as 2, not 25.
+    d = bytearray(build([{'w': 8, 'h': 8}, {'w': 8, 'h': 8}]))
+    d[off1 + OFF_ASPECT_RATIO:off1 + OFF_COLOR_CHANNEL] = b'2'.rjust(8)
+    d[off1 + OFF_COLOR_CHANNEL:off1 + OFF_COLOR_CHANNEL + 32] = b'5' + b'C' * 31
+    d[off1 + OFF_AUX_DATA:off1 + OFF_RESERVED] = b'A' * 32
+    d[off1 + OFF_RESERVED:off1 + OFF_NEXT_OFFSET] = b'R' * 36
+    struct.pack_into('>i', d, off1 + OFF_NEXT_OFFSET, 0x7f7f7f7f)
+    write('unterminated-strings.rla', bytes(d))
 
 
 if __name__ == '__main__':
