@@ -38,10 +38,17 @@ protected:
         /// the source iterator.
         struct Row {
             ImageBuf::ConstIterator<Atype> iterator;
+            int src_channel;
 
             int x_offset;
             const int y_offset;
             const float (&white_balance_values)[4];
+
+            // Column at which fetch() jumps back by one pattern period, and
+            // how many of those jumps remain before reaching the first real
+            // column of the image (when starting to the left of it).
+            int x_last;
+            int left_wraps;
 
             float data[window_size];
 
@@ -49,13 +56,17 @@ protected:
             {
                 float white_balance
                     = white_balance_values[channel_map[y_offset][x_offset]];
-                float result = iterator[0] * white_balance;
+                float result = iterator[src_channel] * white_balance;
 
-                if (iterator.x() == iterator.range().xend - 1) {
+                if (iterator.x() == x_last) {
                     // When we have reached the rightmost pixel, jump back by
                     // `pattern_size` pixels to re-fetch the last available
                     // column of the pixels with the required channel layout.
+                    // Columns left of the image similarly repeat its first
+                    // `pattern_size` columns.
                     iterator.pos(iterator.x() - pattern_size + 1, iterator.y());
+                    if (left_wraps > 0 && --left_wraps == 0)
+                        x_last = iterator.range().xend - 1;
                 } else {
                     iterator++;
                 }
@@ -78,8 +89,9 @@ protected:
         int src_ybegin;
         int src_yend;
 
-        Window(int y, int xbegin, const ImageBuf& src, int x_offset,
-               int y_offset, const float (&white_balance_values)[4])
+        Window(int y, int xbegin, const ImageBuf& src, int src_channel,
+               int x_offset, int y_offset,
+               const float (&white_balance_values)[4])
         {
             OIIO_DASSERT(window_size >= 3);
             OIIO_DASSERT(window_size % 2 == 1);
@@ -92,11 +104,20 @@ protected:
 
             int central = window_size / 2;
 
-            int skip = src_xbegin - xbegin + central;
-            if (skip < 0)
-                skip = 0;
-
-            int xstart = xbegin - central + skip;
+            // Map the first column to one inside the image that has the same
+            // channel layout.
+            int xstart     = xbegin - central;
+            int x_last     = src_xend - 1;
+            int left_wraps = 0;
+            if (xstart < src_xbegin) {
+                left_wraps = (src_xbegin - xstart + pattern_size - 1)
+                             / pattern_size;
+                xstart += left_wraps * pattern_size;
+                x_last = std::min(x_last, src_xbegin + pattern_size - 1);
+            }
+            while (xstart > src_xend - 1) {
+                xstart -= pattern_size;
+            }
 
             for (int i = 0; i < window_size; i++) {
                 column_mapping[i] = i;
@@ -115,36 +136,17 @@ protected:
                 int y_off = phase(ystart + y_offset);
 
                 Row row = { ImageBuf::ConstIterator<Atype>(src, xstart, ystart),
-                            x_off, y_off, white_balance_values };
+                            src_channel,
+                            x_off,
+                            y_off,
+                            white_balance_values,
+                            x_last,
+                            left_wraps };
 
                 // Fill the window with the values needed to process the first
-                // (leftmost) pixel. First fetch the pixels which are directly
-                // available in the image. We may need to skip a few columns,
-                // as the image doesn't have any pixels to the left of the first
-                // pixel of the row.
-                for (int j = skip; j < window_size; j++) {
+                // (leftmost) pixel.
+                for (int j = 0; j < window_size; j++) {
                     row.data[j] = row.fetch();
-                }
-
-                // Now fill in the columns we had skipped. First, check if the
-                // rows we have already filled in have one with the same channel
-                // layout we need. If so, just copy the values. Otherwise
-                // calculate which column of the image would have such layout
-                // and read the pixels.
-                for (int j = 0; j < skip; j++) {
-                    int k = j - skip;
-                    while (k < 0)
-                        k += pattern_size;
-
-                    if (k + skip < window_size) {
-                        row.data[j] = row.data[k + skip];
-                    } else {
-                        float v;
-                        src.getpixel(xstart + k, ystart, 0, &v, 1);
-                        int x_off2  = (x_off + k) % pattern_size;
-                        int chan    = channel_map[y_off][x_off2];
-                        row.data[j] = v * white_balance_values[chan];
-                    }
                 }
 
                 rows.push_back(row);
@@ -230,7 +232,7 @@ protected:
     std::string error;
 
 public:
-    bool process(ImageBuf& dst, const ImageBuf& src,
+    bool process(ImageBuf& dst, const ImageBuf& src, int src_channel,
                  const float (&white_balance)[4], ROI roi, int nthreads)
     {
         if (error.length() > 0) {
@@ -238,13 +240,17 @@ public:
             return false;
         }
 
+        // The ROI may not overlap dst at all
+        if (roi.width() <= 0 || roi.height() <= 0 || roi.depth() <= 0)
+            return true;
+
         ImageBufAlgo::parallel_image(roi, nthreads, [&](ROI roi) {
             ImageBuf::Iterator<Rtype> it(dst, roi);
 
             for (int y = roi.ybegin; y < roi.yend; y++) {
                 typename DemosaicingBase<Rtype, Atype, pattern_size,
                                          window_size, channel_map>::Window
-                    window(y, roi.xbegin, src, x_offset, y_offset,
+                    window(y, roi.xbegin, src, src_channel, x_offset, y_offset,
                            white_balance);
 
                 int r = phase(y_offset + y);
@@ -937,36 +943,36 @@ public:
 
 template<class Rtype, class Atype>
 static bool
-bayer_demosaic_linear_impl(ImageBuf& dst, const ImageBuf& src,
+bayer_demosaic_linear_impl(ImageBuf& dst, const ImageBuf& src, int src_channel,
                            const std::string& layout,
                            const float (&white_balance)[4], ROI roi,
                            int nthreads)
 {
     LinearBayerDemosaicing<Rtype, Atype> obj(layout);
-    return obj.process(dst, src, white_balance, roi, nthreads);
+    return obj.process(dst, src, src_channel, white_balance, roi, nthreads);
 }
 
 template<class Rtype, class Atype>
 static bool
-bayer_demosaic_MHC_impl(ImageBuf& dst, const ImageBuf& src,
+bayer_demosaic_MHC_impl(ImageBuf& dst, const ImageBuf& src, int src_channel,
                         const std::string& layout,
                         const float (&white_balance)[4], ROI roi, int nthreads)
 {
     MHCBayerDemosaicing<Rtype, Atype> obj(layout);
-    return obj.process(dst, src, white_balance, roi, nthreads);
+    return obj.process(dst, src, src_channel, white_balance, roi, nthreads);
 
     return true;
 }
 
 template<class Rtype, class Atype>
 static bool
-xtrans_demosaic_linear_impl(ImageBuf& dst, const ImageBuf& src,
+xtrans_demosaic_linear_impl(ImageBuf& dst, const ImageBuf& src, int src_channel,
                             const std::string& layout,
                             const float (&white_balance)[4], ROI roi,
                             int nthreads)
 {
     LinearXTransDemosaicing<Rtype, Atype> obj(layout);
-    return obj.process(dst, src, white_balance, roi, nthreads);
+    return obj.process(dst, src, src_channel, white_balance, roi, nthreads);
 }
 
 bool
@@ -1034,12 +1040,19 @@ demosaic(ImageBuf& dst, const ImageBuf& src, KWArgs options, ROI roi,
         }
     }
 
-    ROI dst_roi = roi;
-    if (!dst_roi.defined()) {
-        dst_roi         = src.roi();
-        dst_roi.chbegin = 0;
-        dst_roi.chend   = 3;
+    // The ROI's chbegin selects the src channel. The result always goes to
+    // channels 0-2 of dst.
+    int src_channel = roi.defined() ? roi.chbegin : 0;
+    if (src.initialized()
+        && (src_channel < 0 || src_channel >= src.nchannels())) {
+        dst.errorfmt(
+            "ImageBufAlgo::demosaic() cannot use source channel {}, the source has {} channels",
+            src_channel, src.nchannels());
+        return false;
     }
+    ROI dst_roi     = roi.defined() ? roi : src.roi();
+    dst_roi.chbegin = 0;
+    dst_roi.chend   = 3;
 
     ImageSpec dst_spec = src.spec();
     dst_spec.nchannels = 3;
@@ -1048,7 +1061,14 @@ demosaic(ImageBuf& dst, const ImageBuf& src, KWArgs options, ROI roi,
     dst_spec.alpha_channel = -1;
     dst_spec.z_channel     = -1;
 
-    IBAprep(dst_roi, &dst, &src, nullptr, &dst_spec);
+    if (!IBAprep(dst_roi, &dst, &src, nullptr, &dst_spec))
+        return false;
+    if (dst.nchannels() < 3) {
+        dst.errorfmt(
+            "ImageBufAlgo::demosaic() needs a destination with at least 3 channels, but it has {}",
+            dst.nchannels());
+        return false;
+    }
 
     if (pattern.empty())
         pattern = "auto";
@@ -1102,14 +1122,14 @@ demosaic(ImageBuf& dst, const ImageBuf& src, KWArgs options, ROI roi,
             OIIO_DISPATCH_COMMON_TYPES2(ok, "bayer_demosaic_linear",
                                         bayer_demosaic_linear_impl,
                                         dst.spec().format, src.spec().format,
-                                        dst, src, layout, white_balance_RGBG,
-                                        dst_roi, 1);
+                                        dst, src, src_channel, layout,
+                                        white_balance_RGBG, dst_roi, 1);
         } else if (algorithm == "MHC") {
             OIIO_DISPATCH_COMMON_TYPES2(ok, "bayer_demosaic_MHC",
                                         bayer_demosaic_MHC_impl,
                                         dst.spec().format, src.spec().format,
-                                        dst, src, layout, white_balance_RGBG,
-                                        dst_roi, 1);
+                                        dst, src, src_channel, layout,
+                                        white_balance_RGBG, dst_roi, 1);
         } else {
             dst.errorfmt("ImageBufAlgo::demosaic() invalid algorithm");
         }
@@ -1121,8 +1141,8 @@ demosaic(ImageBuf& dst, const ImageBuf& src, KWArgs options, ROI roi,
         OIIO_DISPATCH_COMMON_TYPES2(ok, "xtrans_demosaic_linear",
                                     xtrans_demosaic_linear_impl,
                                     dst.spec().format, src.spec().format, dst,
-                                    src, layout, white_balance_RGBG, dst_roi,
-                                    1);
+                                    src, src_channel, layout,
+                                    white_balance_RGBG, dst_roi, 1);
     } else {
         dst.errorfmt("ImageBufAlgo::demosaic() invalid pattern");
     }

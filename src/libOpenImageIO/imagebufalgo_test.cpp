@@ -2974,6 +2974,136 @@ test_demosaic()
 
 
 
+// roi.chbegin selects the src channel; the result always goes to dst channels
+// 0-2, which must exist.
+static void
+test_demosaic_channels()
+{
+    OIIO::print("Testing demosaic channels\n");
+
+    ImageBuf src(ImageSpec(16, 16, 1, TypeFloat));
+    ImageBufAlgo::fill(src, { 0.5f });
+    ImageBuf src4(ImageSpec(16, 16, 4, TypeFloat));
+    ImageBufAlgo::fill(src4, { 0.1f, 0.2f, 0.3f, 0.4f });
+
+    const std::pair<const char*, const char*> methods[]
+        = { { "bayer", "linear" }, { "bayer", "MHC" }, { "xtrans", "linear" } };
+    for (auto& [pattern, algorithm] : methods) {
+        ParamValue options[] = { { "pattern", pattern },
+                                 { "algorithm", algorithm } };
+
+        // dst with too few channels
+        for (int nc = 1; nc <= 2; ++nc) {
+            ImageBuf dst(ImageSpec(16, 16, nc, TypeFloat));
+            OIIO_CHECK_ASSERT(!ImageBufAlgo::demosaic(dst, src, options));
+            OIIO_CHECK_ASSERT(dst.has_error());
+            dst.geterror();
+        }
+
+        // Each src channel, to a new dst and to one with extra channels
+        for (int chan = 0; chan < 4; ++chan) {
+            float expected = 0.1f * (chan + 1);
+            ROI roi(0, 16, 0, 16, 0, 1, chan, chan + 1);
+            ImageBuf fresh = ImageBufAlgo::demosaic(src4, options, roi);
+            OIIO_CHECK_ASSERT(!fresh.has_error());
+            OIIO_CHECK_EQUAL(fresh.nchannels(), 3);
+            ImageBuf dst(ImageSpec(16, 16, 5, TypeFloat));
+            ImageBufAlgo::fill(dst, { 9.0f, 9.0f, 9.0f, 9.0f, 9.0f });
+            OIIO_CHECK_ASSERT(ImageBufAlgo::demosaic(dst, src4, options, roi));
+            for (int c = 0; c < 3; ++c) {
+                OIIO_CHECK_EQUAL_THRESH(fresh.getchannel(7, 7, 0, c), expected,
+                                        1e-5f);
+                OIIO_CHECK_EQUAL_THRESH(dst.getchannel(7, 7, 0, c), expected,
+                                        1e-5f);
+            }
+            OIIO_CHECK_EQUAL(dst.getchannel(7, 7, 0, 3), 9.0f);
+            OIIO_CHECK_EQUAL(dst.getchannel(7, 7, 0, 4), 9.0f);
+        }
+
+        // src channel out of range
+        for (int chan : { -1, 1, 3 }) {
+            ROI roi(0, 16, 0, 16, 0, 1, chan, chan + 3);
+            ImageBuf fresh = ImageBufAlgo::demosaic(src, options, roi);
+            OIIO_CHECK_ASSERT(fresh.has_error());
+            fresh.geterror();
+            ImageBuf dst(ImageSpec(16, 16, 5, TypeFloat));
+            OIIO_CHECK_ASSERT(!ImageBufAlgo::demosaic(dst, src, options, roi));
+            OIIO_CHECK_ASSERT(dst.has_error());
+            dst.geterror();
+        }
+
+        // Uninitialized src
+        {
+            ImageBuf dst;
+            OIIO_CHECK_ASSERT(
+                !ImageBufAlgo::demosaic(dst, ImageBuf(), options));
+            OIIO_CHECK_ASSERT(dst.has_error());
+            dst.geterror();
+        }
+    }
+}
+
+
+
+// ROI that extends beyond src, or doesn't overlap it at all. The result must
+// match demosaicing a src that was explicitly padded by repeating the nearest
+// rows and columns having the same color filter layout.
+static void
+test_demosaic_roi_outside_src()
+{
+    OIIO::print("Testing demosaic ROI outside src\n");
+
+    ImageBuf src(ImageSpec(16, 16, 1, TypeFloat));
+    for (ImageBuf::Iterator<float> p(src); !p.done(); ++p)
+        p[0] = float((p.x() * 7 + p.y() * 13) % 17) / 17.0f;
+
+    const std::pair<const char*, const char*> methods[]
+        = { { "bayer", "linear" }, { "bayer", "MHC" }, { "xtrans", "linear" } };
+    for (auto& [pattern, algorithm] : methods) {
+        ParamValue options[] = { { "pattern", pattern },
+                                 { "algorithm", algorithm } };
+
+        const int period = string_view(pattern) == "xtrans" ? 6 : 2;
+        auto nearest     = [=](int v) {
+            while (v < 0)
+                v += period;
+            while (v >= 16)
+                v -= period;
+            return v;
+        };
+        ImageSpec padspec(160, 160, 1, TypeFloat);
+        padspec.x = padspec.y = -72;
+        ImageBuf padded(padspec);
+        for (ImageBuf::Iterator<float> p(padded); !p.done(); ++p)
+            p[0] = src.getchannel(nearest(p.x()), nearest(p.y()), 0, 0);
+        ImageBuf expected = ImageBufAlgo::demosaic(padded, options);
+        OIIO_CHECK_ASSERT(!expected.has_error());
+
+        std::vector<ROI> rois = { ROI(-40, -20, 0, 16), ROI(40, 60, 0, 16),
+                                  ROI(0, 16, 40, 60), src.roi() };
+        for (int xbegin = -20; xbegin <= 0; ++xbegin)
+            rois.emplace_back(xbegin, 30, -10, 30);
+        for (ROI roi : rois) {
+            ImageBuf dst = ImageBufAlgo::demosaic(src, options, roi);
+            OIIO_CHECK_ASSERT(!dst.has_error());
+            auto comp = ImageBufAlgo::compare(dst, expected, 0.0f, 0.0f,
+                                              dst.roi());
+            OIIO_CHECK_EQUAL(comp.maxerror, 0.0);
+        }
+
+        // Disjoint from an existing dst, which must be left alone
+        ImageBuf dst(ImageSpec(16, 16, 3, TypeFloat));
+        ImageBufAlgo::fill(dst, { 9.0f, 9.0f, 9.0f });
+        for (ROI roi : { ROI(40, 60, 0, 16), ROI(-60, -40, 0, 16),
+                         ROI(0, 16, 40, 60), ROI(0, 16, 0, 16, 1, 2) }) {
+            OIIO_CHECK_ASSERT(ImageBufAlgo::demosaic(dst, src, options, roi));
+            OIIO_CHECK_ASSERT(ImageBufAlgo::isConstantColor(dst));
+        }
+    }
+}
+
+
+
 // clang-format off
 // Neat trick macro to prefix in front of the calls where we want to
 // run it in both hwy and non-hwy modes. It will loop over both settings.
@@ -3044,6 +3174,8 @@ main(int argc, char** argv)
     test_yee();
     test_FLIP();
     test_demosaic();
+    test_demosaic_channels();
+    test_demosaic_roi_outside_src();
     test_simple_perpixel<float>();
     test_simple_perpixel<half>();
 

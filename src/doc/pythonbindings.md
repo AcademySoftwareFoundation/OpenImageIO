@@ -3894,7 +3894,7 @@ ImageBufAlgo.median_filter (Clean, Noisy, 3, 3)
     using two algorithms: "linear" (simple bilinear demosaicing), and "MHC"
     (Malvar-He-Cutler algorithm); or X-Trans-pattern images (pattern="xtrans")
     using "linear" algorithm. When "layout" or "pattern" are absent or set to
-    "auto" OIIO will attempt to deduct their value from the  "raw:FilterPattern"
+    "auto" OIIO will attempt to deduce their value from the  "raw:FilterPattern"
     attribute of the source image buffer. White-balancing mode can be se to
     "auto" (OIIO will try to fetch the white balancing weights from the
     "raw:WhiteBalance" attribute of the source image buffer, falling back to
@@ -3904,6 +3904,10 @@ ImageBufAlgo.median_filter (Clean, Noisy, 3, 3)
     performed). The optional "white_balance" parameter can take a tuple of three
     (R,G,B), or four (R,G1,B,G2) values. The order of the white balance
     multipliers is as specified, it does not depend on the matrix layout.
+
+    The `roi` gives the spatial extent, and its `chbegin` selects which channel
+    of `src` to read. The result is always in channels 0-2. If `dst` is already
+    initialized, it must have at least 3 channels.
 
     Example:
 
