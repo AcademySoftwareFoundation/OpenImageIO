@@ -64,5 +64,11 @@ command += info_command(os.path.join(imagedir, "damaged-noprops.avif"),
                         failureok=True)
 redirect_pop()
 
+# Exif item that ends right after its 10 byte prefix, with no TIFF data
+redirect_push("out-exif.txt")
+command += info_command(os.path.join(imagedir, "exif-10byte.heic"),
+                        verbose=False, hash=False)
+redirect_pop()
+
 # avif conversion is expected to fail if libheif is built without AV1 support
 failureok = 1
