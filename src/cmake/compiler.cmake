@@ -229,6 +229,14 @@ else ()
         # to explicitly disable it.
         add_compile_options ("-fno-fast-math")
     endif ()
+    if (CMAKE_COMPILER_IS_GNUCC OR CMAKE_COMPILER_IS_CLANG)
+        # Don't let the compiler fuse a*b+c into an fma on its own. Which
+        # expressions it fuses varies by compiler, target, and optimization
+        # choices, so results would differ across platforms, and even between
+        # identical computations in the same function. We use fma only
+        # where we explicitly ask for it (madd, etc.).
+        add_compile_options ("-ffp-contract=off")
+    endif ()
 endif ()
 
 if (CMAKE_COMPILER_IS_GNUCC OR CMAKE_COMPILER_IS_CLANG)
@@ -379,9 +387,7 @@ set (_simd_x86_features sse2 sse3 ssse3 sse4.1 sse4.2 avx avx2
                         avx512f avx512dq avx512bw avx512vl avx512cd avx512ifma
                         f16c fma aes popcnt cx16 bmi bmi2 lzcnt movbe)
 
-# Feature tokens each psABI level expands to (see USE_SIMD notes above). The
-# "fma" token in v3/v4 also flips on -ffp-contract=off below, so the compiler
-# won't silently contract a*b+c even though FMA is available for madd().
+# Feature tokens each psABI level expands to (see USE_SIMD notes above).
 set (_simd_x86_64_v2_features sse4.2 popcnt cx16)
 set (_simd_x86_64_v3_features ${_simd_x86_64_v2_features}
                               avx avx2 bmi bmi2 f16c fma lzcnt movbe)
@@ -475,13 +481,6 @@ if (NOT USE_SIMD STREQUAL "")
                     endif ()
                 else ()
                     list (APPEND SIMD_COMPILE_FLAGS ${_simd_x86_xarch} "-m${feature}")
-                endif ()
-                if (feature STREQUAL "fma" AND (CMAKE_COMPILER_IS_GNUCC OR CMAKE_COMPILER_IS_CLANG))
-                    # If fma is requested, for numerical accuracy sake, turn it
-                    # off by default except when we explicitly use madd. At some
-                    # future time, we should look at this again carefully and
-                    # see if we want to use it more widely by ffp-contract=fast.
-                    add_compile_options ("-ffp-contract=off")
                 endif ()
             elseif (feature STREQUAL "neon" OR feature MATCHES "^(armv|apple-|m(arch|cpu|tune)=)")
                 if (NOT SIMD_TARGET_ARM64)
