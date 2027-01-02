@@ -534,6 +534,16 @@ metadata. ASan is silent while the read stays inside the enclosing object.
 - Seen: cineon slateInfo + reserved tail (pointer bytes in SlateInfo); dpx
   `DPX_SET_ATTRIB_STR` and Copyright/Software/DocumentName.
 
+### E5. Fixed-position parse of a variable-length string
+`stoi(&str[17])` on a `std::string` from the file: an index past `size()` is
+out of bounds, and the `const char*` to `string_view` conversion then runs
+strlen from there. ASan misses it while the string fits the small-string
+buffer; hardened standard libraries abort. A writer parsing the same field has
+the same bug, and valid but shorter forms (a date with no time) can reach it.
+- Find: `grep -nE "sto[if]\(&|&[a-z_]+\[[0-9]+\]"`.
+- Fix: check `size()` for the whole layout, then parse
+  `string_view(str).substr(pos)`, which clamps.
+- Seen: fits DATE (reader) and DateTime (writer).
 
 ## F. Format-specific patterns worth re-checking everywhere
 

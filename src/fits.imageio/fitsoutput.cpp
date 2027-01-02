@@ -238,12 +238,19 @@ FitsOutput::create_fits_header(void)
         // FITS use Date keyword for dates so we convert our DateTime attribute
         // to Date format before adding it to the FITS file
         if (keyname == "DateTime") {
-            using Strutil::stoi;
+            string_view d(value);
+            if (d.size() < 10)
+                continue;  // Not enough for even YYYY:MM:DD
+            auto field = [&](size_t pos) {
+                return Strutil::stoi(d.substr(pos));
+            };
+            std::string fdate = Strutil::format("{:04}-{:02}-{:02}", field(0),
+                                                field(5), field(8));
+            if (d.size() >= 19)
+                fdate += Strutil::format("T{:02}:{:02}:{:02}", field(11),
+                                         field(14), field(17));
             keyname = "Date";
-            value = Strutil::fmt::format("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
-                                         stoi(&value[0]), stoi(&value[5]),
-                                         stoi(&value[8]), stoi(&value[11]),
-                                         stoi(&value[14]), stoi(&value[17]));
+            value   = fdate;
         }
 
         header += create_card(keyname, value);
